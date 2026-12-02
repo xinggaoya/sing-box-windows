@@ -327,6 +327,8 @@ pub fn run() {
             crate::app::core::proxy_service::custom_rule_crud::update_custom_rule,
             crate::app::core::proxy_service::custom_rule_crud::delete_custom_rule,
             crate::app::core::proxy_service::custom_rule_crud::toggle_custom_rule,
+            // 运行时路由规则（读活动配置文件的 route.rules；内核 gRPC 无 GetRules）
+            crate::app::core::proxy_service::route_rule_reader::get_route_rules,
             // Tray commands
             crate::app::tray::commands::tray_sync_state,
             crate::app::tray::commands::tray_set_last_visible_route,

@@ -54,7 +54,7 @@
 | -------------------- | ------------------------------------------------- | ---------------------------------------- |
 | 前端启动链路         | `src/main.ts`, `src/boot/useAppBootstrap.ts`      | 初始化顺序与事件桥都在这里               |
 | 前端调用后端         | `src/services/invoke-client.ts`                   | 统一入口（端口注入+数据恢复等待）        |
-| 前端事件消费         | `src/services/event-service.ts` + `src/constants/events.ts` | 事件名常量约 27 个；统一精确退订 |
+| 前端事件消费         | `src/services/event-service.ts` + `src/constants/events.ts` | 事件名常量约 28 个；统一精确退订 |
 | 应用配置字段         | `src/stores/app/composables/appConfigSchema.ts`     | 54 个字段的单一事实来源；load/save/watch 全自动生成 |
 | TUN 切换状态机       | `src/composables/useTunToggle.ts`                    | 置位→应用→重启→失败回滚（含运行态恢复）；含 sudo 重试与提权 |
 | 提权状态判定（后端） | `src-tauri/src/app/system/elevation/`                | Windows 读进程 token 判定提权；Unix 查 UID |
@@ -75,7 +75,8 @@
 | 配置渲染共享层       | `src-tauri/src/app/singbox/config_render.rs`      | 入口/假 DNS 等两条路径共用的纯函数 |
 | 路由/DNS 规则语义    | `src-tauri/src/app/singbox/config_rules.rs`       | 规则定义与对齐（生成/补丁共用），含 `action: resolve` |
 | 配置补丁与归属       | `src-tauri/src/app/singbox/settings_patch.rs` + `ownership.rs` | 按归属打补丁；外来配置只改端口 |
-| 自定义规则 CRUD      | `src-tauri/src/app/core/proxy_service.rs` + `app/storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules` |
+| 自定义规则 CRUD      | `src-tauri/src/app/core/proxy_service/custom_rule_crud.rs` + `app/storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules`；所有写活动配置的出口都要重注入 |
+| 运行时路由规则（只读） | `src-tauri/src/app/core/proxy_service/route_rule_reader.rs` | 读活动配置文件 `route.rules`（上游无 `GetRules`） |
 | 自定义规则 UI        | `src/components/rules/CustomRulePanel.vue` + `src/stores/kernel/CustomRuleStore.ts` | 规则页 CRUD 面板（走文件+重启） |
 | 内核安装/启动失败归因 | `src/composables/useKernelDiagnosis.ts` + `src/components/kernel/KernelDiagnosisCard.vue` | 诊断 kind → 本地化文案（配置非法/被隔离/权限/端口占用）；首页与设置页共用同一组件 |
 | 出站总览页面        | `src/views/OutboundsView.vue` + `src/composables/useOutboundList.ts` | 侧边栏「出站」独立页（路由 `/outbounds`），代理页零占用 |
@@ -105,7 +106,7 @@
 | `useAppBootstrap`             | Frontend bootstrap | `src/boot/useAppBootstrap.ts`                           | 统一串联 store 初始化与后端事件桥接 |
 | `run()`                       | Backend entry      | `src-tauri/src/lib.rs`                                  | 插件注册、异步初始化链、命令暴露    |
 | `kernel_start_enhanced` 等    | Tauri commands     | `src-tauri/src/app/core/kernel_service/*`               | 内核启停与健康检查                  |
-| `get_groups`/`get_rules` 等   | Tauri commands     | `src-tauri/src/app/core/proxy_service.rs`               | gRPC 代理查询/选择/测速/自定义规则  |
+| `get_groups`/`get_route_rules` 等 | Tauri commands  | `src-tauri/src/app/core/proxy_service/`               | gRPC 代理查询/选择/测速/自定义规则  |
 | `download_subscription` 等    | Tauri commands     | `src-tauri/src/app/network/subscription_service.rs`     | 订阅下载、切换、回滚                |
 | `EnhancedStorageService`      | Storage service    | `src-tauri/src/app/storage/enhanced_storage_service.rs` | 应用配置与结构化数据持久化          |
 | `config_generator`            | Config builder     | `src-tauri/src/app/singbox/config_generator.rs`         | 规则/outbounds/DNS 组装与 1.14 注入 |
@@ -113,7 +114,7 @@
 | `config_render`               | Config renderer    | `src-tauri/src/app/singbox/config_render.rs`             | 生成/补丁两条路径共用的纯函数         |
 | `config_rules`                | Rule semantics     | `src-tauri/src/app/singbox/config_rules.rs`              | 路由/DNS 规则的定义与对齐（含 resolve） |
 | `Ownership`                   | Config ownership   | `src-tauri/src/app/singbox/ownership.rs`                 | 本程序创建的 tag 清单，判定配置归属   |
-| `event.rs` 中继               | Event relay        | `src-tauri/src/app/core/kernel_service/event.rs`        | 4 个 gRPC server-streaming → Tauri event |
+| `event.rs` 中继               | Event relay        | `src-tauri/src/app/core/kernel_service/event.rs`        | 5 个 gRPC server-streaming → Tauri event |
 
 ## CONVENTIONS
 

@@ -10,12 +10,13 @@ import type { Groups } from '@/types/generated/Groups'
 import type { Group } from '@/types/generated/Group'
 import type { GroupItem } from '@/types/generated/GroupItem'
 import type { OutboundList } from '@/types/generated/OutboundList'
+import type { RouteRuleList } from '@/types/generated/RouteRuleList'
 import type { ServiceStatusSnapshot } from '@/types/generated/ServiceStatusSnapshot'
 import type { NetworkQualityResult } from '@/types/generated/NetworkQualityResult'
 import type { ClashModeStatus } from '@/types/generated/ClashModeStatus'
 import type { DeprecatedWarnings } from '@/types/generated/DeprecatedWarnings'
 
-export type { Groups, Group, GroupItem, OutboundList, ServiceStatusSnapshot }
+export type { Groups, Group, GroupItem, OutboundList, RouteRuleList, ServiceStatusSnapshot }
 
 /** 节点测速结果（前端封装，对应 /SelectOutbound + /URLTest 调用结果） */
 export interface UrlTestResult {
@@ -132,6 +133,18 @@ export class ProxyService {
   }
 
   // === sing-box 1.14 新增 gRPC 接口 ===
+
+  /**
+   * 获取当前活动配置文件里的路由规则。
+   *
+   * ⚠️ 数据源不是 gRPC：sing-box 1.14.4 官方 gRPC API **没有** `GetRules` 方法，
+   * 因此后端改为读取**活动配置文件**并解析 `route.rules`（见 `get_route_rules`）。
+   * 读取失败会以 Err 抛出（配置不存在 / 解析失败 / 没有 route.rules），
+   * 前端据此区分「读不到」与「本来就没有规则」。
+   */
+  async getRouteRules(): Promise<RouteRuleList> {
+    return invokeWithAppContext<RouteRuleList>('get_route_rules')
+  }
 
   /** 获取全量出站快照（GetOutbounds）
    *
