@@ -280,6 +280,20 @@ $env:SING_BOX_KERNEL_FETCH_MODE='force'; pnpm tauri build
   - 强制重新下载内核，而不是跳过已有资源
 - `SING_BOX_GITHUB_TOKEN`
   - 给 GitHub API 请求加认证，降低 latest 拉取时被限流的概率
+- `SING_BOX_NO_PROGRESS=1`
+  - 关闭内核下载的进度显示
+
+### 下载进度显示
+
+`scripts/fetch-kernel.mjs` 下载内核时会显示进度：
+
+- **本地终端（TTY）**：用回车原地刷新一行进度条，形如
+  `[macos/amd64] [##########----------] 50.0%  5.0 MB / 10.0 MB  1.0 MB/s  ETA 5s`
+- **CI / 日志重定向（非 TTY）**：退化成每隔一段时间打印一行的普通日志，不会把构建日志刷满
+- 代理源未返回 `content-length`（chunked 响应）时，百分比与 ETA 显示为未知，只显示已下载字节与速度
+- 下载失败时会先擦掉当前进度行，再打印失败原因，避免报错日志跟在进度条尾巴后面
+
+需要关闭时：`node scripts/fetch-kernel.mjs --no-progress`，或设置 `SING_BOX_NO_PROGRESS=1`。
 
 ## 浏览器调试桥
 

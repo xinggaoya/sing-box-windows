@@ -1,14 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
+import fs from 'node:fs/promises'
+import { Writable } from 'node:stream'
 import {
   buildDownloadUrls,
   buildFilename,
   buildGithubHeaders,
   buildTarAttempts,
+  createProgressReporter,
+  downloadFile,
+  formatBytes,
+  formatDuration,
+  formatProgressLine,
+  isProgressEnabled,
   normalizeVersionTag,
   parseArgs,
+  parseContentLength,
   parseVersionFromReleaseHtml,
   parseVersionFromReleaseUrl,
   resolveRequestedTargets,
@@ -142,4 +152,274 @@ test('buildTarAttempts 在 Windows 上优先使用系统自带 bsdtar', () => {
     attempts[0].args.includes(archivePath),
     `bsdtar 候选应直接使用原生归档路径: ${attempts[0].args.join(' ')}`
   )
+})
+
+test('formatBytes / formatDuration 输出人类可读数值', () => {
+  assert.equal(formatBytes(0), '0 B')
+  assert.equal(formatBytes(512), '512 B')
+  assert.equal(formatBytes(1023), '1023 B')
+  assert.equal(formatBytes(1024), '1.0 KB')
+  assert.equal(formatBytes(1536), '1.5 KB')
+  assert.equal(formatBytes(1024 * 1024 * 27.5), '27.5 MB')
+  assert.equal(formatBytes(1024 * 1024 * 200), '200 MB')
+  // KB 达到 1000 时进位到 MB，而不是显示成 1000 KB
+  assert.equal(formatBytes(1024 * 1000), '1.0 MB')
+  assert.equal(formatBytes(1024 * 1024), '1.0 MB')
+
+  assert.equal(formatDuration(-1), '--')
+  assert.equal(formatDuration(900), '1s')
+  assert.equal(formatDuration(65_000), '1m05s')
+  assert.equal(formatDuration(3 * 3600_000 + 10 * 60_000), '3h10m')
+})
+
+test('parseContentLength 缺失或非法时返回 null', () => {
+  assert.equal(parseContentLength({ get: () => '1024' }), 1024)
+  assert.equal(parseContentLength({ get: () => null }), null)
+  assert.equal(parseContentLength({ get: () => 'abc' }), null)
+  assert.equal(parseContentLength({ get: () => '0' }), null)
+  assert.equal(parseContentLength(undefined), null)
+})
+
+test('formatProgressLine 在总量已知时给出百分比、进度条与 ETA', () => {
+  const line = formatProgressLine({
+    label: 'macos/amd64',
+    received: 5 * 1024 * 1024,
+    total: 10 * 1024 * 1024,
+    speed: 1024 * 1024
+  })
+
+  assert.match(line, /\[macos\/amd64\]/)
+  assert.match(line, /50\.0%/)
+  assert.match(line, /5\.0 MB \/ 10\.0 MB/)
+  assert.match(line, /1\.0 MB\/s/)
+  assert.match(line, /ETA 5s/)
+  assert.match(line, /\[[#-]{20}\]/, '应包含 20 格进度条')
+  assert.ok(line.includes('#'.repeat(10)), '进度条应有一半被填充')
+})
+
+test('formatProgressLine 在总量未知时退化为字节数与速度', () => {
+  const line = formatProgressLine({
+    label: 'macos/amd64',
+    received: 3 * 1024 * 1024,
+    total: null,
+    speed: 512 * 1024
+  })
+
+  assert.match(line, /3\.0 MB/)
+  assert.ok(!line.includes('%'), '总量未知时不应显示百分比')
+  assert.ok(!line.includes('ETA'), '总量未知时不应显示 ETA')
+})
+
+test('createProgressReporter 在 TTY 下原地刷新同一行', () => {
+  const chunks = []
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(chunk.toString())
+      callback()
+    }
+  })
+
+  const reporter = createProgressReporter({
+    label: 'macos/amd64',
+    stream,
+    isTTY: true,
+    throttleMs: 0
+  })
+  reporter.setTotal(1000)
+  reporter.add(400)
+  reporter.add(600)
+  reporter.finish()
+
+  const output = chunks.join('')
+  assert.ok(output.includes('\r'), 'TTY 模式应使用回车原地刷新')
+  assert.ok(output.endsWith('\n'), '结束后应换行')
+  assert.match(output, /100\.0%/)
+  // 结束前不应提前换行，否则进度条会占掉多行
+  assert.equal(output.slice(0, output.lastIndexOf('\n')).includes('\n'), false)
+})
+
+test('createProgressReporter 在 TTY 下用空格擦掉上一帧的残留', () => {
+  const chunks = []
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(chunk.toString())
+      callback()
+    }
+  })
+
+  const reporter = createProgressReporter({ label: 'x', stream, isTTY: true, throttleMs: 0 })
+  reporter.setTotal(1000)
+  // 第一帧文本更长，第二帧更短：第二帧必须补空格，否则旧字符会残留在行尾
+  reporter.add(900)
+  reporter.add(1)
+  reporter.finish()
+
+  const frames = chunks.join('').split('\r').filter((item) => item.length > 0)
+  assert.ok(frames.length >= 2, '应至少渲染两帧')
+  assert.ok(
+    frames[1].startsWith(frames[1].trimEnd()),
+    '第二帧应补空格到与第一帧等宽'
+  )
+  assert.ok(
+    frames[1].length >= frames[0].trimEnd().length,
+    '第二帧补齐后不应短于第一帧，否则行尾会残留旧字符'
+  )
+})
+
+test('createProgressReporter 在 TTY 下按 throttleMs 限流', () => {
+  const chunks = []
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(chunk.toString())
+      callback()
+    }
+  })
+
+  const reporter = createProgressReporter({ label: 'x', stream, isTTY: true, throttleMs: 10000 })
+  reporter.setTotal(1000)
+  reporter.add(100)
+  reporter.add(200)
+  reporter.finish()
+
+  const output = chunks.join('')
+  // 10000ms 的限流窗口内只应渲染首帧 + 结束帧
+  assert.equal(output.split('\r').filter((item) => item.length > 0).length, 2)
+})
+
+test('createProgressReporter 在非 TTY 下输出普通日志行', () => {
+  const chunks = []
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(chunk.toString())
+      callback()
+    }
+  })
+
+  const reporter = createProgressReporter({
+    label: 'macos/amd64',
+    stream,
+    isTTY: false,
+    logIntervalMs: 0,
+    logPercentStep: 10
+  })
+  reporter.setTotal(1000)
+  reporter.add(500)
+  reporter.add(500)
+  reporter.finish()
+
+  const output = chunks.join('')
+  assert.ok(!output.includes('\r'), '非 TTY 模式不应使用回车控制符')
+  const lines = output.trim().split('\n')
+  assert.ok(lines.length >= 1)
+  assert.match(lines.at(-1), /100\.0%/)
+})
+
+test('createProgressReporter 的 clear 会抹掉当前进度行', () => {
+  const chunks = []
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      chunks.push(chunk.toString())
+      callback()
+    }
+  })
+
+  const reporter = createProgressReporter({ label: 'macos/amd64', stream, isTTY: true })
+  reporter.setTotal(1000)
+  reporter.add(100)
+  reporter.clear()
+
+  const output = chunks.join('')
+  assert.match(output, /\r\s+\r$/, 'clear 应写入空格擦除当前行')
+})
+
+test('isProgressEnabled 默认开启，可被参数或环境变量关闭', () => {
+  assert.equal(isProgressEnabled({}, {}), true)
+  assert.equal(isProgressEnabled({ 'no-progress': true }, {}), false)
+  assert.equal(isProgressEnabled({}, { SING_BOX_NO_PROGRESS: '1' }), false)
+  assert.equal(isProgressEnabled({}, { SING_BOX_NO_PROGRESS: 'true' }), false)
+  assert.equal(isProgressEnabled({}, { SING_BOX_NO_PROGRESS: '0' }), true)
+})
+
+test('downloadFile 落盘内容正确，并把字节数逐块上报', async () => {
+  const payload = Buffer.alloc(200 * 1024, 7)
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-length': String(payload.length) })
+    res.end(payload)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  const destination = path.join(os.tmpdir(), `sing-box-download-${process.pid}.bin`)
+  try {
+    let startedTotal = null
+    let reported = 0
+    await downloadFile(`http://127.0.0.1:${port}/kernel`, destination, {
+      onStart: (total) => {
+        startedTotal = total
+      },
+      onProgress: (delta) => {
+        reported += delta
+      }
+    })
+
+    assert.equal(startedTotal, payload.length, '应从响应头解析出总大小')
+    assert.equal(reported, payload.length, '上报的字节数应与文件大小一致')
+    const written = await fs.readFile(destination)
+    assert.equal(written.length, payload.length)
+    assert.ok(written.equals(payload), '落盘内容应与源数据完全一致')
+  } finally {
+    server.close()
+    await fs.rm(destination, { force: true })
+  }
+})
+
+test('downloadFile 在服务端不给 content-length 时按未知总量处理', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(200, { 'transfer-encoding': 'chunked' })
+    res.write(Buffer.alloc(1024, 1))
+    res.end(Buffer.alloc(1024, 2))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  const destination = path.join(os.tmpdir(), `sing-box-download-chunked-${process.pid}.bin`)
+  try {
+    let startedTotal = 'unset'
+    let reported = 0
+    await downloadFile(`http://127.0.0.1:${port}/kernel`, destination, {
+      onStart: (total) => {
+        startedTotal = total
+      },
+      onProgress: (delta) => {
+        reported += delta
+      }
+    })
+
+    assert.equal(startedTotal, null, '拿不到 content-length 时总量应为 null')
+    assert.equal(reported, 2048, '仍应完整上报已下载字节数')
+    assert.equal((await fs.readFile(destination)).length, 2048)
+  } finally {
+    server.close()
+    await fs.rm(destination, { force: true })
+  }
+})
+
+test('downloadFile 在 HTTP 错误时抛错而不是静默写空文件', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(404)
+    res.end('not found')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  const destination = path.join(os.tmpdir(), `sing-box-download-404-${process.pid}.bin`)
+  try {
+    await assert.rejects(
+      () => downloadFile(`http://127.0.0.1:${port}/kernel`, destination),
+      /HTTP 404/
+    )
+  } finally {
+    server.close()
+    await fs.rm(destination, { force: true })
+  }
 })

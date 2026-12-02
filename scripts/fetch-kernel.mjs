@@ -5,7 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
-import { Readable } from 'node:stream'
+import { Readable, Transform } from 'node:stream'
 import { pathToFileURL } from 'node:url'
 import {
   getAllKernelTargets,
@@ -27,6 +27,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
   let resolvedVersion = args.version ?? null
   const skipExisting = Boolean(args['skip-existing'] || args.skipExisting)
   const force = Boolean(args.force)
+  const progress = isProgressEnabled(args)
   const targets = resolveRequestedTargets(args)
 
   if (targets.length === 0) {
@@ -40,6 +41,7 @@ export async function main(rawArgs = process.argv.slice(2)) {
       await fetchKernel(target, resolvedVersion, baseDir, {
         skipExisting,
         force,
+        progress,
         getVersion: async () => {
           if (!resolvedVersion) {
             // --track 必须透传给版本解析,否则 oldstable/beta/testing 永远解析成 stable
@@ -103,7 +105,7 @@ export function resolveRequestedTargets(
 
 export function printHelp() {
   console.log(`Usage:
-  node scripts/fetch-kernel.mjs [--all] [--platform windows|linux|macos] [--arch amd64|arm64|386|armv5] [--version x.y.z] [--track stable|oldstable|beta|testing] [--out path] [--skip-existing] [--force]
+  node scripts/fetch-kernel.mjs [--all] [--platform windows|linux|macos] [--arch amd64|arm64|386|armv5] [--version x.y.z] [--track stable|oldstable|beta|testing] [--out path] [--skip-existing] [--force] [--no-progress]
 
 Examples:
   node scripts/fetch-kernel.mjs --platform windows --arch amd64
@@ -112,7 +114,20 @@ Examples:
   node scripts/fetch-kernel.mjs --all --skip-existing
   node scripts/fetch-kernel.mjs --all --track oldstable   # 上一稳定版（适合兼容性回退）
   node scripts/fetch-kernel.mjs --all --track beta        # 预发版
+  node scripts/fetch-kernel.mjs --no-progress             # 关闭下载进度显示
 `)
+}
+
+/**
+ * 进度显示开关：默认开启。
+ * `--no-progress` 或环境变量 `SING_BOX_NO_PROGRESS=1` 可关闭（CI 里想保持日志干净时用）。
+ */
+export function isProgressEnabled(args = {}, env = process.env) {
+  if (args['no-progress'] || args.noProgress) {
+    return false
+  }
+  const flag = String(env.SING_BOX_NO_PROGRESS ?? '').trim().toLowerCase()
+  return !(flag === '1' || flag === 'true' || flag === 'yes')
 }
 
 export function buildFilename(platformName, archName, versionName) {
@@ -169,12 +184,28 @@ export async function fetchKernel(target, version, kernelBaseDir, options = {}) 
 
   let downloaded = false
   for (const url of downloadUrls) {
+    const reporter =
+      options.progress === false
+        ? null
+        : createProgressReporter({ label: `${target.platform}/${target.arch}` })
     try {
       console.log(`[${target.platform}/${target.arch}] Downloading: ${url}`)
-      await downloadFile(url, archivePath)
+      await downloadFile(
+        url,
+        archivePath,
+        reporter
+          ? {
+              onStart: (total) => reporter.setTotal(total),
+              onProgress: (delta) => reporter.add(delta)
+            }
+          : {}
+      )
+      reporter?.finish()
       downloaded = true
       break
     } catch (error) {
+      // 失败时先抹掉进度行，否则报错日志会跟在进度条尾巴后面
+      reporter?.clear()
       console.warn(
         `[${target.platform}/${target.arch}] Download failed: ${error?.message ?? error}`
       )
@@ -473,7 +504,228 @@ export function buildGithubHeaders(withAuth) {
   return headers
 }
 
-export async function downloadFile(url, destination) {
+/**
+ * ── 下载进度显示 ──────────────────────────────────────────────────────────
+ *
+ * 行为分两种：
+ * - **TTY**（本地终端）：用 `\r` 原地刷新一行进度条，下载结束才换行；
+ * - **非 TTY**（CI / 日志重定向）：退化成「每隔一段时间打印一行」的普通日志，
+ *   避免把构建日志刷成几百行进度；
+ * - 服务端没给 `content-length`（chunked 响应）时，百分比显示为未知，
+ *   只显示「已下载字节 + 速度」。
+ */
+
+/** 人类可读的字节数（B / KB / MB / GB / TB） */
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return '0 B'
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unitIndex = 0
+  // 除了 1024 的进位，KB 及以上在达到 1000 时也进位（1024KB → 1.0MB 而不是 1000KB）
+  while (unitIndex < units.length - 1 && (value >= 1024 || (unitIndex > 0 && value >= 1000))) {
+    value /= 1024
+    unitIndex += 1
+  }
+  const decimals = unitIndex === 0 || value >= 100 ? 0 : 1
+  return `${value.toFixed(decimals)} ${units[unitIndex]}`
+}
+
+/** 人类可读的时长（12s / 1m05s / 2h10m） */
+export function formatDuration(milliseconds) {
+  if (!Number.isFinite(milliseconds) || milliseconds < 0) {
+    return '--'
+  }
+  const totalSeconds = Math.round(milliseconds / 1000)
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  if (totalMinutes < 60) {
+    return `${totalMinutes}m${String(totalSeconds % 60).padStart(2, '0')}s`
+  }
+  const totalHours = Math.floor(totalMinutes / 60)
+  return `${totalHours}h${String(totalMinutes % 60).padStart(2, '0')}m`
+}
+
+/** 从响应头解析总大小；拿不到（chunked / 代理剥掉该头）时返回 null */
+export function parseContentLength(headers) {
+  const raw = headers?.get?.('content-length')
+  if (!raw) {
+    return null
+  }
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null
+}
+
+/** 渲染一行进度文本 */
+export function formatProgressLine(options = {}) {
+  const {
+    label = '',
+    received = 0,
+    total = null,
+    speed = 0,
+    barWidth = 20,
+    showBar = true
+  } = options
+
+  const parts = []
+  if (label) {
+    parts.push(`[${label}]`)
+  }
+
+  const hasTotal = typeof total === 'number' && total > 0
+  if (hasTotal && showBar) {
+    const ratio = Math.min(1, Math.max(0, received / total))
+    const filled = Math.round(ratio * barWidth)
+    parts.push(`[${'#'.repeat(filled)}${'-'.repeat(barWidth - filled)}]`)
+  }
+  if (hasTotal) {
+    parts.push(`${((Math.min(received, total) / total) * 100).toFixed(1)}%`)
+  }
+
+  parts.push(hasTotal ? `${formatBytes(received)} / ${formatBytes(total)}` : formatBytes(received))
+
+  if (speed > 0) {
+    parts.push(`${formatBytes(speed)}/s`)
+  }
+  if (hasTotal && speed > 0) {
+    const remaining = Math.max(0, total - received)
+    parts.push(`ETA ${formatDuration((remaining / speed) * 1000)}`)
+  }
+
+  return parts.join('  ')
+}
+
+/**
+ * 创建一个下载进度上报器。
+ *
+ * 返回 `{ setTotal, add, finish, clear }`：
+ * - `setTotal(bytes)`：收到响应头后补上总大小（拿不到就传 null）；
+ * - `add(delta)`：累加已下载字节；
+ * - `finish()`：打印最终进度并收尾（TTY 下换行）；
+ * - `clear()`：中途失败时抹掉当前进度行，避免和后续报错日志挤在一起。
+ */
+export function createProgressReporter(options = {}) {
+  const {
+    label = '',
+    stream = process.stdout,
+    isTTY = undefined,
+    throttleMs = 100,
+    logIntervalMs = 2000,
+    logPercentStep = 10
+  } = options
+
+  const output = stream ?? process.stdout
+  const tty = isTTY === undefined ? Boolean(output?.isTTY) : isTTY
+
+  let total = typeof options.total === 'number' && options.total > 0 ? options.total : null
+  let received = 0
+  let speed = 0
+  let lineWidth = 0
+  let lastRenderAt = 0
+  let lastLogAt = 0
+  let lastLoggedPercent = -1
+  let sampleBytes = 0
+  let sampleAt = Date.now()
+  let finished = false
+
+  const startedAt = Date.now()
+
+  /** 瞬时速度优先（EMA 平滑），还没攒够采样窗口时退化为平均速度 */
+  const currentSpeed = () => {
+    if (speed > 0) {
+      return speed
+    }
+    const elapsedSeconds = Math.max(0.001, (Date.now() - startedAt) / 1000)
+    return received / elapsedSeconds
+  }
+
+  const render = (now) => {
+    const text = formatProgressLine({
+      label,
+      received,
+      total,
+      speed: currentSpeed()
+    })
+
+    if (tty) {
+      if (now - lastRenderAt < throttleMs) {
+        return
+      }
+      lastRenderAt = now
+      // 补空格擦掉上一帧的残留，再回车重画
+      output.write(`\r${text.padEnd(lineWidth, ' ')}`)
+      lineWidth = text.length
+      return
+    }
+
+    // 非 TTY：按「时间间隔」或「百分比步进」打印普通日志行
+    const percent = total ? Math.floor((received / total) * 100) : null
+    const percentCrossed =
+      percent !== null &&
+      lastLoggedPercent >= 0 &&
+      percent - lastLoggedPercent >= logPercentStep
+    const intervalElapsed = now - lastLogAt >= logIntervalMs
+    if (!percentCrossed && !intervalElapsed) {
+      return
+    }
+    lastLogAt = now
+    if (percent !== null) {
+      lastLoggedPercent = percent
+    }
+    output.write(`${text}\n`)
+  }
+
+  return {
+    setTotal(value) {
+      total = typeof value === 'number' && value > 0 ? value : null
+    },
+    add(delta) {
+      if (finished || !Number.isFinite(delta) || delta <= 0) {
+        return
+      }
+      received += delta
+      sampleBytes += delta
+      const now = Date.now()
+      const windowMs = now - sampleAt
+      if (windowMs >= 250) {
+        const instant = (sampleBytes * 1000) / windowMs
+        speed = speed > 0 ? speed * 0.6 + instant * 0.4 : instant
+        sampleBytes = 0
+        sampleAt = now
+      }
+      render(now)
+    },
+    finish() {
+      if (finished) {
+        return
+      }
+      finished = true
+      const text = formatProgressLine({
+        label,
+        received,
+        total,
+        speed: currentSpeed()
+      })
+      output.write(`${tty ? `\r${text}` : text}\n`)
+      lineWidth = 0
+    },
+    clear() {
+      if (finished) {
+        return
+      }
+      finished = true
+      if (tty && lineWidth > 0) {
+        output.write(`\r${' '.repeat(lineWidth)}\r`)
+        lineWidth = 0
+      }
+    }
+  }
+}
+
+export async function downloadFile(url, destination, options = {}) {
   const res = await fetch(url, {
     headers: { 'User-Agent': 'sing-box-windows' },
     redirect: 'follow'
@@ -487,8 +739,27 @@ export async function downloadFile(url, destination) {
     throw new Error('Empty response body')
   }
 
+  const onStart = options.onStart
+  const onProgress = options.onProgress
+
+  if (!onStart && !onProgress) {
+    const fileStream = fs.createWriteStream(destination)
+    await pipeline(Readable.fromWeb(body), fileStream)
+    return
+  }
+
+  // 响应头到达后才知道总大小，先回调一次
+  onStart?.(parseContentLength(res.headers))
+
+  const counter = new Transform({
+    transform(chunk, _encoding, callback) {
+      onProgress?.(chunk.length)
+      callback(null, chunk)
+    }
+  })
+
   const fileStream = fs.createWriteStream(destination)
-  await pipeline(Readable.fromWeb(body), fileStream)
+  await pipeline(Readable.fromWeb(body), counter, fileStream)
 }
 
 export async function extractArchive(archivePath, outputDir) {
