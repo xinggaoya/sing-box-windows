@@ -84,6 +84,29 @@ pub fn run() {
             // 参数）只在桌面运行时的 `App` 上公开，且此时窗口/webview 已创建完毕。
             tauri_plugin_web_dev_bridge::start(app)?;
 
+            // 窗口外观按平台原生化：macOS 切 Overlay 标题栏（内容延伸到标题栏 +
+            // 系统红绿灯 + 原生圆角/阴影），Windows / Linux 维持现状（实测已是
+            // 系统原生 frame + 内容延伸到标题栏）。
+            // 尽早执行：放在托盘与前端加载之前，避免首帧出现「无边框窗口」
+            // 再变「有边框窗口」的闪烁。
+            let chrome_mode = match app.get_webview_window("main") {
+                Some(window) => {
+                    match crate::app::system::window_chrome::apply_platform_window_chrome(&window)
+                    {
+                        Ok(mode) => mode,
+                        Err(err) => {
+                            tracing::warn!("窗口原生化失败，回退为自绘窗口按钮: {}", err);
+                            crate::app::system::window_chrome::WindowControlMode::Custom
+                        }
+                    }
+                }
+                None => {
+                    tracing::warn!("未找到 main 窗口，跳过窗口原生化");
+                    crate::app::system::window_chrome::WindowControlMode::Custom
+                }
+            };
+            app.manage(crate::app::system::window_chrome::WindowChromeState { mode: chrome_mode });
+
             // if cfg!(debug_assertions) {
             //     app.handle().plugin(
             //         tauri_plugin_log::Builder::default()
