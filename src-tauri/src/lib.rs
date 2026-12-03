@@ -285,6 +285,7 @@ pub fn run() {
             crate::app::network::subscription_service::get_current_proxy_mode,
             // System - System service commands
             crate::app::system::system_service::check_admin,
+            crate::app::system::window_chrome::get_window_control_mode,
             crate::app::system::system_service::restart_as_admin,
             crate::app::system::system_service::check_network_connectivity,
             crate::app::system::system_service::wait_for_network_ready,

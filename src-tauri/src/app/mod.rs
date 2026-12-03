@@ -33,6 +33,7 @@ pub mod system {
     pub mod sudo_service;
     pub mod system_service;
     pub mod update_service;
+    pub mod window_chrome;
 }
 
 // Tray services
