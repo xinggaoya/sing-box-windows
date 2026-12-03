@@ -10,10 +10,14 @@ use crate::app::singbox::config_generator::inject_custom_rules;
 use crate::app::storage::custom_rule::{
     CustomRule, CustomRuleAction, CustomRuleMatchType, STORAGE_KEY,
 };
-use crate::app::storage::enhanced_storage_service::{db_get_app_config, get_enhanced_storage};
+use crate::app::storage::enhanced_storage_service::{
+    db_get_app_config, get_enhanced_storage, EnhancedStorageService,
+};
+use crate::app::storage::state_model::AppConfig;
 use chrono::Utc;
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use tauri::AppHandle;
 use tracing::{info, warn};
@@ -165,7 +169,29 @@ async fn inject_into_active_config(app_handle: &AppHandle) {
     }
 }
 
+/// 规则增删改后的注入入口。
+///
+/// 复用 [`reapply_custom_rules`]，避免"编辑规则"与"写盘后重注入"两套逻辑漂移。
 async fn inject_into_active_config_inner(app_handle: &AppHandle) -> Result<(), String> {
+    let injected = reapply_custom_rules(app_handle).await?;
+    info!("已把 {} 条自定义规则注入活动配置", injected);
+    Ok(())
+}
+
+/// 重新把自定义规则应用到**指定**的配置文件（幂等）。
+///
+/// 为什么要单独抽一个"按路径"的入口：
+/// 订阅下载是"先写文件、后把该路径登记为活动配置"，写盘那一刻
+/// `active_config_path` 还指向旧文件；只按活动路径注入会漏掉刚写好的新文件。
+///
+/// 语义约定：
+/// - 配置文件不存在 → 返回 0（内核刚装好、还没生成配置属于正常情况，不该报错）；
+/// - 该配置处于「使用原始配置」模式 → 跳过，返回 0（不改写用户导入的原始配置）；
+/// - 注入失败 → 返回 `Err`，由调用方决定是否降级（调用方一律只 warn，不阻断主流程）。
+pub async fn reapply_custom_rules_to(
+    app_handle: &AppHandle,
+    config_path: &Path,
+) -> Result<usize, String> {
     let storage = get_enhanced_storage(app_handle)
         .await
         .map_err(|e| format!("初始化存储失败: {}", e))?;
@@ -173,33 +199,64 @@ async fn inject_into_active_config_inner(app_handle: &AppHandle) -> Result<(), S
         .await
         .map_err(|e| format!("读取应用配置失败: {}", e))?;
 
-    if is_active_config_use_original(&storage, &app_config).await {
-        info!("当前活动订阅为原始配置，跳过自定义规则注入");
-        return Ok(());
+    if is_config_use_original(&storage, &app_config, config_path).await {
+        info!(
+            "配置 {:?} 处于原始配置模式，跳过自定义规则注入",
+            config_path
+        );
+        return Ok(0);
     }
 
-    let config_path = match &app_config.active_config_path {
-        Some(p) => std::path::PathBuf::from(p),
-        None => return Ok(()),
-    };
     if !config_path.exists() {
-        return Ok(());
+        return Ok(0);
     }
 
-    let rules: Vec<CustomRule> = storage
+    let rules = load_custom_rules(&storage).await?;
+    let default_outbound = normalize_default_outbound(&app_config);
+    inject_custom_rules_into_file(config_path, &rules, default_outbound)?;
+    Ok(count_effective_rules(&rules, default_outbound))
+}
+
+/// 重新把自定义规则应用到**当前活动配置文件**（幂等）。
+///
+/// 这是所有"写活动配置文件"出口的公共收尾动作：
+/// 自定义规则只存在于数据库 + 活动配置的 `route.rules` 里，
+/// 任何整份重写活动配置的路径（订阅下载/切换、备份恢复……）都会把规则悄悄抹掉，
+/// 而数据库里规则仍是启用状态 —— 用户以为规则还在，实际早已失效。
+/// 写完配置后调用一次，规则就一定在文件里。
+///
+/// 返回值：真正被写进配置的规则条数（0 表示无需注入或没有可用规则）。
+pub async fn reapply_custom_rules(app_handle: &AppHandle) -> Result<usize, String> {
+    let app_config = db_get_app_config(app_handle.clone())
+        .await
+        .map_err(|e| format!("读取应用配置失败: {}", e))?;
+
+    let active_path = match app_config.active_config_path.as_deref() {
+        Some(path) if !path.trim().is_empty() => path.trim(),
+        // 还没有活动配置：没有可注入的目标，直接返回。
+        _ => return Ok(0),
+    };
+
+    reapply_custom_rules_to(app_handle, Path::new(active_path)).await
+}
+
+/// 读取数据库里保存的全部自定义规则（不做启用过滤）。
+async fn load_custom_rules(
+    storage: &Arc<EnhancedStorageService>,
+) -> Result<Vec<CustomRule>, String> {
+    let rules: Option<Vec<CustomRule>> = storage
         .load_generic_config(STORAGE_KEY)
         .await
-        .map_err(|e| format!("读取自定义规则失败: {}", e))?
-        .unwrap_or_default();
+        .map_err(|e| format!("读取自定义规则失败: {}", e))?;
+    Ok(rules.unwrap_or_default())
+}
 
-    let default_outbound = normalize_default_outbound(&app_config);
-    inject_custom_rules_into_file(&config_path, &rules, default_outbound)?;
-    let enabled_count = rules.iter().filter(|r| r.enabled).count();
-    info!(
-        "已把 {} 条自定义规则注入活动配置: {:?}",
-        enabled_count, config_path
-    );
-    Ok(())
+/// 统计真正会被写进配置的规则条数（启用且内容非空），与注入结果保持一致。
+fn count_effective_rules(rules: &[CustomRule], default_outbound: &str) -> usize {
+    rules
+        .iter()
+        .filter(|rule| rule.to_route_rule(default_outbound).is_some())
+        .count()
 }
 
 fn inject_custom_rules_into_file(
@@ -297,15 +354,240 @@ async fn is_active_config_use_original(
             .is_some()
 }
 
+/// 判断某份配置是否处于「使用原始配置」模式（这类配置不该被注入自定义规则）。
+///
+/// 判定来源（两处都要看）：
+/// - `subscriptions` 表里该路径对应订阅的 `use_original_config`：这是订阅记录里
+///   **真正落库**的字段，`enhanced_storage_service` 决定补丁模式（Full/PortsOnly）时也用它。
+/// - `generic_config` 里的历史键（`use_original_config` + `original_config_path:<路径>`）：
+///   即既有的 [`is_active_config_use_original`] 判断。
+///
+/// 为什么两处都要看：历史上第 2 项是唯一判据，但后端从来没有写入过这两个 key，
+/// 它实际恒为 `false` —— 只看它会让「原始配置模式」形同虚设，
+/// 自定义规则会被写进用户自己导入的原始配置里。
+async fn is_config_use_original(
+    storage: &Arc<EnhancedStorageService>,
+    app_config: &AppConfig,
+    config_path: &Path,
+) -> bool {
+    let is_active = app_config
+        .active_config_path
+        .as_deref()
+        .map(|active| Path::new(active.trim()) == config_path)
+        .unwrap_or(false);
+    if is_active && is_active_config_use_original(storage, app_config).await {
+        return true;
+    }
+
+    match storage.get_subscriptions().await {
+        Ok(subscriptions) => subscriptions.iter().any(|sub| {
+            sub.use_original_config
+                && sub
+                    .config_path
+                    .as_deref()
+                    .map(|path| Path::new(path.trim()) == config_path)
+                    .unwrap_or(false)
+        }),
+        Err(error) => {
+            // 读不到订阅列表时按"不是原始配置"处理：宁可多注入一次（台账保证幂等），
+            // 也不要让规则静默消失。
+            warn!("读取订阅列表失败，无法判断配置是否为原始配置: {}", error);
+            false
+        }
+    }
+}
+
+/// 生成自定义规则的唯一标识。
+///
+/// 用真正的 UUID v4（122 位随机数）而不是纳秒时间戳：
+/// 时间戳在同一毫秒内的并发新增会撞 id，而 id 是前端编辑/删除规则的定位键。
 fn uuid_v4() -> String {
     uuid_v4_impl()
 }
 
 fn uuid_v4_impl() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    format!("{:x}", nanos)
+    uuid::Uuid::new_v4().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// 造一个唯一的临时目录，避免并行测试互相踩。
+    fn temp_test_dir(tag: &str) -> PathBuf {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let seq = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "singbox-custom-rule-{}-{}-{}-{}",
+            tag,
+            std::process::id(),
+            nanos,
+            seq
+        ));
+        std::fs::create_dir_all(&dir).expect("创建临时目录失败");
+        dir
+    }
+
+    fn sample_rule(payload: &str) -> CustomRule {
+        let now = Utc::now();
+        CustomRule {
+            id: uuid_v4(),
+            enabled: true,
+            match_type: CustomRuleMatchType::DomainSuffix,
+            payload: payload.to_string(),
+            action: CustomRuleAction::Direct,
+            outbound: None,
+            note: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    /// 一份"订阅整份重写"之后的基础配置：只有内置规则，没有自定义规则。
+    const BASE_CONFIG: &str = r#"{
+  "route": {
+    "rules": [
+      { "rule_set": "geosite-cn", "outbound": "direct" }
+    ]
+  }
+}"#;
+
+    fn read_config(path: &Path) -> Value {
+        let content = fs::read_to_string(path).expect("读取配置失败");
+        serde_json::from_str(&content).expect("解析配置失败")
+    }
+
+    fn route_rules_of(path: &Path) -> Vec<Value> {
+        read_config(path)["route"]["rules"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn inject_writes_rule_and_ledger() {
+        let dir = temp_test_dir("inject");
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, BASE_CONFIG).expect("写入基础配置失败");
+
+        let rules = vec![sample_rule("example.com")];
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("注入失败");
+
+        let route_rules = route_rules_of(&config_path);
+        assert_eq!(route_rules.len(), 2, "应当只新增一条自定义规则");
+        assert_eq!(route_rules[0]["domain_suffix"][0], "example.com");
+        assert_eq!(route_rules[0]["outbound"], "direct");
+
+        // 台账必须存在，否则下次注入无法剔除旧规则（幂等性失效）。
+        assert!(config_path.with_extension("injected").exists());
+    }
+
+    #[test]
+    fn inject_is_idempotent() {
+        // 场景：写盘后再注入 → 规则仍在且不重复。
+        let dir = temp_test_dir("idempotent");
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, BASE_CONFIG).expect("写入基础配置失败");
+
+        let rules = vec![sample_rule("example.com")];
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("首次注入失败");
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("二次注入失败");
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("三次注入失败");
+
+        let route_rules = route_rules_of(&config_path);
+        let custom_count = route_rules
+            .iter()
+            .filter(|rule| rule.get("domain_suffix").is_some())
+            .count();
+        assert_eq!(custom_count, 1, "重复注入不得产生重复规则");
+        assert_eq!(route_rules.len(), 2, "内置规则不应丢失");
+    }
+
+    #[test]
+    fn reinject_after_full_rewrite_restores_rules() {
+        // 场景：订阅下载把活动配置整份重写（自定义规则被静默抹掉）→ 再注入一次，规则必须回来。
+        let dir = temp_test_dir("rewrite");
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, BASE_CONFIG).expect("写入基础配置失败");
+
+        let rules = vec![sample_rule("example.com")];
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("首次注入失败");
+
+        // 模拟订阅整份重写：自定义规则消失，内置规则保留。
+        fs::write(&config_path, BASE_CONFIG).expect("重写配置失败");
+        assert_eq!(route_rules_of(&config_path).len(), 1);
+
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("重写后注入失败");
+        let route_rules = route_rules_of(&config_path);
+        assert_eq!(route_rules.len(), 2);
+        assert_eq!(route_rules[0]["domain_suffix"][0], "example.com");
+    }
+
+    #[test]
+    fn inject_keeps_other_writers_changes() {
+        // 其他写入方（设置补丁 / 端口修改）对配置的修改必须在重新注入后保留。
+        let dir = temp_test_dir("other-writer");
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, BASE_CONFIG).expect("写入基础配置失败");
+
+        let rules = vec![sample_rule("example.com")];
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("首次注入失败");
+
+        let mut config = read_config(&config_path);
+        config["inbounds"] = serde_json::json!([
+            { "type": "mixed", "tag": "mixed-in", "listen_port": 7890 }
+        ]);
+        fs::write(
+            &config_path,
+            serde_json::to_string_pretty(&config).expect("序列化失败"),
+        )
+        .expect("改写配置失败");
+
+        inject_custom_rules_into_file(&config_path, &rules, "手动切换").expect("二次注入失败");
+
+        let config = read_config(&config_path);
+        assert_eq!(
+            config["inbounds"][0]["listen_port"].as_u64(),
+            Some(7890),
+            "其他写入方的修改必须保留"
+        );
+        assert_eq!(config["route"]["rules"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn disabled_rule_is_not_injected() {
+        let dir = temp_test_dir("disabled");
+        let config_path = dir.join("config.json");
+        fs::write(&config_path, BASE_CONFIG).expect("写入基础配置失败");
+
+        let mut rule = sample_rule("example.com");
+        rule.enabled = false;
+        inject_custom_rules_into_file(&config_path, &[rule], "手动切换").expect("注入失败");
+
+        assert_eq!(
+            route_rules_of(&config_path).len(),
+            1,
+            "禁用的规则不应写入配置"
+        );
+    }
+
+    #[test]
+    fn uuid_v4_is_unique_and_well_formed() {
+        let first = uuid_v4();
+        let second = uuid_v4();
+        assert_ne!(first, second, "两次生成的 id 不能相同");
+        assert_eq!(first.len(), 36, "应当是标准 UUID 字符串");
+        assert_eq!(first.chars().filter(|c| *c == '-').count(), 4);
+        // 版本位必须是 4（RFC 4122 v4），不能是时间戳伪装的十六进制串。
+        assert_eq!(
+            first.split('-').nth(2).unwrap().chars().next().unwrap(),
+            '4'
+        );
+    }
 }

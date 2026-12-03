@@ -4299,6 +4299,7 @@ dependencies = [
  "ts-rs",
  "url",
  "urlencoding",
+ "uuid",
  "walkdir",
  "which",
  "windows",

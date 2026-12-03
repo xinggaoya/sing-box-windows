@@ -357,7 +357,7 @@ export default {
       saveFailed: '保存规则失败',
       deleted: '规则已删除',
       deleteFailed: '删除规则失败',
-      restartHint: '自定义规则在保存时写入配置文件，需重启内核后生效',
+      restartHint: '自定义规则在保存时写入配置文件；订阅更新后会自动重新应用，无需手动重启内核',
       originalConfigHint: '当前订阅使用原始配置，自定义规则不会被注入到该配置',
       matchTypeOptions: {
         domain: '域名（精确）',

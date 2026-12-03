@@ -1,4 +1,5 @@
 use crate::app::constants::paths;
+use crate::app::core::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use crate::app::singbox::common::{
     ensure_kernel_log_output, PRIVATE_IP_CIDRS, RS_GEOIP_PRIVATE, RS_GEOSITE_PRIVATE, TAG_DIRECT,
 };
@@ -149,6 +150,19 @@ async fn persist_active_config_path_if_missing(
     Ok(())
 }
 
+/// 配置被恢复/重建之后补一次自定义规则注入。
+///
+/// 为什么要补：`.bak` 快照与默认模板都是"订阅写盘前"的内容，里面没有自定义规则；
+/// 不补的话内核会带着"没有规则"的配置启动，而数据库里规则仍是启用状态 ——
+/// 用户以为规则还在，实际早已失效。
+///
+/// 注入失败只 warn：配置本身已经恢复成功，不能因为规则注入失败而把启动流程带崩。
+async fn reapply_custom_rules_after_write(app_handle: &AppHandle, config_path: &Path) {
+    if let Err(e) = reapply_custom_rules_to(app_handle, config_path).await {
+        warn!("恢复配置后重新注入自定义规则失败: {}", e);
+    }
+}
+
 pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String> {
     // 从数据库获取配置路径
     let mut app_config = db_get_app_config(app_handle.clone())
@@ -172,6 +186,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
     if !config_path.exists() {
         info!("sing-box 配置文件不存在，尝试从备份恢复: {:?}", config_path);
         if try_restore_from_bak(&config_path)? {
+            reapply_custom_rules_after_write(app_handle, &config_path).await;
             return Ok(());
         }
 
@@ -182,6 +197,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
         info!("未找到可用备份，写入默认模板到: {:?}", config_path);
         write_default_config(&config_path, &app_config)?;
         persist_active_config_path_if_missing(app_handle, &config_path).await?;
+        reapply_custom_rules_after_write(app_handle, &config_path).await;
         info!("已恢复 sing-box 配置（保持 active_config_path 不变）");
         return Ok(());
     }
@@ -196,12 +212,14 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
 
                 // 优先从 `.bak` 恢复（订阅配置文件通常会有可回滚的备份）
                 if try_restore_from_bak(&config_path)? {
+                    reapply_custom_rules_after_write(app_handle, &config_path).await;
                     return Ok(());
                 }
 
                 warn!("未找到可用备份，写入默认模板到: {:?}", config_path);
                 write_default_config(&config_path, &app_config)?;
                 persist_active_config_path_if_missing(app_handle, &config_path).await?;
+                reapply_custom_rules_after_write(app_handle, &config_path).await;
                 info!("已恢复 sing-box 配置（保持 active_config_path 不变）");
                 Ok(())
             }
@@ -210,12 +228,14 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
             warn!("读取 sing-box 配置失败: {}，尝试恢复默认模板", e);
             backup_corrupted_config(&config_path);
             if try_restore_from_bak(&config_path)? {
+                reapply_custom_rules_after_write(app_handle, &config_path).await;
                 return Ok(());
             }
 
             warn!("未找到可用备份，写入默认模板到: {:?}", config_path);
             write_default_config(&config_path, &app_config)?;
             persist_active_config_path_if_missing(app_handle, &config_path).await?;
+            reapply_custom_rules_after_write(app_handle, &config_path).await;
             info!("已恢复 sing-box 配置（保持 active_config_path 不变）");
             Ok(())
         }
@@ -307,6 +327,11 @@ async fn update_singbox_config_ports(
     match fs::write(&config_path, serde_json::to_string_pretty(&config)?) {
         Ok(_) => {
             info!("已更新sing-box配置文件中的端口设置");
+            // 端口改写整份重写了活动配置文件 → 补一次自定义规则注入。
+            // 注入失败只 warn：端口更新本身已经成功，不能因此失败。
+            if let Err(e) = reapply_custom_rules_to(app_handle, &config_path).await {
+                warn!("重新注入自定义规则失败（不影响端口更新）: {}", e);
+            }
             Ok(())
         }
         Err(e) => {
