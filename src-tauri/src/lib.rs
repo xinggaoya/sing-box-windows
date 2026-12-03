@@ -281,8 +281,6 @@ pub fn run() {
             crate::app::core::proxy_service::grpc_bridge::set_group_expand,
             crate::app::core::proxy_service::grpc_bridge::get_started_at,
             // sing-box 1.14+ 新增 gRPC 桥接
-            crate::app::core::proxy_service::grpc_bridge::get_rules,
-            crate::app::core::proxy_service::grpc_bridge::get_services,
             crate::app::core::proxy_service::grpc_bridge::get_outbounds,
             crate::app::core::proxy_service::grpc_bridge::get_deprecated_warnings,
             crate::app::core::proxy_service::grpc_bridge::probe_service_status,

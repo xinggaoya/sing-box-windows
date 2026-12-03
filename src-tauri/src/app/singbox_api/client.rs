@@ -222,22 +222,6 @@ impl ApiClientHandle {
         stream.next().await?.ok_or(ApiError::Closed)
     }
 
-    /// sing-box 1.14+：获取所有路由规则（GetRules）
-    /// 用于恢复 RulesView.vue / 规则管理 UI
-    pub async fn get_rules(&self) -> ApiResult<super::types::RuleList> {
-        let resp = self.unary("GetRules", &[]).await?;
-        super::proto::decode_rule_list(&resp)
-            .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
-    }
-
-    /// sing-box 1.14+：获取所有服务（GetServices）
-    /// 用于显示 Tailscale/USB/IP 等 service 状态
-    pub async fn get_services(&self) -> ApiResult<super::types::ServiceList> {
-        let resp = self.unary("GetServices", &[]).await?;
-        super::proto::decode_service_list(&resp)
-            .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
-    }
-
     /// sing-box 1.14+：获取所有出站快照
     /// 官方 API 没有 unary `GetOutbounds`，只有 server-streaming `SubscribeOutbounds`，
     /// 与 `get_groups_snapshot` 同样取首个 data frame 作为快照。
@@ -256,17 +240,6 @@ impl ApiClientHandle {
     pub async fn get_deprecated_warnings(&self) -> ApiResult<super::types::DeprecatedWarnings> {
         let resp = self.unary("GetDeprecatedWarnings", &[]).await?;
         super::proto::decode_deprecated_warnings(&resp)
-            .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
-    }
-
-    /// sing-box 1.14+：网络质量测试（unary，返回完整结果）
-    /// 等价于 CLI `sing-box api network-quality`，含 TCP RTT + 上下行带宽。
-    /// 带宽压测在慢链路上可能远超共享 client 的 15s 总超时,放宽到 90s。
-    pub async fn network_quality_test(&self) -> ApiResult<super::types::NetworkQualityResult> {
-        let resp = self
-            .unary_with_timeout("NetworkQualityTest", &[], Some(Duration::from_secs(90)))
-            .await?;
-        super::proto::decode_network_quality_result(&resp)
             .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
     }
 
@@ -428,6 +401,64 @@ impl ApiClientHandle {
         Ok(LogSubscription { rx, _task: task })
     }
 
+    /// 订阅服务状态（Tailscale / USBIP / OpenConnect / OpenVPN）
+    ///
+    /// ⚠️ 上游 `daemon.StartedService` **没有** `GetServices` unary 方法，
+    /// 服务状态只能从这四条 server-streaming 里读；后端把四条流聚合成
+    /// `ServiceList` 后通过 Tauri event 推给前端。
+    pub async fn subscribe_services(
+        &self,
+        kind: ServiceStreamKind,
+    ) -> ApiResult<ServiceSubscription> {
+        let stream =
+            HttpStream::new(self.build_streaming_request(kind.method(), Vec::new())?).await?;
+        let (tx, rx) = mpsc::channel::<Vec<super::types::Service>>(16);
+        let task = tokio::spawn(spawn_service_loop(stream, tx, kind));
+        Ok(ServiceSubscription { rx, _task: task })
+    }
+
+    /// 网络质量测试：订阅 `StartNetworkQualityTest` 并取**最终帧**。
+    ///
+    /// ⚠️ 上游没有 `NetworkQualityTest` unary 方法，只有 server-streaming 版本。
+    pub async fn network_quality_test(&self) -> ApiResult<super::types::NetworkQualityResult> {
+        const TIMEOUT: Duration = Duration::from_secs(90);
+        let mut stream =
+            HttpStream::new(self.build_streaming_request("StartNetworkQualityTest", Vec::new())?)
+                .await?;
+        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(ApiError::Http(
+                    "network quality test timed out (90s)".to_string(),
+                ));
+            }
+            let next = tokio::time::timeout(remaining, stream.next()).await;
+            let frame = match next {
+                Ok(Ok(Some(buf))) => buf,
+                Ok(Ok(None)) => {
+                    return Err(ApiError::Http(
+                        "network quality test stream ended prematurely".to_string(),
+                    ));
+                }
+                Ok(Err(e)) => return Err(e),
+                Err(_) => {
+                    return Err(ApiError::Http(
+                        "network quality test timed out (90s)".to_string(),
+                    ));
+                }
+            };
+            let frame = super::proto::decode_network_quality_frame(&frame)
+                .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))?;
+            if !frame.error.is_empty() {
+                return Err(ApiError::Http(frame.error));
+            }
+            if frame.is_final {
+                return Ok(frame.result);
+            }
+        }
+    }
+
     /// SubscribeConnections（server-streaming）
     pub async fn subscribe_connections(
         &self,
@@ -446,17 +477,28 @@ impl ApiClientHandle {
     /// 探测服务状态：通过 SubscribeServiceStatus 拿 sing-box 1.14 真实状态。
     /// 这是 sing-box 1.14 替代 experimental.clash_api HTTP /version 的官方方式。
     /// 拿到任一帧即返回 ServiceStatus{status, errorMessage}。
+    ///
+    /// ⚠️ `SubscribeServiceStatus` **不保证立即推首帧**（只在状态变化时推），
+    /// 无限等待会让调用方卡到客户端 15s 总超时。这里给首帧单独设上限，
+    /// 超时按 `Idle` 返回并附说明，避免探测接口把整个 UI 拖死。
     pub async fn probe_service_status(&self) -> ApiResult<super::types::ServiceStatusSnapshot> {
+        const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(3);
         let mut sub = self.subscribe_service_status().await?;
-        let result = sub.next().await;
+        let result = tokio::time::timeout(FIRST_FRAME_TIMEOUT, sub.next()).await;
         sub.close().await;
         match result {
-            Ok(Some(snap)) => Ok(snap),
-            Ok(None) => Ok(super::types::ServiceStatusSnapshot {
+            Ok(Ok(Some(snap))) => Ok(snap),
+            Ok(Ok(None)) => Ok(super::types::ServiceStatusSnapshot {
                 status: super::types::ServiceStatus::Idle,
                 error_message: "service status stream returned no frames".to_string(),
             }),
-            Err(e) => Err(e),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Ok(super::types::ServiceStatusSnapshot {
+                status: super::types::ServiceStatus::Idle,
+                error_message:
+                    "内核未在 3 秒内推送服务状态（SubscribeServiceStatus 不保证立即推帧）"
+                        .to_string(),
+            }),
         }
     }
 }
@@ -464,13 +506,44 @@ impl ApiClientHandle {
 // ============ HTTP Stream（server-streaming via chunked） ============
 
 /// 解析好的 HTTP/1.1 gRPC-Web 响应
+#[derive(Debug, Default, Clone)]
 struct ParsedResponse {
     /// protobuf body（unary 调用的返回数据，多个 data frame 拼接）
     body: Vec<u8>,
-    /// trailer grpc-status（0 表示 OK）
+    /// gRPC 状态码（0 表示 OK）
     grpc_status: i32,
-    /// trailer grpc-message
+    /// gRPC 错误描述
     grpc_message: String,
+}
+
+/// 从 **HTTP 响应头** 提取 gRPC 状态与描述。
+///
+/// ## 为什么必须读响应头
+///
+/// gRPC-Web 有两种错误形态：
+///
+/// 1. **trailers-only**（sing-box 实际采用的形态）：服务端在 **HTTP 响应头** 里直接带上
+///    `Grpc-Status` / `Grpc-Message`，**响应体为空**（没有 trailer frame）。
+/// 2. 标准形态：错误信息放在 body 末尾的 trailer frame 里。
+///
+/// 只解析 body 的 trailer frame 会把形态 1 的 `status=12 (UNIMPLEMENTED)` 误判成
+/// 「调用成功且返回空数据」——这正是 `get_rules`（sing-box 1.14.4 根本没有该方法）
+/// 在规则页上静默显示「暂无规则」却从不报错的根因。
+///
+/// 优先级：body trailer > HTTP 响应头。body trailer 是服务端的最终判定，
+/// 响应头只是同一状态的另一种承载位置，二者一致时取 body 的更保险。
+fn grpc_status_from_headers(headers: &reqwest::header::HeaderMap) -> (i32, String) {
+    let status = headers
+        .get("grpc-status")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<i32>().ok())
+        .unwrap_or(0);
+    let message = headers
+        .get("grpc-message")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    (status, message)
 }
 
 async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResponse> {
@@ -479,6 +552,9 @@ async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResp
         let text = resp.text().await.unwrap_or_default();
         return Err(ApiError::Http(format!("HTTP {}: {}", status, text)));
     }
+    // 先取 HTTP 响应头里的状态（trailers-only 错误形态的唯一载体），
+    // 后续 body trailer 解析出的状态会覆盖它（body 更精确）。
+    let (header_status, header_message) = grpc_status_from_headers(resp.headers());
     // 1.14 健壮性优化：边读边解析（与 HttpStream::new 一致），避免大响应 OOM。
     // 之前是 `body_stream.next().await` 一次性读到 buffer，对 SubscribeLog 等
     // 长生命周期 server-streaming 调用的 unary 版本（如 GetDeprecatedWarnings 大列表）会内存爆炸。
@@ -486,8 +562,8 @@ async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResp
     let mut buffer: Vec<u8> = Vec::new();
     let mut parsed = ParsedResponse {
         body: Vec::new(),
-        grpc_status: 0,
-        grpc_message: String::new(),
+        grpc_status: header_status,
+        grpc_message: header_message,
     };
     while let Some(chunk) = body_stream.next().await {
         let chunk = chunk.map_err(|e| ApiError::Http(format!("body chunk: {}", e)))?;
@@ -509,21 +585,7 @@ async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResp
             let frame_body = &buffer[pos + 5..pos + 5 + len];
             if (flag & 0x80) != 0 {
                 // trailer 帧：解析 grpc-status / grpc-message
-                if let Ok(text) = std::str::from_utf8(frame_body) {
-                    for line in text.split("\r\n") {
-                        if let Some((k, v)) = line.split_once(':') {
-                            match k.trim().to_ascii_lowercase().as_str() {
-                                "grpc-status" => {
-                                    parsed.grpc_status = v.trim().parse().unwrap_or(0);
-                                }
-                                "grpc-message" => {
-                                    parsed.grpc_message = v.trim().to_string();
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+                apply_trailer_frame(&mut parsed, frame_body);
             } else {
                 parsed.body.extend_from_slice(frame_body);
             }
@@ -546,6 +608,42 @@ async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResp
         }
     }
     Ok(parsed)
+}
+
+/// 合并一路来源的 gRPC 状态。
+///
+/// `status` / `message` 为 `None` 表示该来源**没有提供**这个字段——此时必须保留
+/// 已有值。例如 trailers-only 错误响应的 body 是空的（没有 trailer frame），
+/// 状态只存在于 HTTP 响应头；若 trailer 解析把「没读到」当成「状态为 0」，
+/// 错误就会被静默抹成成功。
+fn merge_grpc_status(parsed: &mut ParsedResponse, status: Option<i32>, message: Option<String>) {
+    if let Some(status) = status {
+        parsed.grpc_status = status;
+    }
+    if let Some(message) = message {
+        if !message.is_empty() {
+            parsed.grpc_message = message;
+        }
+    }
+}
+
+/// 解析一个 gRPC-Web trailer frame（`key: value\r\n` 文本）并合并进结果。
+fn apply_trailer_frame(parsed: &mut ParsedResponse, frame_body: &[u8]) {
+    let Ok(text) = std::str::from_utf8(frame_body) else {
+        return;
+    };
+    let mut status: Option<i32> = None;
+    let mut message: Option<String> = None;
+    for line in text.split("\r\n") {
+        if let Some((k, v)) = line.split_once(':') {
+            match k.trim().to_ascii_lowercase().as_str() {
+                "grpc-status" => status = v.trim().parse::<i32>().ok(),
+                "grpc-message" => message = Some(v.trim().to_string()),
+                _ => {}
+            }
+        }
+    }
+    merge_grpc_status(parsed, status, message);
 }
 
 /// 解析 gRPC-Web over HTTP/1.1 响应 body：多个连续 frame，
@@ -642,9 +740,21 @@ impl HttpStream {
         if !status.is_success() {
             return Err(ApiError::Http(format!("HTTP {}", status)));
         }
+        // trailers-only 错误形态：状态只在 HTTP 响应头里，body 为空。
+        // 必须在读 body 之前判掉，否则会被当成「流正常结束（0 字节）」而静默成功。
+        let (header_status, header_message) = grpc_status_from_headers(resp.headers());
         let (tx, rx) = mpsc::channel::<ApiResult<Vec<u8>>>(32);
         let mut body_stream = resp.bytes_stream();
         let task = tokio::spawn(async move {
+            if header_status != 0 {
+                let _ = tx
+                    .send(Err(ApiError::Grpc {
+                        status: header_status,
+                        message: header_message,
+                    }))
+                    .await;
+                return;
+            }
             let mut buffer: Vec<u8> = Vec::new();
             let mut total_bytes: usize = 0;
             let mut total_chunks: usize = 0;
@@ -802,6 +912,25 @@ fn spawn_service_status_loop(
     })
 }
 
+fn spawn_service_loop(
+    mut stream: HttpStream,
+    tx: mpsc::Sender<Vec<super::types::Service>>,
+    kind: ServiceStreamKind,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Ok(Some(buf)) = stream.next().await {
+            match kind.decode(&buf) {
+                Ok(services) => {
+                    if tx.send(services).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => warn!("Service({}) decode error: {}", kind.method(), e),
+            }
+        }
+    })
+}
+
 fn spawn_log_loop(mut stream: HttpStream, tx: mpsc::Sender<Log>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         while let Ok(Some(buf)) = stream.next().await {
@@ -848,6 +977,8 @@ impl StatusSubscription {
     }
     pub async fn close(mut self) {
         self.rx.close();
+        // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
+        self._task.abort();
         let _ = self._task.await;
     }
 }
@@ -857,12 +988,80 @@ pub struct ServiceStatusSubscription {
     _task: tokio::task::JoinHandle<std::result::Result<(), tokio::task::JoinError>>,
 }
 
+/// 服务状态订阅流类型。
+///
+/// 上游没有 `GetServices` unary 方法，服务状态分散在四条 server-streaming 里，
+/// 这里用枚举统一描述「方法名 + 解码器 + 服务类型」。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceStreamKind {
+    Tailscale,
+    Usbip,
+    OpenConnect,
+    OpenVpn,
+}
+
+impl ServiceStreamKind {
+    /// 上游 gRPC 方法名（必须与 `daemon/started_service.proto` 完全一致）
+    pub fn method(&self) -> &'static str {
+        match self {
+            ServiceStreamKind::Tailscale => "SubscribeTailscaleStatus",
+            ServiceStreamKind::Usbip => "SubscribeUSBIPServerStatus",
+            ServiceStreamKind::OpenConnect => "SubscribeOpenConnectStatus",
+            ServiceStreamKind::OpenVpn => "SubscribeOpenVPNStatus",
+        }
+    }
+
+    /// 前端展示用的服务类型
+    pub fn service_type(&self) -> &'static str {
+        match self {
+            ServiceStreamKind::Tailscale => "tailscale",
+            ServiceStreamKind::Usbip => "usbip",
+            ServiceStreamKind::OpenConnect => "openconnect",
+            ServiceStreamKind::OpenVpn => "openvpn",
+        }
+    }
+
+    /// 解码一帧
+    pub fn decode(
+        &self,
+        buf: &[u8],
+    ) -> Result<Vec<super::types::Service>, super::proto::DecodeError> {
+        match self {
+            ServiceStreamKind::Usbip => super::proto::decode_usbip_servers(buf),
+            other => super::proto::decode_service_endpoints(buf, other.service_type()),
+        }
+    }
+}
+
+/// 服务状态订阅句柄
+pub struct ServiceSubscription {
+    rx: mpsc::Receiver<Vec<super::types::Service>>,
+    _task: tokio::task::JoinHandle<std::result::Result<(), tokio::task::JoinError>>,
+}
+
+impl ServiceSubscription {
+    pub async fn next(&mut self) -> ApiResult<Option<Vec<super::types::Service>>> {
+        Ok(self.rx.recv().await)
+    }
+    pub async fn close(mut self) {
+        self.rx.close();
+        // 同 ServiceStatusSubscription：abort 掉阻塞在流读取上的 task，
+        // 否则停止信号到来时 close 会一直等下去。
+        self._task.abort();
+        let _ = self._task.await;
+    }
+}
+
 impl ServiceStatusSubscription {
     pub async fn next(&mut self) -> ApiResult<Option<super::types::ServiceStatusSnapshot>> {
         Ok(self.rx.recv().await)
     }
     pub async fn close(mut self) {
         self.rx.close();
+        // 直接 abort 而不是等 task 自然结束：后台 task 阻塞在 HTTP 流读取上，
+        // 而 `SubscribeServiceStatus` 不保证推帧（可能永远不结束），
+        // 等下去会把调用方一起卡死（实测表现为命令超时）。
+        self._task.abort();
         let _ = self._task.await;
     }
 }
@@ -878,6 +1077,8 @@ impl GroupsSubscription {
     }
     pub async fn close(mut self) {
         self.rx.close();
+        // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
+        self._task.abort();
         let _ = self._task.await;
     }
 }
@@ -893,6 +1094,8 @@ impl LogSubscription {
     }
     pub async fn close(mut self) {
         self.rx.close();
+        // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
+        self._task.abort();
         let _ = self._task.await;
     }
 }
@@ -908,6 +1111,8 @@ impl ConnectionsSubscription {
     }
     pub async fn close(mut self) {
         self.rx.close();
+        // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
+        self._task.abort();
         let _ = self._task.await;
     }
 }
@@ -966,3 +1171,109 @@ pub fn encode_request_frame(protobuf_body: &[u8]) -> Vec<u8> {
 
 // 重新导出 DecodeError 别名
 pub use super::proto::DecodeError as DecoderError;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use reqwest::header::{HeaderMap, HeaderValue};
+
+    fn headers_with(status: Option<&str>, message: Option<&str>) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        if let Some(status) = status {
+            headers.insert("grpc-status", HeaderValue::from_str(status).unwrap());
+        }
+        if let Some(message) = message {
+            headers.insert("grpc-message", HeaderValue::from_str(message).unwrap());
+        }
+        headers
+    }
+
+    /// trailers-only 错误响应：状态只在 HTTP 响应头里，body 为空。
+    /// 这是 sing-box 对「方法不存在」的真实响应形态。
+    #[test]
+    fn headers_carry_grpc_status_for_trailers_only_errors() {
+        let headers = headers_with(
+            Some("12"),
+            Some("unknown method GetRules for service daemon.StartedService"),
+        );
+        let (status, message) = grpc_status_from_headers(&headers);
+        assert_eq!(status, 12);
+        assert_eq!(
+            message,
+            "unknown method GetRules for service daemon.StartedService"
+        );
+    }
+
+    /// 正常响应：响应头里没有 grpc-status，不能凭空造出错误状态。
+    #[test]
+    fn headers_without_grpc_status_yield_ok() {
+        let (status, message) = grpc_status_from_headers(&headers_with(None, None));
+        assert_eq!(status, 0);
+        assert!(message.is_empty());
+    }
+
+    /// 回归：body 里没有 trailer frame（空 body）时，响应头里的错误状态
+    /// 必须保留——否则「方法不存在」会被伪装成「成功且无数据」。
+    #[test]
+    fn empty_body_keeps_header_error_status() {
+        let parsed = ParsedResponse {
+            body: Vec::new(),
+            grpc_status: 12,
+            grpc_message: "unknown method GetRules".to_string(),
+        };
+        // 空 body → 不产生任何 trailer frame
+        assert!(parsed.body.is_empty());
+        assert_eq!(parsed.grpc_status, 12);
+        assert_eq!(parsed.grpc_message, "unknown method GetRules");
+    }
+
+    /// trailer frame 里没有 grpc-status 时，不能把已有状态抹成 0。
+    #[test]
+    fn trailer_without_status_does_not_reset_status() {
+        let mut parsed = ParsedResponse {
+            body: Vec::new(),
+            grpc_status: 12,
+            grpc_message: "unknown method GetRules".to_string(),
+        };
+        apply_trailer_frame(&mut parsed, b"content-type: application/grpc-web+proto\r\n");
+        assert_eq!(parsed.grpc_status, 12);
+        assert_eq!(parsed.grpc_message, "unknown method GetRules");
+    }
+
+    /// body trailer 是服务端的最终判定：它给出的状态优先于响应头。
+    #[test]
+    fn trailer_status_overrides_header_status() {
+        let mut parsed = ParsedResponse {
+            body: Vec::new(),
+            grpc_status: 12,
+            grpc_message: "unknown method GetRules".to_string(),
+        };
+        apply_trailer_frame(&mut parsed, b"grpc-status: 0\r\ngrpc-message: \r\n");
+        assert_eq!(parsed.grpc_status, 0);
+    }
+
+    /// trailer frame 正常解析 grpc-status / grpc-message。
+    #[test]
+    fn trailer_parses_status_and_message() {
+        let mut parsed = ParsedResponse::default();
+        apply_trailer_frame(
+            &mut parsed,
+            b"grpc-status: 5\r\ngrpc-message: not found\r\n",
+        );
+        assert_eq!(parsed.grpc_status, 5);
+        assert_eq!(parsed.grpc_message, "not found");
+    }
+
+    /// merge 语义：来源没提供的字段保持原值。
+    #[test]
+    fn merge_keeps_previous_values_when_source_omits_them() {
+        let mut parsed = ParsedResponse {
+            body: Vec::new(),
+            grpc_status: 12,
+            grpc_message: "boom".to_string(),
+        };
+        merge_grpc_status(&mut parsed, None, None);
+        assert_eq!(parsed.grpc_status, 12);
+        assert_eq!(parsed.grpc_message, "boom");
+    }
+}

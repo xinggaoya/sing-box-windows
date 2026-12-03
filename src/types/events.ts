@@ -1,5 +1,7 @@
 // 事件载荷类型定义，供前端监听使用
 
+import type { ServiceList } from '@/types/generated/ServiceList'
+
 export interface TrafficDataPayload {
   up: number
   down: number
@@ -53,6 +55,20 @@ export interface ConnectionsDataPayload {
   uploadTotal: number
   memory: number
 }
+
+/**
+ * `services-data` 事件载荷。
+ *
+ * ⚠️ sing-box 1.14.4 官方 gRPC API **没有** `GetServices` unary 方法：
+ * 服务状态只能从 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` /
+ * `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流里读，
+ * 由后端聚合成一份列表后通过 Tauri 事件推给前端（见 `core/kernel_service/event.rs`）。
+ *
+ * 直接复用 ts-rs 生成的 `ServiceList`（后端 emit 的就是它），
+ * 不另写一份 interface：手写副本在后端改字段时前端**不会报错**，
+ * 只会静默拿到 `undefined`——与本项目「generated 是唯一事实来源」的约定冲突。
+ */
+export type ServicesDataPayload = ServiceList
 
 export interface LogEventPayload {
   type: string

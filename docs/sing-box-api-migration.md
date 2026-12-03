@@ -66,19 +66,56 @@
 
 - 关闭 `experimental.clash_api`，所有依赖该接口的 Rust 命令、Tauri command、Vue 组件同步移除。
 - 移除 metacubexd 预下载与"打开内置 web dashboard"入口（metacubexd 是 Clash 客户端，依赖 Clash API）。
-- 规则页在官方 API 暴露 `GetRules` 后**已恢复**（见下方「规则页恢复」）；代理提供者页至今未恢复（官方 API 仍未暴露对应接口）。
+- 规则页的**运行时规则**改为读活动配置文件的 `route.rules`（见下方「规则页恢复（2026-11-09 修正）」）；代理提供者页至今未恢复（官方 API 仍未暴露对应接口）。
 - 自定义规则 CRUD（issue #62）走"写文件 + 重启内核"路径，不依赖 API，与现状一致。
 
-## 规则页恢复（2026-11-09）
+## 规则页恢复（2026-11-09 修正）
 
-迁移阶段曾以「官方 API 未暴露规则管理接口」为由隐藏规则页入口，但**同一次迁移就已经接好了
-`GetRules`**（`proxy_service/grpc_bridge.rs::get_rules`），v2.4.0 又补上了规则页的
-「自定义规则」面板——功能、路由、页面全部齐备，唯独侧边栏入口没跟着恢复，
-用户反馈「2.4.0 主界面看不到规则页」（issue #69）。
+### 事实核查：sing-box 1.14.4 **没有** `GetRules`
 
-现恢复侧边栏「规则」入口，并新增 `src/components/layout/nav-entries.test.ts` 守护：
-该测试**只认去掉注释后以 `{ label:` 开头的菜单项行**，因此入口再次被注释掉时会立刻变红
-（早期用 `toContain("t('nav.rules')")` 的写法会被注释里的同名字符串骗过，守护形同虚设）。
+本文早期版本曾断言「同一次迁移就已经接好了 `GetRules`」——**这是错的**。
+逐字节比对上游 `daemon/started_service.proto`（v1.14.4）后确认，
+`StartedService` 的方法清单里**不存在** `GetRules`（也不存在 `GetServices`、
+`NetworkQualityTest`）。实测内核响应：
+
+```
+$ curl -D - -X POST "http://127.0.0.1:12081/daemon.StartedService/GetRules" \
+    -H "Content-Type: application/grpc-web+proto" -H "X-Grpc-Web: 1" --data-binary $'\x00\x00\x00\x00\x00'
+HTTP/1.1 200 OK
+Grpc-Message: unknown method GetRules for service daemon.StartedService
+Grpc-Status: 12            ← UNIMPLEMENTED
+（响应体 0 字节）
+```
+
+### 为什么界面一直显示「暂无规则」却不报错
+
+gRPC-Web 的 **trailers-only** 错误形态把 `grpc-status` 放在 **HTTP 响应头**、body 为空。
+本项目客户端原先只解析 body 末尾的 trailer frame，于是把 `status=12` 误判为「调用成功且返回空数据」，
+`get_rules` 返回 `Ok(空列表)` → 前端 `RulesView.vue` 既不进入 catch 分支（标签仍显示「运行中」），
+又渲染出空表格。**修复**：客户端同时读 HTTP 响应头与 body trailer 的状态（见
+`src-tauri/src/app/singbox_api/client.rs::grpc_status_from_headers`）。
+
+### 现在的实现
+
+- **运行时规则**：后端命令 `get_route_rules`（`core/proxy_service/route_rule_reader.rs`）
+  读活动配置文件的 `route.rules`，解析成结构化列表。数据源是**当前生效的配置文件**，
+  不是内核 API——UI 文案必须如实说明这一点。
+  > sing-box 仍保留 Clash API 兼容层（`experimental/clashapi/rules.go` 提供 `GET /rules`，
+  > 数据源是内核运行时的 `router.Rules()`，比配置文件更精确）。本项目按决策**不引入**该兼容层。
+- **服务状态**：上游没有 `GetServices`，改为订阅
+  `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` /
+  `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流，
+  由事件中继聚合成 `services-data` 事件推给前端。
+- **网络质量测试**：上游只有 `StartNetworkQualityTest`（server-streaming），
+  后端订阅该流取 `isFinal=true` 的帧。
+
+### 官方 app 的做法（参考）
+
+官方客户端 [SagerNet/sing-box-for-desktop](https://github.com/SagerNet/sing-box-for-desktop)
+的 UI 是 [sing-box-dashboard](https://github.com/SagerNet/sing-box-dashboard) 子模块，
+其视图清单里**没有规则页**（Overview / Groups / Connections / Logs / Settings / Profile /
+Tailscale / Taildrop / OpenConnect / OpenVPN）——官方直接不做这个页面。
+本项目选择保留规则页，但必须用**真实可用的数据源**，不能拿一个上游不存在的方法硬撑。
 
 代理提供者页（`ProxyProvidersView`）仍未恢复——官方 API 至今没有对应接口。
 
@@ -89,7 +126,7 @@
 | `GET /proxies` | `SubscribeGroups` (stream) | 替换 |
 | `PUT /proxies/{group}` | `SelectOutbound(group, outbound)` | 替换 |
 | `GET /proxies/{name}/delay` | `URLTest(outboundTag)` | 替换（整组） |
-| `GET /rules` | ❌ 无 | **隐藏 UI** |
+| `GET /rules` | ❌ 无 | **替代实现**：读活动配置文件的 `route.rules`（`get_route_rules`） |
 | `PATCH /rules/disable` | ❌ 无 | **隐藏 UI** |
 | `GET /providers/proxies` | ❌ 无 | **隐藏 UI** |
 | `PUT /providers/proxies/{n}` | ❌ 无 | **隐藏 UI** |
@@ -105,7 +142,8 @@
 | ❌（无） | `SetGroupExpand(group, isExpand)` | **新增**（组展开状态内核侧持久化） |
 | ❌（无） | `GetStartedAt` | **新增**（精确显示运行时长） |
 | ❌（无） | `GetDeprecatedWarnings` | **新增**（升级后主动提示） |
-| ❌（无） | `StartNetworkQualityTest` / `StartSTUNTest` | **预留**（本次不实现 UI，预留后端命令） |
+| ❌（无） | `StartNetworkQualityTest` / `StartSTUNTest` | **已实现**（`network_quality_test` 订阅 streaming 取最终帧） |
+| ❌（无） | `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` / `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` | **已实现**（聚合成 `services-data` 事件） |
 
 ## 4 阶段执行
 
@@ -153,7 +191,7 @@
 
 - 更新 `AGENTS.md`（根 + `src-tauri/AGENTS.md` + `src-tauri/src/app/AGENTS.md` + `src/AGENTS.md`）：
   - "WHERE TO LOOK" 表更新：`core/proxy_service/` 改用 gRPC；`core/event_relay.rs` 改流式订阅；删除 `core/kernel_service/embedded.rs::ensure_external_ui` 描述；前端 `services/proxy-service.ts` 改 gRPC 调用。
-  - "NOTES" 注明：协议从 Clash API 迁移到官方 gRPC API；metacubexd 不再使用；规则 UI 已随 `GetRules` 恢复，代理提供者 UI 待官方 API 暴露后启用。
+  - "NOTES" 注明：协议从 Clash API 迁移到官方 gRPC API；metacubexd 不再使用；规则页的运行时规则读活动配置文件（上游无 `GetRules`），代理提供者 UI 待官方 API 暴露后启用。
 - 更新 `docs/CHANGELOG.md`：加 `Unreleased` 条目记录本迁移。
 - 全门禁：`cargo clippy` + `cargo test` + `pnpm lint` + `pnpm type-check`。
 

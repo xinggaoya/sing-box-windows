@@ -135,30 +135,21 @@ pub async fn get_started_at(app_handle: AppHandle) -> Result<i64, String> {
 
 // ============ sing-box 1.14+ 新增 gRPC API 桥接 ============
 
-/// 获取所有路由规则（解锁 P2.7 RulesView 恢复）
-#[tauri::command]
-pub async fn get_rules(app_handle: AppHandle) -> Result<crate::app::singbox_api::RuleList, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
-    handle
-        .get_rules()
-        .await
-        .map_err(|e| format!("获取路由规则失败: {}", e))
-}
-
-/// 获取所有运行中的服务（解锁 P2.3 Tailscale / USB/IP 状态显示）
-#[tauri::command]
-pub async fn get_services(
-    app_handle: AppHandle,
-) -> Result<crate::app::singbox_api::ServiceList, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
-    handle
-        .get_services()
-        .await
-        .map_err(|e| format!("获取服务列表失败: {}", e))
-}
-
 /// 获取所有出站快照（SubscribeOutbounds 首帧）
 /// 数据源用于恢复代理提供者 / 全量出站列表 UI 与按延迟排序
+///
+/// ⚠️ 上游 `daemon.StartedService` **没有** `GetServices` unary 方法，
+/// 服务状态只能从 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` /
+/// `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条 server-streaming 读，
+/// 由事件中继聚合成 `services-data` 事件推给前端（见 `kernel_service/event.rs`）。
+/// 因此这里**不再提供** `get_services` 命令——保留一个必然失败或恒空的接口
+/// 只会让 UI 展示假数据。
+///
+/// 数据源（每条流推的是该类型的全量快照）：
+/// - `TailscaleStatusUpdate{ endpoints }` → `TailscaleEndpointStatus`
+/// - `USBIPServerStatusUpdate{ servers }` → `USBIPServerStatus`
+/// - `OpenConnectStatusUpdate{ endpoints }` → `OpenConnectEndpointStatus`
+/// - `OpenVPNStatusUpdate{ endpoints }` → `OpenVPNEndpointStatus`
 #[tauri::command]
 pub async fn get_outbounds(
     app_handle: AppHandle,

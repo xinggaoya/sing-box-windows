@@ -65,28 +65,29 @@ pub struct OutboundList {
 
 // === sing-box 1.14 gRPC API 新增类型 ===
 
-/// sing-box 1.14 新增：路由规则（GetRules）
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Rule.ts")]
-pub struct Rule {
-    pub rule_type: String,
-    pub payload: String,
-    pub outbound: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/RuleList.ts")]
-pub struct RuleList {
-    pub rules: Vec<Rule>,
-}
-
-/// sing-box 1.14 新增：服务列表（GetServices）
+/// sing-box 1.14 新增：服务（由多条 server-streaming 聚合而成）
+///
+/// ⚠️ 上游 `daemon.StartedService` **没有** `GetServices` 这个 unary 方法，
+/// 服务状态只能从 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` /
+/// `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流里读，
+/// 由后端聚合后通过 Tauri event 推给前端（见 `kernel_service/event.rs`）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../src/types/generated/Service.ts")]
 pub struct Service {
+    /// 端点 / 服务器 tag
     pub name: String,
+    /// 服务类型：tailscale / usbip / openconnect / openvpn
     pub r#type: String,
+    /// 是否处于可用状态
     pub running: bool,
+    /// 状态详情（stateText / 错误信息等）
+    ///
+    /// ⚠️ 不要在这里拼带语言的句子（如「3 个设备」）：
+    /// 后端拼出来的中文会原样显示在界面上，非中文用户看到的就是混杂文案。
+    /// 需要计数的场景用 [`Service::device_count`] 传结构化数据，由前端用语言包组装。
+    pub detail: String,
+    /// 设备数（仅 USB/IP 服务有；其余为 None）
+    pub device_count: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -95,7 +96,11 @@ pub struct ServiceList {
     pub services: Vec<Service>,
 }
 
-/// sing-box 1.14 新增：网络质量测试结果（NetworkQualityTest）
+/// sing-box 1.14 新增：网络质量测试结果
+///
+/// ⚠️ 上游没有 `NetworkQualityTest` unary 方法，只有
+/// `StartNetworkQualityTest(NetworkQualityTestRequest) returns (stream NetworkQualityTestProgress)`，
+/// 因此结果由 streaming 的**最终帧**（`isFinal=true`）解码得到。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(
     export,
@@ -110,6 +115,19 @@ pub struct NetworkQualityResult {
     #[ts(type = "number")]
     pub upload_speed_bps: i64,
     pub upload_latency_ms: i32,
+}
+
+/// 网络质量测试的**一帧**进度（`NetworkQualityTestProgress`）。
+///
+/// 内部中间类型：streaming 会推很多帧，只有 `is_final=true` 的那帧才是结果。
+#[derive(Debug, Clone, Default)]
+pub struct NetworkQualityFrame {
+    /// 已换算好的结果字段
+    pub result: NetworkQualityResult,
+    /// 是否为最后一帧
+    pub is_final: bool,
+    /// 内核报告的错误信息
+    pub error: String,
 }
 
 /// sing-box 1.14 新增：已弃用字段告警（GetDeprecatedWarnings）

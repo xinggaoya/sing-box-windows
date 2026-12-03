@@ -45,6 +45,7 @@ import {
   useTrafficStore,
   useConnectionStore,
   useLogStore,
+  useServiceStore,
 } from '@/stores'
 
 import MessageConsumer from '@/components/MessageConsumer.vue'
@@ -72,6 +73,7 @@ const updateStore = useUpdateStore()
 const trafficStore = useTrafficStore()
 const connectionStore = useConnectionStore()
 const logStore = useLogStore()
+const serviceStore = useServiceStore()
 const configProviderTheme = computed(() => themeStore.naiveTheme)
 const themeOverrides = computed(() => themeStore.themeOverrides)
 
@@ -208,6 +210,7 @@ onMounted(async () => {
         trafficStore,
         connectionStore,
         logStore,
+        serviceStore,
         trayStore: useTrayStore(),
       },
     })

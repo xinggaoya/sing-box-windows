@@ -9,8 +9,9 @@
 //! 启动时由 `start_websocket_relay` 创建后台 task，停止内核时由 `cleanup_event_relay_tasks` 终止。
 
 use futures::FutureExt;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::Notify;
@@ -18,11 +19,14 @@ use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
 use crate::app::singbox_api::{
-    ApiClientConfig, ApiClientHandle, ConnectionEvents, Groups, Log, Status,
+    ApiClientConfig, ApiClientHandle, ConnectionEvents, Groups, Log, Service, ServiceStreamKind,
+    Status,
 };
 
 /// 全局通知：清理事件中继任务时通过此 Notify 让所有 task 退出
-pub(super) static SHOULD_STOP_EVENTS: tokio::sync::OnceCell<Notify> =
+/// 用 `Arc` 包裹：服务状态中继需要把停止信号 move 进 `'static` 的子 task，
+/// 而 `Notify` 本身不是 `Clone`，只能靠 `Arc` 共享。
+pub(super) static SHOULD_STOP_EVENTS: tokio::sync::OnceCell<Arc<Notify>> =
     tokio::sync::OnceCell::const_new();
 
 /// 当前活跃的事件中继 task 句柄
@@ -82,7 +86,7 @@ pub(super) async fn start_websocket_relay(
         }
     };
     let notify = SHOULD_STOP_EVENTS
-        .get_or_init(|| async { Notify::new() })
+        .get_or_init(|| async { Arc::new(Notify::new()) })
         .await;
 
     let status_handle = handle.clone();
@@ -116,11 +120,26 @@ pub(super) async fn start_websocket_relay(
     });
     let groups_abort = groups_task.abort_handle();
 
+    // 5) 服务状态（Tailscale / USBIP / OpenConnect / OpenVPN）：
+    //    上游没有 `GetServices` unary 方法，只能从四条 server-streaming 里读。
+    //    四条流各自推**该类型的全量快照**，因此收到一帧就用它**替换**该类型的旧条目，
+    //    再把四类合并后 emit `services-data` 给前端。
+    let services_handle = handle.clone();
+    let services_app = app_handle.clone();
+    let services_task = tokio::spawn(async move {
+        run_services_relay(services_app, services_handle, Arc::clone(notify)).await;
+    });
+    let services_abort = services_task.abort_handle();
+
     if let Ok(mut tasks) = tasks_vec().lock() {
         tasks.push(status_task);
         tasks.push(log_task);
         tasks.push(conn_task);
         tasks.push(groups_task);
+        // services_task 也必须入表：否则内核停止时 cleanup_event_relay_tasks
+        // 拿不到它的句柄，只靠 notify_waiters 唤醒——若它当时还在建流阶段，
+        // 通知会丢失，旧中继残留并继续推过期的 services-data。
+        tasks.push(services_task);
     }
 
     // 并发 cleanup 可能在"spawn 完 → 句柄注册完"的窗口内执行：那批 task 当时
@@ -134,14 +153,157 @@ pub(super) async fn start_websocket_relay(
         log_abort.abort();
         conn_abort.abort();
         groups_abort.abort();
+        services_abort.abort();
         return Ok(());
     }
 
-    info!("gRPC 事件中继已启动（4 个 server-streaming）");
+    info!("gRPC 事件中继已启动（5 个 server-streaming）");
     Ok(())
 }
 
-async fn run_status_relay(app: AppHandle, handle: ApiClientHandle, notify: &Notify) {
+/// 服务状态聚合中继：订阅四条服务状态流，合并后 emit `services-data`。
+///
+/// 每条流推送的是**该类型的全量快照**，所以收到一帧就用它整体替换该类型的旧条目；
+/// 四类之间互不影响，最终列表按 (type, name) 排序保证前端渲染顺序稳定。
+async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc<Notify>) {
+    let state: Arc<Mutex<BTreeMap<String, Vec<Service>>>> = Arc::new(Mutex::new(BTreeMap::new()));
+    let mut children = Vec::new();
+
+    // 主动补发一帧**空快照**：上游的四条流都不保证立即推首帧（只在状态变化时推），
+    // 若不补发，前端会一直停在「等待内核推送服务状态…」，无法区分
+    // 「内核确实没有这类服务」与「还没收到推送」。
+    emit_services(&app, &state);
+
+    for kind in [
+        ServiceStreamKind::Tailscale,
+        ServiceStreamKind::Usbip,
+        ServiceStreamKind::OpenConnect,
+        ServiceStreamKind::OpenVpn,
+    ] {
+        let state = Arc::clone(&state);
+        let app = app.clone();
+        let handle = handle.clone();
+        let notify = Arc::clone(&notify);
+        children.push(tokio::spawn(async move {
+            let mut backoff = RelayBackoff::new();
+            loop {
+                if notify.notified().now_or_never().is_some() {
+                    break;
+                }
+                match handle.subscribe_services(kind).await {
+                    Ok(mut sub) => loop {
+                        // 先把 `notified()` 固定到本轮循环内：`tokio::select!` 会在
+                        // 作用域结束时 drop 各个 future，直接写 `notify.notified()`
+                        // 会让借用逃出循环（owned Notify 的场景）。
+                        let notified = notify.notified();
+                        tokio::pin!(notified);
+                        tokio::select! {
+                            _ = &mut notified => {
+                                sub.close().await;
+                                return;
+                            }
+                            msg = sub.next() => match msg {
+                                Ok(Some(services)) => {
+                                    backoff.reset();
+                                    {
+                                        let mut map = lock_state(&state);
+                                        map.insert(kind.service_type().to_string(), services);
+                                    }
+                                    emit_services(&app, &state);
+                                }
+                                Ok(None) => {
+                                    warn!(
+                                        "{} 流结束 (累计成功 {}/失败 {}), 退避 {}ms 后重连",
+                                        kind.method(),
+                                        backoff.successes,
+                                        backoff.consecutive_failures,
+                                        backoff.current_ms
+                                    );
+                                    sub.close().await;
+                                    backoff.sleep().await;
+                                    break;
+                                }
+                                Err(e) => {
+                                    error!(
+                                        "{} 流错误: {}, 退避 {}ms 后重连 (累计成功 {}/失败 {})",
+                                        kind.method(),
+                                        e,
+                                        backoff.current_ms,
+                                        backoff.successes,
+                                        backoff.consecutive_failures
+                                    );
+                                    sub.close().await;
+                                    backoff.sleep().await;
+                                    break;
+                                }
+                            }
+                        }
+                    },
+                    Err(e) => {
+                        error!(
+                            "{} 连接失败: {}, 退避 {}ms 后重连",
+                            kind.method(),
+                            e,
+                            backoff.current_ms
+                        );
+                        backoff.sleep().await;
+                    }
+                }
+            }
+        }));
+    }
+
+    // 主 task：等停止通知后终止所有子 task。
+    //
+    // 同时**定期补发当前快照**（默认 30s 一次）：事件是边沿触发的，
+    // 上游不会为「晚注册」的订阅者补发历史帧。若只在建流时补发一次，
+    // 前端若在那之后才挂上监听（应用启动竞态 / 页面后开）就永远收不到，
+    // 界面会一直停在「等待内核推送服务状态…」。服务状态本身极少变化，
+    // 30 秒一次的开销可以忽略（4 条 HTTP 长连接本来就常驻）。
+    let mut ticker = tokio::time::interval(Duration::from_secs(SERVICES_SNAPSHOT_INTERVAL_SECS));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = notify.notified() => break,
+            _ = ticker.tick() => {
+                emit_services(&app, &state);
+            }
+        }
+    }
+    for child in children {
+        child.abort();
+    }
+}
+
+/// 服务状态快照的补发间隔（秒）
+const SERVICES_SNAPSHOT_INTERVAL_SECS: u64 = 30;
+
+/// 取共享状态的锁；锁 poisoned 时取回内部值而不是 panic。
+fn lock_state(
+    state: &Arc<Mutex<BTreeMap<String, Vec<Service>>>>,
+) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<Service>>> {
+    match state.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// 把四类服务状态合并成一个列表并 emit `services-data`。
+fn emit_services(app: &AppHandle, state: &Arc<Mutex<BTreeMap<String, Vec<Service>>>>) {
+    let mut services: Vec<Service> = {
+        let map = lock_state(state);
+        map.values().flatten().cloned().collect()
+    };
+    services.sort_by(|a, b| {
+        (a.r#type.clone(), a.name.clone()).cmp(&(b.r#type.clone(), b.name.clone()))
+    });
+    let payload = crate::app::singbox_api::types::ServiceList { services };
+    if let Err(e) = app.emit("services-data", &payload) {
+        warn!("emit services-data failed: {}", e);
+    }
+}
+
+async fn run_status_relay(app: AppHandle, handle: ApiClientHandle, notify: &Arc<Notify>) {
     let mut backoff = RelayBackoff::new();
     loop {
         if notify.notified().now_or_never().is_some() {
@@ -191,7 +353,7 @@ async fn run_status_relay(app: AppHandle, handle: ApiClientHandle, notify: &Noti
     }
 }
 
-async fn run_log_relay(app: AppHandle, handle: ApiClientHandle, notify: &Notify) {
+async fn run_log_relay(app: AppHandle, handle: ApiClientHandle, notify: &Arc<Notify>) {
     let mut backoff = RelayBackoff::new();
     loop {
         if notify.notified().now_or_never().is_some() {
@@ -241,7 +403,7 @@ async fn run_log_relay(app: AppHandle, handle: ApiClientHandle, notify: &Notify)
     }
 }
 
-async fn run_connections_relay(app: AppHandle, handle: ApiClientHandle, notify: &Notify) {
+async fn run_connections_relay(app: AppHandle, handle: ApiClientHandle, notify: &Arc<Notify>) {
     let mut backoff = RelayBackoff::new();
     loop {
         if notify.notified().now_or_never().is_some() {
@@ -353,7 +515,7 @@ fn emit_log(app: &AppHandle, log: &Log) {
     }
 }
 
-async fn run_groups_relay(app: AppHandle, handle: ApiClientHandle, notify: &Notify) {
+async fn run_groups_relay(app: AppHandle, handle: ApiClientHandle, notify: &Arc<Notify>) {
     let mut backoff = RelayBackoff::new();
     loop {
         if notify.notified().now_or_never().is_some() {

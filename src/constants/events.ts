@@ -12,6 +12,7 @@ import type {
   UpgradeSubscriptionRefreshFailedPayload,
   KernelFailurePayload,
   KernelOperationFailedPayload,
+  ServicesDataPayload,
   TrayNavigatePayload,
   TrayToggleProxyFeaturePayload,
 } from '@/types/events'
@@ -22,6 +23,7 @@ export const APP_EVENTS = {
   logData: 'log-data',
   connectionsData: 'connections-data',
   groupsData: 'groups-data',
+  servicesData: 'services-data',
   kernelHealth: 'kernel-health',
   kernelStatusChanged: 'kernel-status-changed',
   kernelReady: 'kernel-ready',
@@ -55,6 +57,8 @@ export type AppEventPayloads = {
   [APP_EVENTS.connectionsData]: ConnectionsDataPayload
   // groups-data 推送:对应后端 gRPC SubscribeGroups 的 Groups 结构
   [APP_EVENTS.groupsData]: { group: GroupsDataProxyGroup[] }
+  // services-data 推送:后端把四条服务状态流（Tailscale/USB-IP/OpenConnect/OpenVPN）聚合成一份列表
+  [APP_EVENTS.servicesData]: ServicesDataPayload
   [APP_EVENTS.kernelHealth]: KernelHealthPayload
   [APP_EVENTS.kernelStatusChanged]: KernelStatus
   [APP_EVENTS.kernelReady]: void
