@@ -1,5 +1,6 @@
 use crate::app::constants::paths;
 use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
+use crate::app::core::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use crate::app::storage::enhanced_storage_service::get_enhanced_storage;
 use crate::app::storage::state_model::{
     AppConfig, LocaleConfig, Subscription, ThemeConfig, UpdateConfig, WindowConfig,
@@ -567,6 +568,13 @@ async fn apply_snapshot(
         }
         // 恢复后确保 app_config 与最终可写入的活动配置路径一致。
         app_config.active_config_path = Some(config_path.to_string_lossy().to_string());
+
+        // 备份里存的是"当时的活动配置"，自定义规则不在备份范围内（它们只存在本地数据库里）。
+        // 恢复整份配置会把 route.rules 里的自定义规则抹掉 → 这里补一次注入。
+        // 注入失败只 warn：备份恢复本身已经成功，不因为规则注入失败而整单失败。
+        if let Err(error) = reapply_custom_rules_to(app, &config_path).await {
+            warn!("备份恢复后重新注入自定义规则失败: {}", error);
+        }
     } else {
         warnings.push("备份中不包含 active_config_content，已跳过配置文件回写".to_string());
     }

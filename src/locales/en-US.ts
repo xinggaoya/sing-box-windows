@@ -360,7 +360,7 @@ export default {
       deleted: 'Rule deleted',
       deleteFailed: 'Failed to delete rule',
       restartHint:
-        'Custom rules are written into the config file on save; restart the kernel to apply',
+        'Custom rules are written into the config file on save and are re-applied automatically after a subscription update',
       originalConfigHint:
         'The current subscription uses its original config, so custom rules will not be injected into it',
       matchTypeOptions: {

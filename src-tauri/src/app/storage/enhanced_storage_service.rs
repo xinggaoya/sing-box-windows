@@ -1,5 +1,6 @@
 use super::DatabaseService;
 use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
+use crate::app::core::proxy_service::custom_rule_crud::reapply_custom_rules;
 use crate::app::core::tun_profile::normalize_tun_route_exclude_address;
 use crate::app::singbox::ownership::{self, Ownership};
 use crate::app::storage::error::{StorageError, StorageResult};
@@ -178,6 +179,13 @@ pub(crate) async fn apply_runtime_config_update(
                 sync_settings_to_config_file(&config_path, effective_config, patch_mode, &ownership)
             {
                 tracing::warn!("同步活动配置文件失败: {}", error);
+            }
+            // 设置补丁改写了活动配置文件 → 补一次自定义规则注入。
+            // 补丁本身会保留 route.rules 里的既有规则，但"整份重写"的其它出口不会，
+            // 这里统一兜底，保证"写完配置 → 规则一定在文件里"。
+            // 注入失败只 warn，不让设置保存失败。
+            if let Err(error) = reapply_custom_rules(app).await {
+                tracing::warn!("重新应用自定义规则失败（不影响设置保存）: {}", error);
             }
         }
     }

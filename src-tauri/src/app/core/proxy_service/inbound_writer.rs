@@ -6,6 +6,7 @@
 //! 混在一起时很容易在重启路径上写出半新半旧的配置。
 
 use crate::app::constants::{config, messages, network_config, paths};
+use crate::app::core::proxy_service::custom_rule_crud::reapply_custom_rules;
 use crate::app::core::tun_profile::{TunProfile, TunProxyOptions};
 use crate::app::storage::enhanced_storage_service::db_get_app_config;
 use crate::app::system::config_service;
@@ -125,6 +126,12 @@ pub async fn write_inbounds_to_config(
     json_util
         .save_to_file()
         .map_err(|e| format!("{}: {}", messages::ERR_CONFIG_READ_FAILED, e))?;
+
+    // 入站改写会整份重写活动配置文件 → 补一次自定义规则注入。
+    // 注入失败只 warn：端口/入口变更本身是成功的，不能因为规则注入失败而失败。
+    if let Err(e) = reapply_custom_rules(app_handle).await {
+        warn!("重新应用自定义规则失败（不影响入站写入）: {}", e);
+    }
 
     Ok(())
 }
@@ -277,6 +284,11 @@ pub async fn update_dns_strategy(app_handle: &AppHandle, prefer_ipv6: bool) -> R
     let serialized =
         serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
     fs::write(&config_path, serialized).map_err(|e| format!("保存配置文件失败: {}", e))?;
+
+    // 同上：DNS 策略改写整份重写了活动配置文件 → 补一次自定义规则注入。
+    if let Err(e) = reapply_custom_rules(app_handle).await {
+        warn!("重新应用自定义规则失败（不影响 DNS 策略切换）: {}", e);
+    }
     Ok(())
 }
 

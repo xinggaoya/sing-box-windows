@@ -6,6 +6,9 @@ mod parser;
 use crate::app::constants::{messages, paths};
 use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::app::core::proxy_service::apply_proxy_runtime_state;
+use crate::app::core::proxy_service::custom_rule_crud::{
+    reapply_custom_rules, reapply_custom_rules_to,
+};
 use crate::app::singbox::config_generator;
 use crate::app::singbox::config_validator::{self, ValidationOutcome};
 use crate::app::singbox::ownership::{self, Ownership};
@@ -494,6 +497,11 @@ pub async fn download_subscription(
         if let Err(e) = apply_proxy_runtime_state(app_handle, &runtime_state).await {
             warn!("应用代理配置失败: {}", e);
         }
+        // 活动配置刚被"设置补丁 + 入站改写"连续写过 → 再补一次自定义规则注入兜底。
+        // 放在内核重启之前，保证重启读到的配置里带着规则。
+        if let Err(e) = reapply_custom_rules(app_handle).await {
+            warn!("重新应用自定义规则失败（不影响订阅应用）: {}", e);
+        }
         auto_manage_with_saved_config(app_handle, true, "subscription-download").await;
     }
 
@@ -568,6 +576,10 @@ pub async fn add_manual_subscription(
         let runtime_state = runtime_state_from_config(&app_config);
         if let Err(e) = apply_proxy_runtime_state(app_handle, &runtime_state).await {
             warn!("应用代理配置失败: {}", e);
+        }
+        // 同上：活动配置被连续改写后，补一次自定义规则注入兜底（在内核重启之前）。
+        if let Err(e) = reapply_custom_rules(app_handle).await {
+            warn!("重新应用自定义规则失败（不影响订阅应用）: {}", e);
         }
         auto_manage_with_saved_config(app_handle, true, "subscription-manual").await;
     }
@@ -656,7 +668,10 @@ pub fn delete_subscription_config(config_path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn rollback_subscription_config(config_path: String) -> Result<String, String> {
+pub async fn rollback_subscription_config(
+    app_handle: AppHandle,
+    config_path: String,
+) -> Result<String, String> {
     let path = PathBuf::from(&config_path);
     let backup = path.with_extension("bak");
 
@@ -665,6 +680,12 @@ pub fn rollback_subscription_config(config_path: String) -> Result<String, Strin
     }
 
     std::fs::copy(&backup, &path).map_err(|e| format!("回滚配置失败: {}", e))?;
+
+    // 回滚把配置恢复成"上一次订阅写入前"的样子，那份内容里没有自定义规则
+    // （.bak 是订阅写盘前的快照）。这里补一次注入，否则规则会静默消失。
+    if let Err(e) = reapply_custom_rules_to(&app_handle, &path).await {
+        warn!("回滚后重新注入自定义规则失败: {}", e);
+    }
 
     Ok(config_path)
 }
@@ -831,6 +852,12 @@ async fn download_and_process_subscription(
     );
     // 记录归属：这份配置由本程序生成，后续补丁按归属精确改写
     persist_ownership(app_handle, target_path, &config).await;
+    // 订阅是"整份重写"配置：之前注入的自定义规则会被静默抹掉，而数据库里规则仍是启用状态。
+    // 这里立刻补一次注入，保证后续任何一次内核重启读到的配置里都带着规则。
+    // 注入失败只 warn：订阅本身已经写盘成功，不能因为规则注入失败而让订阅失败。
+    if let Err(e) = reapply_custom_rules_to(app_handle, target_path).await {
+        warn!("重新注入自定义规则失败（不影响订阅应用）: {}", e);
+    }
     info!("订阅已更新并应用到模板，配置已保存");
     Ok((userinfo, outcome))
 }
@@ -876,6 +903,11 @@ async fn process_subscription_content(
     );
     // 记录归属：这份配置由本程序生成，后续补丁按归属精确改写
     persist_ownership(app_handle, target_path, &config).await;
+    // 同上：手动内容也是整份重写配置，必须补回自定义规则。
+    // 注入失败只 warn，不阻断手动导入。
+    if let Err(e) = reapply_custom_rules_to(app_handle, target_path).await {
+        warn!("重新注入自定义规则失败（不影响手动导入）: {}", e);
+    }
     Ok(outcome)
 }
 
