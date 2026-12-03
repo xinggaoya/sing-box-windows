@@ -394,7 +394,7 @@ export default {
       deleted: 'ルールを削除しました',
       deleteFailed: 'ルールの削除に失敗しました',
       restartHint:
-        'カスタムルールは保存時に設定ファイルへ書き込まれ、サブスクリプション更新後に自動的に再適用されます',
+        'カスタムルールは保存時に設定ファイルへ書き込まれるため、カーネルの再起動後に反映されます',
       originalConfigHint:
         '現在のサブスクリプションは元の設定を使用しているため、カスタムルールは反映されません',
       matchTypeOptions: {
@@ -625,17 +625,21 @@ export default {
     diagnostics: {
       title: 'ネットワーク診断',
       networkTest: 'ネットワーク品質テスト',
-      networkTestDesc: 'sing-box 1.14 公式 NetworkQualityTest で RTT と上下流帯域を測定します',
+      networkTestDesc: 'sing-box 1.14 公式 StartNetworkQualityTest で RTT と上下流帯域を測定します',
       runTest: 'テスト開始',
       kernelStopped: 'コアが実行されていないためテストできません',
+      networkTestFailed: 'ネットワーク品質テストに失敗しました',
       tcpRtt: 'TCP RTT',
       downloadSpeed: '下り速度',
       downloadLatency: '下り遅延',
       uploadSpeed: '上り速度',
       uploadLatency: '上り遅延',
+      deviceCount: '{count} 台',
       services: 'サービス状態',
-      servicesDesc: 'コア内で実行中のサービス（Tailscale / USB / IP など）',
-      noServices: '実行中のサービスはありません',
+      servicesDesc:
+        'コア内で実行中のサービス（Tailscale / USB / IP など）。カーネルのイベントでリアルタイムに配信されます',
+      servicesWaiting: 'カーネルのサービス状態プッシュを待機しています…',
+      noServices: 'カーネルから報告されたサービスはありません',
       running: '実行中',
       stopped: '停止済み',
       status: {

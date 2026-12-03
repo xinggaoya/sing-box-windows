@@ -1,0 +1,112 @@
+/* 网络诊断卡片（views/setting/components/SettingsDiagnosticsCard.vue）样式
+ *
+ * 由组件 `<style scoped>` 通过 `@import` 引入，保留 scoped 语义。
+ * 通用原子样式（.setting-row / .setting-label / .setting-desc …）来自
+ * `views/setting/setting-shared.css`，此处只放诊断卡片专属样式。
+ */
+
+.diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.metric-item {
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+  border: 1px solid var(--panel-border);
+}
+
+.metric-label {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  margin-bottom: var(--space-1);
+}
+
+.metric-value {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+}
+
+.alert {
+  margin: 0;
+}
+
+.alert-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.alert-detail {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.service-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.service-error {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.service-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.service-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+}
+
+.service-row:hover {
+  background: var(--bg-surface-2);
+}
+
+.service-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 服务状态详情（stateText / 设备数 / 错误信息等） */
+.service-detail {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  padding: var(--space-1) 0 var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}

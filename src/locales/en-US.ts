@@ -360,7 +360,7 @@ export default {
       deleted: 'Rule deleted',
       deleteFailed: 'Failed to delete rule',
       restartHint:
-        'Custom rules are written into the config file on save and are re-applied automatically after a subscription update',
+        'Custom rules are written into the config file on save; restart the kernel to apply',
       originalConfigHint:
         'The current subscription uses its original config, so custom rules will not be injected into it',
       matchTypeOptions: {
@@ -577,17 +577,22 @@ export default {
     diagnostics: {
       title: 'Network Diagnostics',
       networkTest: 'Network quality test',
-      networkTestDesc: 'Measure RTT and up/down bandwidth via sing-box 1.14 NetworkQualityTest',
+      networkTestDesc:
+        'Measure RTT and up/down bandwidth via sing-box 1.14 StartNetworkQualityTest',
       runTest: 'Run test',
       kernelStopped: 'Core is not running, cannot test',
+      networkTestFailed: 'Network quality test failed',
       tcpRtt: 'TCP RTT',
       downloadSpeed: 'Download speed',
       downloadLatency: 'Download latency',
       uploadSpeed: 'Upload speed',
       uploadLatency: 'Upload latency',
+      deviceCount: '{count} device(s)',
       services: 'Service status',
-      servicesDesc: 'Services currently running inside the core (Tailscale / USB / IP, etc.)',
-      noServices: 'No running services',
+      servicesDesc:
+        'Services currently running inside the core (Tailscale / USB / IP, etc.), pushed live by kernel events',
+      servicesWaiting: 'Waiting for the kernel to push service status…',
+      noServices: 'The kernel reported no services',
       running: 'Running',
       stopped: 'Stopped',
       status: {

@@ -81,7 +81,19 @@
   - **启动失败原因不再被藏起来**：状态接口此前只在事件路径带 `startup_diagnosis`，轮询路径丢了这个字段（页面一刷新就看不到失败原因）；现已补齐，设置页直接展示归因——配置非法 / 配置文件缺失 / 内核文件缺失 / 权限不足 / 需要系统密码 / 端口占用 / 启动后立即退出 / API 错误与超时
   - 新增诊断归因组件 `components/kernel/KernelDiagnosisCard.vue`，首页与设置页共用同一份（此前首页一套、设置页没有，两边容易漂移）
   - i18n：新增 `setting.kernel.installState.*` 与 `setting.kernel.diagnosis.*`（4 语言对齐）
-- **修复 2.4.0 侧边栏缺少「规则」页入口（issue #69）**：升级 sing-box 1.14 官方 gRPC API 时，规则页入口被以「官方 API 未暴露规则管理接口」为由注释掉——但**同一次迁移就已经接好了 `GetRules`**，v2.4.0 又补上了规则页的「自定义规则」面板，功能、路由、页面全部齐备，唯独入口没恢复。现恢复侧边栏「规则」入口，并新增守护测试防止它再被隐藏。
+- **修复 2.4.0 侧边栏缺少「规则」页入口（issue #69）**：升级 sing-box 1.14 官方 gRPC API 时，规则页入口被以「官方 API 未暴露规则管理接口」为由注释掉，v2.4.0 又补上了规则页的「自定义规则」面板，唯独入口没恢复。现恢复侧边栏「规则」入口，并新增守护测试防止它再被隐藏。
+  > ⚠️ 该条目原文曾称「同一次迁移就已经接好了 `GetRules`」——经核查上游 `daemon/started_service.proto` (v1.14.4) **并无 `GetRules` 方法**，详见下方「修复规则页永远显示『暂无规则』」。
+
+
+- **修复规则页永远显示「暂无规则，或内核未启动」（根因在协议层）**：
+  - **根因一：上游根本没有这个方法**——逐字节比对上游 `daemon/started_service.proto` (v1.14.4) 确认，`daemon.StartedService` 的方法清单里**不存在** `GetRules`（也不存在 `GetServices`、`NetworkQualityTest`）。内核对 `GetRules` 的真实响应是 `Grpc-Status: 12 (UNIMPLEMENTED)` + `unknown method GetRules for service daemon.StartedService` + **空响应体**。
+  - **根因二：客户端把错误静默吞成了「空结果」**——gRPC-Web 的 trailers-only 错误形态把 `grpc-status` 放在 **HTTP 响应头**、body 为空；客户端原先只解析 body 末尾的 trailer frame，于是把 `status=12` 误判为「调用成功且返回空数据」。`get_rules` 返回 `Ok(空列表)` → 前端既不进入 catch 分支（状态标签仍显示「运行中」），又渲染出空表格，**全程零报错**。
+  - **修复**：`singbox_api/client.rs` 改为同时读 HTTP 响应头与 body trailer 的 gRPC 状态（body 优先），任何「方法不存在」都会以错误形式冒泡到前端；补 6 个单元测试锁定该行为。
+  - **服务状态改多路 streaming 聚合**：上游无 `GetServices`，改为订阅 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` / `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流，由事件中继聚合成 `services-data` 事件推给前端。
+  - **网络质量测试改用真实方法**：上游只有 `StartNetworkQualityTest`（server-streaming），后端订阅该流取 `isFinal=true` 的帧；此前调用的 `NetworkQualityTest` 并不存在，同样被静默吞成「全 0 的网速」。
+  - **服务状态探测不再卡死**：`probe_service_status` 此前等 `SubscribeServiceStatus` 的首帧（该流不保证立即推帧）会一直阻塞到客户端 15s 超时，现改为 3 秒首帧上限。
+  - 移除 `get_rules` / `get_services` 两个必然失败的 Tauri 命令及其前后端类型（`Rule` / `RuleList`）；`ServiceList` 保留并改作 `services-data` 事件载荷复用。
+  - 文档更正：`docs/sing-box-api-migration.md` 与新增的 `docs/rules-page-fix-design.md` 记录设计决策（含官方客户端 `sing-box-for-desktop` **根本没有规则页**的调研结论）。
 
 - **修复自定义规则在订阅更新后被静默丢弃**：自定义规则只注入活动配置文件一次，而订阅下载会**整份重写**该配置文件且不重新注入——用户每 12 小时（订阅自动更新间隔）就会悄悄失去全部自定义规则，而界面仍显示「已启用」。
   - 现在**所有写活动配置的出口**（订阅下载/切换/手动内容、设置补丁、端口变更）在写盘后都会自动重注入自定义规则

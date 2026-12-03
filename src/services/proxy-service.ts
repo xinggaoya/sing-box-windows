@@ -10,14 +10,12 @@ import type { Groups } from '@/types/generated/Groups'
 import type { Group } from '@/types/generated/Group'
 import type { GroupItem } from '@/types/generated/GroupItem'
 import type { OutboundList } from '@/types/generated/OutboundList'
-import type { RuleList } from '@/types/generated/RuleList'
-import type { ServiceList } from '@/types/generated/ServiceList'
 import type { ServiceStatusSnapshot } from '@/types/generated/ServiceStatusSnapshot'
 import type { NetworkQualityResult } from '@/types/generated/NetworkQualityResult'
 import type { ClashModeStatus } from '@/types/generated/ClashModeStatus'
 import type { DeprecatedWarnings } from '@/types/generated/DeprecatedWarnings'
 
-export type { Groups, Group, GroupItem, OutboundList, RuleList, ServiceList, ServiceStatusSnapshot }
+export type { Groups, Group, GroupItem, OutboundList, ServiceStatusSnapshot }
 
 /** 节点测速结果（前端封装，对应 /SelectOutbound + /URLTest 调用结果） */
 export interface UrlTestResult {
@@ -135,11 +133,6 @@ export class ProxyService {
 
   // === sing-box 1.14 新增 gRPC 接口 ===
 
-  /** 获取所有路由规则（GetRules） */
-  async getRules(): Promise<RuleList> {
-    return invokeWithAppContext<RuleList>('get_rules')
-  }
-
   /** 获取全量出站快照（GetOutbounds）
    *
    * 与 `getGroups()` 的区别：Groups 是「分组视图」，Outbounds 是「内核里所有出站」的平铺列表，
@@ -149,12 +142,13 @@ export class ProxyService {
     return invokeWithAppContext<OutboundList>('get_outbounds')
   }
 
-  /** 获取运行中的服务列表（GetServices） */
-  async getServices(): Promise<ServiceList> {
-    return invokeWithAppContext<ServiceList>('get_services')
-  }
-
-  /** 探测内核服务运行状态（SubscribeServiceStatus 首帧） */
+  /**
+   * 探测内核服务运行状态（SubscribeServiceStatus 首帧）
+   *
+   * 注意：服务**列表**（Tailscale / USB-IP / OpenConnect / OpenVPN）不是 unary 接口，
+   * 上游只提供四条 server-streaming，由后端聚合后通过 `services-data` 事件推送，
+   * 前端见 `stores/kernel/ServiceStore.ts`。
+   */
   async probeServiceStatus(): Promise<ServiceStatusSnapshot> {
     return invokeWithAppContext<ServiceStatusSnapshot>('probe_service_status')
   }

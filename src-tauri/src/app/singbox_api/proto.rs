@@ -13,7 +13,7 @@ use super::types::{
     GroupItem, Groups, Log, LogEntry, LogLevel, OutboundList, ServiceStatus, ServiceStatusSnapshot,
     Status,
 };
-// 1.14 新增类型（RuleList / ServiceList / NetworkQualityResult）在 decoder 内 use，避免循环依赖
+// 1.14 新增类型（ServiceList / NetworkQualityFrame）在 decoder 内 use，避免循环依赖
 
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
@@ -409,49 +409,23 @@ pub fn decode_clash_mode_status(buf: &[u8]) -> Result<ClashModeStatus, DecodeErr
 
 // ============ sing-box 1.14 新增 decoder ============
 
-/// 1.14 GetRules 解码（RuleList 消息）
-/// proto 字段号（基于 sing-box 1.14 官方 daemon proto 估算）：
-///   RuleList.rules (1) -> repeated Rule
-///   Rule.rule_type (1, string) / Rule.payload (2, string) / Rule.outbound (3, string)
-pub fn decode_rule_list(buf: &[u8]) -> Result<super::types::RuleList, DecodeError> {
-    use super::types::Rule;
-    let mut dec = Decoder::new(buf);
-    let mut list = super::types::RuleList::default();
-    while !dec.eof() {
-        let tag = dec.read_varint()?;
-        let field = (tag >> 3) as u32;
-        let wire = (tag & 0x07) as u8;
-        if (field, wire) == (1, 2) {
-            let body = dec.read_bytes()?;
-            let mut rdec = Decoder::new(body);
-            let mut rule = Rule::default();
-            while !rdec.eof() {
-                let rtag = rdec.read_varint()?;
-                let rfield = (rtag >> 3) as u32;
-                let rwire = (rtag & 0x07) as u8;
-                match (rfield, rwire) {
-                    (1, 2) => rule.rule_type = rdec.read_string()?,
-                    (2, 2) => rule.payload = rdec.read_string()?,
-                    (3, 2) => rule.outbound = rdec.read_string()?,
-                    _ => rdec.skip_field(rwire)?,
-                }
-            }
-            list.rules.push(rule);
-        } else {
-            dec.skip_field(wire)?;
-        }
-    }
-    Ok(list)
-}
-
-/// 1.14 GetServices 解码（ServiceList 消息）
-/// proto 字段号：
-///   ServiceList.services (1) -> repeated Service
-///   Service.name (1, string) / Service.type (2, string) / Service.running (3, bool)
-pub fn decode_service_list(buf: &[u8]) -> Result<super::types::ServiceList, DecodeError> {
+/// 1.14 服务端点状态解码（Tailscale / OpenConnect / OpenVPN 共用）
+///
+/// 上游**没有** `GetServices` unary 方法，服务状态只能从四条 server-streaming 里读：
+/// - `SubscribeTailscaleStatus`   → `TailscaleStatusUpdate{ endpoints = 1 }`
+/// - `SubscribeOpenConnectStatus`  → `OpenConnectStatusUpdate{ endpoints = 1 }`
+/// - `SubscribeOpenVPNStatus`      → `OpenVPNStatusUpdate{ endpoints = 1 }`
+///
+/// 三者的端点消息**字段布局一致**，因此共用一个解码器：
+/// `endpointTag (1, string) / state (2, string) / stateText (3, string)`
+/// （Tailscale 的第 2 个字段叫 `backendState`，语义相同。）
+pub fn decode_service_endpoints(
+    buf: &[u8],
+    service_type: &str,
+) -> Result<Vec<super::types::Service>, DecodeError> {
     use super::types::Service;
     let mut dec = Decoder::new(buf);
-    let mut list = super::types::ServiceList::default();
+    let mut services = Vec::new();
     while !dec.eof() {
         let tag = dec.read_varint()?;
         let field = (tag >> 3) as u32;
@@ -459,49 +433,140 @@ pub fn decode_service_list(buf: &[u8]) -> Result<super::types::ServiceList, Deco
         if (field, wire) == (1, 2) {
             let body = dec.read_bytes()?;
             let mut sdec = Decoder::new(body);
-            let mut svc = Service::default();
+            let mut name = String::new();
+            let mut state = String::new();
+            let mut state_text = String::new();
             while !sdec.eof() {
                 let stag = sdec.read_varint()?;
                 let sfield = (stag >> 3) as u32;
                 let swire = (stag & 0x07) as u8;
                 match (sfield, swire) {
-                    (1, 2) => svc.name = sdec.read_string()?,
-                    (2, 2) => svc.r#type = sdec.read_string()?,
-                    (3, 0) => svc.running = sdec.read_bool()?,
+                    (1, 2) => name = sdec.read_string()?,
+                    (2, 2) => state = sdec.read_string()?,
+                    (3, 2) => state_text = sdec.read_string()?,
                     _ => sdec.skip_field(swire)?,
                 }
             }
-            list.services.push(svc);
+            services.push(Service {
+                name,
+                r#type: service_type.to_string(),
+                running: service_state_is_running(service_type, &state),
+                detail: if state_text.is_empty() {
+                    state
+                } else {
+                    state_text
+                },
+                device_count: None,
+            });
         } else {
             dec.skip_field(wire)?;
         }
     }
-    Ok(list)
+    Ok(services)
 }
 
-/// 1.14 NetworkQualityTest 解码
-/// proto 字段号：
-///   tcp_rtt_ms (1) / download_speed_bps (2) / download_latency_ms (3) /
-///   upload_speed_bps (4) / upload_latency_ms (5)
-pub fn decode_network_quality_result(
-    buf: &[u8],
-) -> Result<super::types::NetworkQualityResult, DecodeError> {
+/// USBIP 服务器状态解码（`SubscribeUSBIPServerStatus`）
+///
+/// `USBIPServerStatusUpdate{ servers = 1 }` →
+/// `USBIPServerStatus{ serverTag (1, string) / devices (2, repeated USBSharedDevice) }`
+pub fn decode_usbip_servers(buf: &[u8]) -> Result<Vec<super::types::Service>, DecodeError> {
+    use super::types::Service;
     let mut dec = Decoder::new(buf);
-    let mut r = super::types::NetworkQualityResult::default();
+    let mut services = Vec::new();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        if (field, wire) == (1, 2) {
+            let body = dec.read_bytes()?;
+            let mut sdec = Decoder::new(body);
+            let mut server_tag = String::new();
+            let mut device_count = 0usize;
+            while !sdec.eof() {
+                let stag = sdec.read_varint()?;
+                let sfield = (stag >> 3) as u32;
+                let swire = (stag & 0x07) as u8;
+                match (sfield, swire) {
+                    (1, 2) => server_tag = sdec.read_string()?,
+                    (2, 2) => {
+                        // devices 是嵌套 message，只统计个数（前端不需要设备明细）
+                        let _ = sdec.read_bytes()?;
+                        device_count += 1;
+                    }
+                    _ => sdec.skip_field(swire)?,
+                }
+            }
+            services.push(Service {
+                name: server_tag,
+                r#type: "usbip".to_string(),
+                running: true,
+                // 设备数走结构化字段：后端不拼带语言的句子，文案由前端语言包组装。
+                detail: String::new(),
+                device_count: Some(device_count as u32),
+            });
+        } else {
+            dec.skip_field(wire)?;
+        }
+    }
+    Ok(services)
+}
+
+/// 不同服务的「可用」判定口径不同：
+/// - Tailscale：`backendState == "Running"`
+/// - OpenConnect / OpenVPN：`state == "Connected"`
+fn service_state_is_running(service_type: &str, state: &str) -> bool {
+    match service_type {
+        "tailscale" => state.eq_ignore_ascii_case("running"),
+        "openconnect" | "openvpn" => state.eq_ignore_ascii_case("connected"),
+        _ => !state.is_empty(),
+    }
+}
+
+/// 1.14 `StartNetworkQualityTest` 的一帧进度解码
+///
+/// 上游 `NetworkQualityTestProgress` 字段号：
+///   phase (1, int32) / downloadCapacity (2, int64) / uploadCapacity (3, int64) /
+///   downloadRPM (4, int32) / uploadRPM (5, int32) / idleLatencyMs (6, int32) /
+///   elapsedMs (7, int64) / isFinal (8, bool) / error (9, string)
+pub fn decode_network_quality_frame(
+    buf: &[u8],
+) -> Result<super::types::NetworkQualityFrame, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut frame = super::types::NetworkQualityFrame::default();
+    let mut phase = 0i32;
+    let mut idle_latency_ms = 0i32;
     while !dec.eof() {
         let tag = dec.read_varint()?;
         let field = (tag >> 3) as u32;
         let wire = (tag & 0x07) as u8;
         match (field, wire) {
-            (1, 0) => r.tcp_rtt_ms = dec.read_i32()?,
-            (2, 0) => r.download_speed_bps = dec.read_i64()?,
-            (3, 0) => r.download_latency_ms = dec.read_i32()?,
-            (4, 0) => r.upload_speed_bps = dec.read_i64()?,
-            (5, 0) => r.upload_latency_ms = dec.read_i32()?,
+            (1, 0) => phase = dec.read_i32()?,
+            (2, 0) => frame.result.download_speed_bps = dec.read_i64()?,
+            (3, 0) => frame.result.upload_speed_bps = dec.read_i64()?,
+            (4, 0) => {
+                // downloadRPM：下行往返时延
+                frame.result.download_latency_ms = dec.read_i32()?;
+            }
+            (5, 0) => {
+                // uploadRPM：上行往返时延
+                frame.result.upload_latency_ms = dec.read_i32()?;
+            }
+            (6, 0) => idle_latency_ms = dec.read_i32()?,
+            (7, 0) => {
+                // elapsedMs：总耗时，前端不用，但保留在帧里便于排障
+                let _ = dec.read_i64()?;
+            }
+            (8, 0) => frame.is_final = dec.read_bool()?,
+            (9, 2) => frame.error = dec.read_string()?,
             _ => dec.skip_field(wire)?,
         }
     }
-    Ok(r)
+    // 空闲时延同时充当 TCP RTT（上游没有单独的 RTT 字段）
+    if frame.result.tcp_rtt_ms == 0 {
+        frame.result.tcp_rtt_ms = idle_latency_ms;
+    }
+    let _ = phase;
+    Ok(frame)
 }
 
 /// 1.14 GetDeprecatedWarnings 解码

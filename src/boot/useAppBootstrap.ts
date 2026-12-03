@@ -49,6 +49,7 @@ export interface AppBootstrapDeps {
     trafficStore: { initializeStore: () => Promise<void> }
     connectionStore: { initializeStore: () => Promise<void> }
     logStore: { initializeStore: () => Promise<void>; cleanupListeners: () => void }
+    serviceStore: { initializeStore: () => Promise<void> }
     trayStore: { initTray: () => Promise<boolean> }
   }
 }
@@ -69,6 +70,7 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     trafficStore,
     connectionStore,
     logStore,
+    serviceStore,
     trayStore,
   } = stores
 
@@ -180,7 +182,13 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     await logStore.initializeStore()
     cleanupFns.push(() => logStore.cleanupListeners())
 
-    await Promise.allSettled([trafficStore.initializeStore(), connectionStore.initializeStore()])
+    await Promise.allSettled([
+      trafficStore.initializeStore(),
+      connectionStore.initializeStore(),
+      // 服务状态（services-data）只有事件通道、没有 unary 查询命令：
+      // 监听器必须在应用启动时就挂上，否则诊断页打开前推过的那一帧就永远拿不到。
+      serviceStore.initializeStore(),
+    ])
 
     await trayStore.initTray()
 
