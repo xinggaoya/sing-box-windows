@@ -31,8 +31,9 @@ src-tauri/src/app/
 | 配置渲染共享层     | `singbox/config_render.rs`              | 入口 / 假 DNS server / 规则等两条路径共用的纯函数 |
 | 配置补丁（按归属） | `singbox/settings_patch.rs`             | 在已有配置上按 tag 打补丁；外来配置只改端口 |
 | 配置归属判定       | `singbox/ownership.rs`                  | 记录本程序创建的 tag；落库 `managed_config_tags:<路径>` |
-| gRPC API 交互     | `singbox_api/` + `core/proxy_service.rs` | 替代 experimental.clash_api |
-| 自定义规则 CRUD   | `core/proxy_service.rs` + `storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules` |
+| gRPC API 交互     | `singbox_api/` + `core/proxy_service/` | 替代 experimental.clash_api |
+| 自定义规则 CRUD   | `core/proxy_service/custom_rule_crud.rs` + `storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules`；所有写活动配置的出口都要重注入 |
+| 运行时路由规则（只读） | `core/proxy_service/route_rule_reader.rs` | 读活动配置文件 `route.rules`（上游无 `GetRules`） |
 | 提权状态判定      | `system/elevation/`                     | `state.rs` 为平台无关合并规则（可跨平台单测），`windows.rs` 读进程 token |
 | 窗口原生外观      | `system/window_chrome.rs`               | 判定窗口按钮由系统提供（macOS 红绿灯）还是前端自绘；macOS 的原生标题栏在**建窗期**由 `tauri.macos.conf.json` 决定，**不要**在运行时切 `set_decorations`（GCD 延迟生效会丢 `FullSizeContentView`） |
 | TUN 运行态策略    | `core/proxy_service/platform_policy.rs` | 区分「用户意图」与「运行态」，不改写用户设置 |

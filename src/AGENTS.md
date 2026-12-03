@@ -32,7 +32,7 @@ src/
 | 内核安装态 / 启动失败归因   | `stores/kernel/KernelStore.ts` + `composables/useKernelDiagnosis.ts` + `components/kernel/KernelDiagnosisCard.vue`    | 「已安装」看文件层（`installState`），「运行中」看 `version`；两者不得混用                |
 | 路由行为（含托盘）          | `router/index.ts`                                                                                                     | `/blank` 逻辑关键                                                                         |
 | 节点选择 / 测速             | `services/proxy-service.ts` + `stores/kernel/ProxyStore.ts`                                                           | gRPC API（sing-box 1.14+）                                                                |
-| 规则页（只读 + 自定义规则） | `views/RulesView.vue`                                                                                                 | 运行时规则只读（gRPC `get_rules`）+ 自定义规则 CRUD 面板                                  |
+| 规则页（只读 + 自定义规则） | `views/RulesView.vue`                                                                                                 | 运行时路由规则只读（`get_route_rules` 读活动配置文件）+ 自定义规则 CRUD 面板              |
 | 自定义规则前端接线          | `services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`                                                | 走文件+重启路径，与运行时规则语义不同，UI 需区分                                          |
 | 出站总览 / 网络诊断         | `views/OutboundsView.vue` + `composables/useOutboundList.ts` + `views/setting/components/SettingsDiagnosticsCard.vue` | 「出站」独立页（路由 `/outbounds`）与维护页诊断视图；代理页不得挂出站总览 UI              |
 | 设计系统 / 主题             | `assets/tokens.css` + `stores/app/ThemeStore.ts`                                                                      | Indigo 三层 token，主题覆盖 `--primary-*`                                                 |
@@ -71,8 +71,8 @@ pnpm type-check
 
 - `main.ts` 仅做壳层初始化；真实业务启动在 `boot/useAppBootstrap.ts`。
 - 大文件热点集中在 `views/` 与 `services/kernel-service.ts`，改动前先查现有模式。
-- **API 协议已切换**：内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_rules`、`get_services`、`select_outbound`、`url_test`、`network_quality_test`、`close_connection`、`get_clash_mode_status` 等）。
-- **规则页已恢复（只读）+ 自定义规则 CRUD**：`RulesView.vue` 上半部调 gRPC `get_rules` 展示运行时规则（只读），下半部是 `components/rules/CustomRulePanel.vue` 的自定义规则 CRUD（走文件+重启，`services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`）。代理提供者管理仍未实现（gRPC API 未暴露），详见 `docs/sing-box-api-migration.md`。
+- **API 协议已切换**：内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_route_rules`、`select_outbound`、`url_test`、`network_quality_test`、`close_connection`、`get_clash_mode_status` 等）。**注意：上游 `daemon.StartedService` 没有 `GetRules` / `GetServices` / `NetworkQualityTest`**，调用不存在的方法会被客户端吞成「空结果」，详见 `docs/sing-box-api-migration.md`。
+- **规则页（只读）+ 自定义规则 CRUD**：`RulesView.vue` 上半部调 `get_route_rules`（读**活动配置文件**的 `route.rules`）展示路由规则（只读），下半部是 `components/rules/CustomRulePanel.vue` 的自定义规则 CRUD（走文件+重启，`services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`）。服务状态（Tailscale/USBIP/OpenConnect/OpenVPN）改为订阅后端 `services-data` 事件。代理提供者管理仍未实现（gRPC API 未暴露），详见 `docs/sing-box-api-migration.md`。
 - **跨语言类型已统一**：`src/types/generated/` 是 ts-rs 生成的**唯一事实来源**（git 跟踪）；前端不得手写后端结构体对应的 interface，漂移由 `src/types/generated/grpc-types.test.ts` 守护。
 - **运行态数据通道**：后端 gRPC 订阅 → Tauri event → `event-service.ts`；前端无独立 websocket-service，事件名必须用 `constants/events.ts` 常量。
 - **代理页是「定高 + 内部滚动」布局**：`.page-shell`（flex 列）+ `.split-view`（`flex: 1`，节点网格自己内部滚动）构成。**同层不要再放有内容高度的卡片/面板**——flex 分配高度时会把 `.split-view` 压扁（`min-height: 0`），整页主体不可见（2026-10-20 的「出站总览」卡片就是这么把代理页挤废的）。辅助视图一律**独立成页面**（出站总览 → `/outbounds`），并由 `views/proxy-layout.test.ts` 守护这条约定。

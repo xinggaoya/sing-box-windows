@@ -1,0 +1,154 @@
+/* 规则页（views/RulesView.vue）样式
+ *
+ * 由页面 `<style scoped>` 通过 `@import` 引入，保留 scoped 语义
+ * （与 HomeView / ProxyView / SubView / OutboundsView 保持一致）。
+ */
+
+.rules-page {
+  max-width: var(--content-max-width, 1440px);
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* ---------- 加载 / 错误 / 空状态 ---------- */
+
+.rules-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-6) 0;
+  color: var(--text-tertiary);
+  font-size: var(--text-sm);
+}
+
+.rules-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border-color);
+  border-top-color: var(--primary-color);
+  animation: rules-spin 0.8s linear infinite;
+}
+
+@keyframes rules-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.rules-error {
+  margin: 0;
+}
+
+.rules-error-title {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+
+.rules-error-detail {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.rules-hint {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rules-hint strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+/* ---------- 表格单元格 ---------- */
+
+.rule-index {
+  display: inline-block;
+  min-width: 20px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  cursor: help;
+  border-bottom: 1px dashed var(--border-color);
+}
+
+.rule-raw {
+  margin: 0;
+  max-width: 460px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.rule-matchers {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.rule-matcher {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.rule-matcher-kind {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--primary-color);
+  background: var(--primary-soft);
+  border-radius: var(--radius-xs);
+  padding: 0 5px;
+}
+
+.rule-matcher-values {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rule-matchers-more {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  cursor: help;
+}
+
+.rule-matchers-tip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 420px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.rules-cell-outbound {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rules-cell-empty {
+  color: var(--text-tertiary);
+}

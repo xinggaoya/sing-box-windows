@@ -78,6 +78,12 @@
 
 ### A3. `get_services` / `probe_service_status` 后端就绪，前端零消费
 
+> ⚠️ **2026-12 订正**：上游 `daemon.StartedService` **没有** `GetServices` unary 方法，
+> 当年的 `get_services` 命令必然失败并被客户端吞成「空结果」，现已删除。
+> 服务状态改为订阅 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` /
+> `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流，
+> 由事件中继聚合成 `services-data` 事件推给前端。
+
 > ✅ **已完成（2026-10-19）**：诊断卡片内含服务状态列表；`probe_service_status` 已补为 Tauri 命令
 > （`src-tauri/src/app/core/proxy_service/grpc_bridge.rs` + `lib.rs` 注册），前端经 `probeServiceStatus()` 调用。
 
@@ -86,6 +92,9 @@
 - 建议：新增"服务"卡片；Tailscale endpoint 开启后展示在线节点与 Taildrop 状态
 
 ### A4. `RulesView.vue` 是只读表，规则不可管理
+
+> ⚠️ **2026-12 订正**：上游没有 `GetRules` 方法，当年的 `get_rules` 必然失败并被吞成「空列表」，
+> 现已删除；规则页改读**活动配置文件**的 `route.rules`（`get_route_rules`）。
 
 > ✅ **已完成（2026-10-19）**：`src/views/RulesView.vue` 重写为「运行时规则（只读 `get_rules`）+ 自定义规则（CRUD）」双卡片；
 > 自定义规则走 `src/services/custom-rule-service.ts` + `src/stores/kernel/CustomRuleStore.ts` + `src/components/rules/CustomRulePanel.vue`。
