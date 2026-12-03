@@ -15,6 +15,7 @@ export * from './kernel/ProxyStore'
 export * from './kernel/ConnectionStore'
 export * from './kernel/TrafficStore'
 export * from './kernel/LogStore'
+export * from './kernel/ServiceStore'
 
 // 注：这里曾有一句“规则页 UI 已隐藏”的注释，但它与事实不符 —— `router/index.ts`
 // 注册了 `/rules` 路由，`views/RulesView.vue` 存在且可达。

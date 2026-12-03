@@ -23,10 +23,13 @@ pub mod client;
 pub mod proto;
 pub mod types;
 
-pub use client::{ApiClientConfig, ApiClientHandle, GroupsSubscription, HttpStream};
+pub use client::{
+    ApiClientConfig, ApiClientHandle, GroupsSubscription, HttpStream, ServiceStreamKind,
+    ServiceSubscription,
+};
 pub use types::{
     ClashModeStatus, Connection, ConnectionEvent, ConnectionEventType, ConnectionEvents,
     DeprecatedWarning, DeprecatedWarnings, Group, GroupItem, Groups, Log, LogEntry, LogLevel,
-    NetworkQualityResult, OutboundList, Rule, RuleList, Service, ServiceList, ServiceStatus,
-    ServiceStatusSnapshot, Status,
+    NetworkQualityResult, OutboundList, Service, ServiceList, ServiceStatus, ServiceStatusSnapshot,
+    Status,
 };

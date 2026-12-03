@@ -24,6 +24,11 @@
 
     <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
 
+    <n-alert v-else-if="networkError" type="error" :bordered="false" size="small" class="alert">
+      <div class="alert-title">{{ t('setting.diagnostics.networkTestFailed') }}</div>
+      <div class="alert-detail">{{ networkError }}</div>
+    </n-alert>
+
     <div v-else-if="networkResult" class="metric-grid">
       <div class="metric-item">
         <div class="metric-label">{{ t('setting.diagnostics.tcpRtt') }}</div>
@@ -47,7 +52,7 @@
       </div>
     </div>
 
-    <!-- 服务状态 -->
+    <!-- 服务状态：列表由内核事件推送（services-data），没有可手动查询的命令 -->
     <div class="setting-row top-align">
       <div class="setting-info">
         <div class="setting-label">{{ t('setting.diagnostics.services') }}</div>
@@ -67,53 +72,74 @@
       </n-button>
     </div>
 
-    <div v-if="serviceStatus" class="service-status">
-      <n-tag size="small" round :bordered="false" :type="serviceStatusType">
-        {{ serviceStatusLabel }}
-      </n-tag>
-      <span v-if="serviceError" class="service-error">{{ serviceError }}</span>
-    </div>
+    <!-- 内核没运行时，上一轮的服务快照已失效：既不显示状态标签，也不显示旧列表 -->
+    <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
 
-    <div v-if="services.length === 0" class="hint">
-      {{ t('setting.diagnostics.noServices') }}
-    </div>
-
-    <div v-else class="service-list">
-      <div v-for="svc in services" :key="svc.name" class="service-row">
-        <span class="service-name">{{ svc.name }}</span>
-        <n-tag size="tiny" round :bordered="false" type="info">{{ svc.type }}</n-tag>
-        <n-tag size="tiny" round :bordered="false" :type="svc.running ? 'success' : 'default'">
-          {{ svc.running ? t('setting.diagnostics.running') : t('setting.diagnostics.stopped') }}
+    <template v-else>
+      <div v-if="serviceStatus || serviceError" class="service-status">
+        <n-tag v-if="serviceStatus" size="small" round :bordered="false" :type="serviceStatusType">
+          {{ serviceStatusLabel }}
         </n-tag>
+        <span v-if="serviceError" class="service-error">{{ serviceError }}</span>
       </div>
-    </div>
+
+      <!-- 还没收到过推送 ≠ 内核确实没有服务：两种情况必须分开说 -->
+      <div v-if="!servicesReceived" class="hint">
+        {{ t('setting.diagnostics.servicesWaiting') }}
+      </div>
+
+      <div v-else-if="services.length === 0" class="hint">
+        {{ t('setting.diagnostics.noServices') }}
+      </div>
+
+      <div v-else class="service-list">
+        <div v-for="svc in services" :key="`${svc.type}:${svc.name}`" class="service-row">
+          <span class="service-name">{{ svc.name }}</span>
+          <n-tag size="tiny" round :bordered="false" type="info">{{ svc.type }}</n-tag>
+          <span v-if="svc.device_count !== null" class="service-detail">
+            {{ t('setting.diagnostics.deviceCount', { count: svc.device_count }) }}
+          </span>
+          <span v-else-if="svc.detail" class="service-detail">{{ svc.detail }}</span>
+          <n-tag size="tiny" round :bordered="false" :type="svc.running ? 'success' : 'default'">
+            {{ svc.running ? t('setting.diagnostics.running') : t('setting.diagnostics.stopped') }}
+          </n-tag>
+        </div>
+      </div>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { PulseOutline, RefreshOutline } from '@vicons/ionicons5'
 import { NIcon, NTag } from 'naive-ui'
 import { useI18n } from 'vue-i18n'
 import { proxyService } from '@/services/proxy-service'
-import type { NetworkQualityResult } from '@/types/generated/NetworkQualityResult'
-import type { Service } from '@/types/generated/Service'
-import type { ServiceStatus } from '@/types/generated/ServiceStatus'
+import { useServiceStore } from '@/stores/kernel/ServiceStore'
 import { useKernelStore } from '@/stores/kernel/KernelStore'
+import { extractKernelErrorMessage } from '@/utils/kernel-errors'
+import type { NetworkQualityResult } from '@/types/generated/NetworkQualityResult'
+import type { ServiceStatus } from '@/types/generated/ServiceStatus'
 
 defineOptions({ name: 'SettingsDiagnosticsCard' })
 
 const { t } = useI18n()
 const kernelStore = useKernelStore()
+const serviceStore = useServiceStore()
 
 const networkResult = ref<NetworkQualityResult | null>(null)
+const networkError = ref('')
 const testing = ref(false)
-const services = ref<Service[]>([])
 const servicesLoading = ref(false)
 const serviceStatus = ref<ServiceStatus | ''>('')
 const serviceError = ref('')
 
 const kernelRunning = computed(() => kernelStore.isRunning)
+
+/** 服务列表来自 `services-data` 事件（后端聚合四条 server-streaming） */
+const services = computed(() => serviceStore.services)
+/** 是否已经收到过推送：用来区分「还没推送」与「内核确实没有服务」 */
+const servicesReceived = computed(() => serviceStore.received)
 
 const serviceStatusType = computed<'success' | 'warning' | 'error' | 'default'>(() => {
   switch (serviceStatus.value) {
@@ -155,36 +181,51 @@ const serviceStatusLabel = computed(() => {
 const runNetworkTest = async () => {
   if (testing.value) return
   testing.value = true
+  networkError.value = ''
   try {
     networkResult.value = await proxyService.networkQualityTest()
   } catch (error) {
     console.warn('[SettingsDiagnosticsCard] network_quality_test failed:', error)
     networkResult.value = null
+    networkError.value = extractKernelErrorMessage(error)
   } finally {
     testing.value = false
   }
 }
 
+/**
+ * 刷新服务状态。
+ *
+ * ⚠️ 服务**列表**不再有查询命令（上游没有 `GetServices`），只能由内核事件推送；
+ * 这里的「刷新」只重新探测一次整体服务状态（`probe_service_status`），
+ * 列表本身会随 `services-data` 推送自动更新。
+ */
 const refreshServices = async () => {
   if (servicesLoading.value) return
   servicesLoading.value = true
   try {
-    const [list, status] = await Promise.allSettled([
-      proxyService.getServices(),
-      proxyService.probeServiceStatus(),
-    ])
-    services.value = list.status === 'fulfilled' ? (list.value?.services ?? []) : []
-    if (status.status === 'fulfilled') {
-      serviceStatus.value = status.value?.status ?? ''
-      serviceError.value = status.value?.error_message ?? ''
-    } else {
-      serviceStatus.value = ''
-      serviceError.value = ''
-    }
+    const status = await proxyService.probeServiceStatus()
+    serviceStatus.value = status?.status ?? ''
+    serviceError.value = status?.error_message ?? ''
+  } catch (error) {
+    console.warn('[SettingsDiagnosticsCard] probe_service_status failed:', error)
+    serviceStatus.value = ''
+    serviceError.value = extractKernelErrorMessage(error)
   } finally {
     servicesLoading.value = false
   }
 }
+
+// 内核停机后，上一次探测到的服务状态立即失效：
+// 内核不会再推新帧，留着旧值只会让界面显示「已启动」的假状态。
+watch(
+  () => kernelStore.isRunning,
+  (running) => {
+    if (running) return
+    serviceStatus.value = ''
+    serviceError.value = ''
+  },
+)
 
 const formatLatency = (ms: number) => {
   if (!ms || ms < 0) return '—'
@@ -199,87 +240,18 @@ const formatSpeed = (bps: number) => {
 }
 
 onMounted(() => {
+  // 组件级订阅：store 内部是引用计数，这里多持一份，
+  // 组件卸载时只释放自己这份（应用级那份由 bootstrap 持有）。
+  void serviceStore.subscribe()
   if (kernelRunning.value) void refreshServices()
+})
+
+onUnmounted(() => {
+  serviceStore.unsubscribe()
 })
 </script>
 
 <style scoped>
-.diagnostics {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-.metric-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
-.metric-item {
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-2);
-  border: 1px solid var(--panel-border);
-}
-
-.metric-label {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  margin-bottom: var(--space-1);
-}
-
-.metric-value {
-  font-size: var(--text-md);
-  font-weight: 700;
-  color: var(--text-primary);
-  font-family: var(--font-mono);
-}
-
-.service-status {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-bottom: var(--space-2);
-}
-
-.service-error {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
-
-.service-list {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.service-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-}
-
-.service-row:hover {
-  background: var(--bg-surface-2);
-}
-
-.service-name {
-  flex: 1;
-  min-width: 0;
-  font-size: var(--text-sm);
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.hint {
-  padding: var(--space-1) 0 var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-}
+/* 样式抽到 `@/assets/views/SettingsDiagnosticsCard.css`，与其它页面/组件保持一致。 */
+@import '@/assets/views/SettingsDiagnosticsCard.css';
 </style>

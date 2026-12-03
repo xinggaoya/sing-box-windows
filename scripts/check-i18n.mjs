@@ -43,7 +43,12 @@ function loadLocale(file) {
 
 function listLocaleFiles() {
   return readdirSync(LOCALES_DIR)
-    .filter((name) => name.endsWith('.ts') && name !== 'index.ts')
+    // 排除测试文件：`*.test.ts` 不是语言包（里面含 import/describe，脚本按 ESM 求值会报
+    // "Cannot use import statement outside a module"），误当语言包会让门禁直接崩掉。
+    .filter(
+      (name) =>
+        name.endsWith('.ts') && name !== 'index.ts' && !name.endsWith('.test.ts'),
+    )
     .map((name) => join(LOCALES_DIR, name))
 }
 
