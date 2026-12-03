@@ -96,6 +96,7 @@
 | 浏览器调试桥         | 外部插件 `xinggaoya/tauri-plugin-web-dev-bridge` | 让普通浏览器直连**运行中**的真实后端（真实数据，非 mock）；Rust 侧 git 依赖 + 前端 npm git 依赖，详见 `docs/development.md` |
 | 浏览器自动化测试     | `docs/automation.md`                              | AI/脚本驱动浏览器做端到端调试与回归；基于浏览器调试桥，含 agent-browser 命令清单与常见坑 |
 | TUN 提权/重启问题清单 | `docs/tun-privilege-restart-issues.md`             | 12 条问题的定位与修复状态；TUN 相关改动先看这里 |
+| 窗口装饰 / 平台原生外观 | `src-tauri/src/app/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows/Linux 实测已是原生 frame + 内容延伸到标题栏；设计与实测见 `docs/window-chrome-design.md` |
 
 ## CODE MAP
 
@@ -182,3 +183,4 @@ pnpm tauri build:linux:rpm
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`src-tauri/src/app/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
+- ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 在 `setup()` 里由 `app/system/window_chrome.rs` 切到原生 Overlay 标题栏（等价 `titleBarStyle:"Overlay"` + 隐藏标题文字），**两步顺序不可颠倒**——`set_decorations(true)` 会把窗口 style mask 重置为 `Titled` 系并丢掉 `FullSizeContentView`，必须紧接着再 `set_title_bar_style(Overlay)`；运行时没有 `hidden_title` API，用 `set_title("")` 等价替代。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 的圆角来自 Wayland 合成器（X11 下 frameless 即直角，与 Electron 同），不要用 CSS 模拟。详见 `docs/window-chrome-design.md`。

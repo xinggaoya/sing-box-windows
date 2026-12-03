@@ -12,7 +12,7 @@ src-tauri/
 │   └── app/singbox_api/  # sing-box 1.14+ 官方 gRPC API 客户端（gRPC-Web over HTTP/1.1）
 ├── types/generated/ # ts-rs 本地中间产物（gitignore），勿依赖勿修改
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
-├── tauri.conf.json # 应用窗口/打包配置（decorations:false，bundle 全平台目标）
+├── tauri.conf.json # 应用窗口/打包配置（基线 decorations:false；macOS 由 window_chrome.rs 切原生 Overlay，bundle 全平台目标）
 ├── resources/kernel/ # pnpm kernel:fetch 下载的内核二进制（不入库）
 └── icons/          # 多平台图标资源
 ```
@@ -31,6 +31,7 @@ src-tauri/
 | 应用内更新     | `src/app/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
 | 平台差异实现   | `src/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
+| 窗口原生外观   | `src/app/system/window_chrome.rs` | macOS 切 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows / Linux 维持现状；`get_window_control_mode` 回读结果给前端 |
 | 日志目录 / 写入器   | `src/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
 ## CONVENTIONS
@@ -62,7 +63,7 @@ cd src-tauri && cargo test
 - **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `singbox_api/` 无需跟版。内核版本号的兜底值在 `core/kernel_service/download.rs`（现为 1.14.4）。
 - **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口，规则页仅只读展示（`get_rules`），等待上游 API 扩展。
 - **应用更新**不走 tauri-plugin-updater，由 `system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
-- 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口 `decorations: false` 自绘。
+- 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口基线配置 `decorations: false` 自绘顶栏，**macOS 例外**：启动时由 `src/app/system/window_chrome.rs` 切到系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影），Windows / Linux 保持无边框自绘。
 - 新增/修改命令后必须同步：`lib.rs` 注册、前端 service、对应层级 AGENTS.md（见根 AGENTS.md 的 DOC SYNC GATE）。
 - **全局 tracing subscriber 只能设置一次**：`log_util::install_direct_subscriber` 在 `lib.rs::run()` 里调用，全局默认只能设置一次；后续任何需要安装 subscriber 的代码都会失败。
 - **开发调试走浏览器直连**：`pnpm tauri dev` 后可用普通浏览器打开 vite dev server 地址调试前端，并拿到真实后端数据（外部插件 `tauri-plugin-web-dev-bridge`）。桥在应用进程内合成真正的 Tauri IPC 消息，因此新命令无需在插件侧登记。用法见根目录 `docs/development.md`，自动化测试见 `docs/automation.md`。
