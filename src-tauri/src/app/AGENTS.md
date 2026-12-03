@@ -10,7 +10,7 @@
 src-tauri/src/app/
 ├── core/          # 内核启停、代理模式、gRPC 查询、事件中继
 ├── network/       # 订阅下载、解析、模式切换、自动更新
-├── system/        # 更新（自研）、权限、系统状态、后台任务、启动恢复
+├── system/        # 更新（自研）、权限、系统状态、后台任务、启动恢复、窗口原生外观
 ├── storage/       # SQLite 服务与状态模型（含 custom_rule）
 ├── singbox/       # 配置语义与渲染（config_intent / config_render / config_generator / settings_patch / ownership）
 ├── singbox_api/   # sing-box 1.14+ 官方 gRPC API 客户端
@@ -34,6 +34,7 @@ src-tauri/src/app/
 | gRPC API 交互     | `singbox_api/` + `core/proxy_service.rs` | 替代 experimental.clash_api |
 | 自定义规则 CRUD   | `core/proxy_service.rs` + `storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules` |
 | 提权状态判定      | `system/elevation/`                     | `state.rs` 为平台无关合并规则（可跨平台单测），`windows.rs` 读进程 token |
+| 窗口原生外观      | `system/window_chrome.rs`               | 判定窗口按钮由系统提供（macOS 红绿灯）还是前端自绘；macOS 的原生标题栏在**建窗期**由 `tauri.macos.conf.json` 决定，**不要**在运行时切 `set_decorations`（GCD 延迟生效会丢 `FullSizeContentView`） |
 | TUN 运行态策略    | `core/proxy_service/platform_policy.rs` | 区分「用户意图」与「运行态」，不改写用户设置 |
 | TUN inbound 渲染  | `core/tun_profile.rs`                   | **唯一实现**；生成路径与运行时切换路径共用 |
 | 事件中继          | `core/kernel_service/event.rs`           | 4 个 gRPC server-streaming（Status/Log/Connections/Groups），指数退避+清理纪元 |

@@ -11,7 +11,7 @@ src/
 ├── assets/       # tokens.css（Indigo 设计系统三层 token）与全局样式
 ├── boot/         # 启动编排（useAppBootstrap）
 ├── components/   # common/ layout/ system/ + 根级通用件（VirtualList、UpdateModal 等）
-├── composables/  # useCleanup、useKernelStatus、usePageTheme、useVirtualization
+├── composables/  # useCleanup、useKernelStatus、usePageTheme、useVirtualization、useWindowChrome
 ├── constants/    # 仅 events.ts（前后端共享事件名，约 27 个）
 ├── locales/      # zh-CN(默认)/en-US/ja-JP/ru-RU
 ├── router/       # 路由与 /blank 托盘态
@@ -39,6 +39,7 @@ src/
 | 资源清理                    | `composables/useCleanup.ts`                                                                                           | 组件卸载统一清理监听/定时器                                                               |
 | 高级设置表单                | `views/setting/useAdvancedSettingsForm.ts` + `components/SettingsAdvancedTab.vue`                                     | sing-box 高级选项（DNS / 规则 / 实验性）；文案一律走 locale 语言包                        |
 | TUN 切换 / 提权             | `composables/useTunToggle.ts`                                                                                         | 统一状态机；平台提权经 `ensurePrivilege` 注入，首页与托盘共用 `ensureWindowsTunPrivilege` |
+| 窗口按钮模式                | `composables/useWindowChrome.ts` + `components/layout/AppHeader.vue`                                                  | macOS 用系统红绿灯（顶栏留白、不画自绘按钮）；其余平台自绘；拿不到则回退自绘              |
 
 ## CONVENTIONS (FRONTEND ONLY)
 

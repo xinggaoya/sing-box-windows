@@ -80,32 +80,22 @@ pub fn run() {
         // 浏览器调试桥：让普通浏览器直连运行中的真实后端（release 构建自动跳过）
         .plugin(tauri_plugin_web_dev_bridge::Builder::new().build())
         .setup(move |app| {
+            // 窗口按钮由系统提供（macOS 红绿灯）还是需要前端自绘：按窗口**实际**
+            // 的装饰状态判定 —— macOS 的原生 Overlay 标题栏由构建期配置
+            // `tauri.macos.conf.json` 决定（运行时切换样式有 GCD 延迟生效的竞态，
+            // 详见 app/system/window_chrome.rs 的模块注释）。
+            // 必须在调试桥启动之前注册状态：否则外部浏览器可能先于状态就绪发起调用。
+            let chrome_mode = app
+                .get_webview_window("main")
+                .map(|window| {
+                    crate::app::system::window_chrome::detect_window_control_mode(&window)
+                })
+                .unwrap_or(crate::app::system::window_chrome::WindowControlMode::Custom);
+            app.manage(crate::app::system::window_chrome::WindowChromeState { mode: chrome_mode });
+
             // 调试桥必须在 setup 钩子里启动：`App<Wry>::invoke_key()`（合成 IPC 消息的必备
             // 参数）只在桌面运行时的 `App` 上公开，且此时窗口/webview 已创建完毕。
             tauri_plugin_web_dev_bridge::start(app)?;
-
-            // 窗口外观按平台原生化：macOS 切 Overlay 标题栏（内容延伸到标题栏 +
-            // 系统红绿灯 + 原生圆角/阴影），Windows / Linux 维持现状（实测已是
-            // 系统原生 frame + 内容延伸到标题栏）。
-            // 尽早执行：放在托盘与前端加载之前，避免首帧出现「无边框窗口」
-            // 再变「有边框窗口」的闪烁。
-            let chrome_mode = match app.get_webview_window("main") {
-                Some(window) => {
-                    match crate::app::system::window_chrome::apply_platform_window_chrome(&window)
-                    {
-                        Ok(mode) => mode,
-                        Err(err) => {
-                            tracing::warn!("窗口原生化失败，回退为自绘窗口按钮: {}", err);
-                            crate::app::system::window_chrome::WindowControlMode::Custom
-                        }
-                    }
-                }
-                None => {
-                    tracing::warn!("未找到 main 窗口，跳过窗口原生化");
-                    crate::app::system::window_chrome::WindowControlMode::Custom
-                }
-            };
-            app.manage(crate::app::system::window_chrome::WindowChromeState { mode: chrome_mode });
 
             // if cfg!(debug_assertions) {
             //     app.handle().plugin(

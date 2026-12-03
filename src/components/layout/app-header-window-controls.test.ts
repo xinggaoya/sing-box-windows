@@ -39,7 +39,7 @@ describe('AppHeader 窗口按钮', () => {
 
   it('原生红绿灯模式给顶栏左侧留出空间', () => {
     const wrapper = mount(AppHeader, { props: { ...baseProps, controlMode: 'native' } })
-    expect(wrapper.attributes('style')).toContain('--traffic-light-inset: 56px')
+    expect(wrapper.attributes('style')).toContain('--traffic-light-inset: 64px')
   })
 
   it('自绘模式不留白', () => {

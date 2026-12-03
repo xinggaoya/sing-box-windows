@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   TRAFFIC_LIGHT_INSET,
   shouldRenderCustomControls,
@@ -34,5 +34,74 @@ describe('shouldRenderCustomControls', () => {
   it('原生红绿灯与未知模式都不渲染（避免重复按钮）', () => {
     expect(shouldRenderCustomControls('native')).toBe(false)
     expect(shouldRenderCustomControls(null)).toBe(false)
+  })
+})
+
+/**
+ * 后端模式读取
+ *
+ * 这一段是「用户能不能关掉窗口」的最后一道防线：后端命令失败、返回异常值，
+ * 或者前端还没拿到结果时，都必须落到「自绘窗口按钮」——自绘按钮在任何平台
+ * 都可用，回退成原生模式反而可能让窗口既没有红绿灯也没有关闭入口。
+ */
+const { getWindowControlMode } = vi.hoisted(() => ({ getWindowControlMode: vi.fn() }))
+
+vi.mock('@/services/system-service', () => ({
+  systemService: {
+    getWindowControlMode: () => getWindowControlMode(),
+  },
+}))
+
+/** 模块级状态在测试间需要隔离，否则前一个用例的结果会污染下一个 */
+async function freshComposable() {
+  vi.resetModules()
+  return import('@/composables/useWindowChrome')
+}
+
+describe('useWindowChrome.load', () => {
+  beforeEach(() => {
+    getWindowControlMode.mockReset()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+
+  it('后端返回 native 时采用系统红绿灯', async () => {
+    getWindowControlMode.mockResolvedValue('native')
+    const { useWindowChrome } = await freshComposable()
+    const { mode, load } = useWindowChrome()
+
+    await load()
+
+    expect(mode.value).toBe('native')
+  })
+
+  it('后端请求失败时回退为自绘窗口按钮', async () => {
+    getWindowControlMode.mockRejectedValue(new Error('状态未注册'))
+    const { useWindowChrome } = await freshComposable()
+    const { mode, load } = useWindowChrome()
+
+    await load()
+
+    expect(mode.value).toBe('custom')
+  })
+
+  it('后端返回无法识别的值时回退为自绘窗口按钮', async () => {
+    getWindowControlMode.mockResolvedValue('weird')
+    const { useWindowChrome } = await freshComposable()
+    const { mode, load } = useWindowChrome()
+
+    await load()
+
+    expect(mode.value).toBe('custom')
+  })
+
+  it('重复调用只请求一次', async () => {
+    getWindowControlMode.mockResolvedValue('custom')
+    const { useWindowChrome } = await freshComposable()
+    const { load } = useWindowChrome()
+
+    await load()
+    await load()
+
+    expect(getWindowControlMode).toHaveBeenCalledTimes(1)
   })
 })

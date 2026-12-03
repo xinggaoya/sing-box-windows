@@ -12,10 +12,11 @@ export type WindowControlMode = 'native' | 'custom'
 /**
  * macOS 原生红绿灯额外需要的左侧留白（px）。
  *
- * 红绿灯占窗口左侧约 13~67px，顶栏基础内边距为 16px，因此额外让出 56px，
- * 合计 72px，保证 logo 与应用名不会被红绿灯压住。
+ * 红绿灯占窗口左侧约 13~65px，顶栏基础内边距为 16px，因此额外让出 64px，
+ * 合计 80px，给 logo 与应用名留出足够余量（红绿灯位置可被系统调整，
+ * 余量宁多勿少）。
  */
-export const TRAFFIC_LIGHT_INSET = 56
+export const TRAFFIC_LIGHT_INSET = 64
 
 /** 模式 → 顶栏左侧额外留白；未知模式按 0 处理 */
 export function trafficLightInset(mode: WindowControlMode | null): number {
@@ -32,7 +33,8 @@ export function shouldRenderCustomControls(mode: WindowControlMode | null): bool
   return mode === 'custom'
 }
 
-// 窗口控制模式在运行期不会变化，全应用共用一份
+// 窗口控制模式在运行期不会变化，全应用共用一份。
+// 注意：这是模块级状态，测试里需要 `vi.resetModules()` 做隔离。
 const mode = ref<WindowControlMode | null>(null)
 
 export function useWindowChrome(): {
