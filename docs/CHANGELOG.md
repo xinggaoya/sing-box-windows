@@ -4,6 +4,68 @@
 
 ### 🐛 问题修复
 
+- **修复订阅节点识别不完整（`hysteria` v1 与 `anytls` 丢失）**：解析器的协议白名单
+  与 Clash 转换缺少 hysteria v1，相关节点被静默丢弃；同时订阅默认以 sing-box UA
+  请求，而部分机场面板的 sing-box 目标会直接丢弃 only-Clash 协议（如 anytls），
+  返回的配置看似正常但节点集合并不完整。
+  - 解析器新增 hysteria v1：sing-box JSON 白名单、Clash YAML 转换（`auth_str` /
+    `up` / `down` / `obfs` / `ports`）、`hysteria://` URI 解析
+  - 生成自有配置时改用 Clash/Mihomo 兼容 UA 拉取订阅（节点集合最完整），解析不到
+    节点时自动回退默认 UA；「使用原始配置」模式仍保持 sing-box UA 以拿到原始 JSON
+  - **Clash YAML 转换补齐协议保真度**（订阅改走 Clash UA 后，转换器丢字段会让原本
+    能用的节点变成「在列表里但连不上」）：
+    - VLESS / VMess / Trojan 的 `reality-opts` → `tls.reality`，并强制补上
+      `tls.utls`（sing-box 的 REALITY 客户端缺 uTLS 会直接报
+      `uTLS is required by reality client` 拒绝整份配置）
+    - `network` + `ws-opts` / `grpc-opts` / `h2-opts` / `http-upgrade-opts`
+      → sing-box 的 `transport`（此前只有 VMess 支持 ws）
+    - VLESS 的 `flow`（`xtls-rprx-vision`）、`client-fingerprint` → `tls.utls.fingerprint`、
+      `packet-encoding`、Shadowsocks 的 `plugin`（obfs / v2ray-plugin）
+  - **Clash 速率字段（`up` / `down`）不再被丢弃**：Mihomo 的写法是带单位字符串
+    （`up: "30 Mbps"`），此前只认裸数字，带单位的字段会被整段丢掉 →
+    sing-box 报 `missing upload speed` 并拒绝**整份**配置，把同订阅其它节点一起废掉。
+    现在统一换算成整数 `up_mbps`/`down_mbps`（按 bit / Byte 语义区分），
+    速率过低时夹紧到内核允许的最小值，字段缺失时用保守兜底值并记录日志
+  - **Clash 端口跳跃（`ports` / `mport`）写法规范化**：sing-box 要求每一项都是
+    `start:end` 区间，单端口（`"443"`）会被内核以 `bad port range` 拒绝**整份**配置；
+    现在单端口统一写成 `443:443`，并且补上了此前整段丢弃的 Clash hysteria2 `ports`
+  - **Clash 节点的其它内核字段约束**：uTLS 指纹、VMess `security`、Shadowsocks
+    `plugin`、Shadowsocks 2022 PSK、HTTP 头值类型都做了白名单/校验，
+    避免面板给了 sing-box 不认的值时内核拒绝**整份**配置
+  - **Mihomo hysteria v1 的 `auth` 是 base64**：此前按明文写进 `auth_str`，
+    节点能导入但认证必然失败；现在会先解码
+  - **补齐被 Clash 转换器丢弃的协议**：订阅改用 Clash UA 后，
+    `socks` / `http` / `snell` / `wireguard` 这类 sing-box 原生支持、
+    但 Clash 转换器还不认识的协议会丢失；
+    现在会用默认 UA（sing-box JSON）的响应把这些协议补回来
+    （`ssr` 无法补齐：sing-box 1.6 起已移除 ShadowsocksR）
+  - **URI 解析路径补齐同样的内核字段约束**：此前只有 Clash 转换路径做了校验，
+    URI 解析仍有同类问题，一并修掉：
+    `snell://` 的 version（sing-box 只支持 4/6）与 obfs（扁平的
+    `obfs_mode`/`obfs_host`）、`vmess://` 的 `scy`、
+    `ss://` 的 2022 PSK、`anytls://` 与 `tuic://` 的时长单位
+    （裸数字会被内核报 `missing unit in duration`）
+  - **机场下发的 sing-box JSON 也做字段规范化**：这条路径原本是逐字透传，
+    机场 JSON 里出现单端口 `server_ports` 或内核不认的速率单位时，
+    内核会拒绝**整份**配置；现在同样会规范化
+  - **移除 sing-box 已不支持的出站类型**：`shadowsocksr`（1.6 起移除）、
+    `wireguard` outbound（1.13 起移除，只剩 endpoint）与
+    `tailscale`（1.14 起是 endpoint 而非 outbound）——留着会让内核
+    直接拒绝整份配置
+  - **枚举型字段统一按内核白名单校验**（三条入口共用同一层）：
+    Shadowsocks 加密方式（`chacha20` / `plain` 这类 Clash 经典算法内核不支持）、
+    VLESS `flow`、TUIC 拥塞算法 / UDP 中继模式 / `network`、
+    hysteria2 `obfs` 类型与密码、VMess `security`、`packet_encoding`、
+    传输层类型、uTLS 指纹——内核不认的值一律丢弃字段或丢弃节点，
+    不会再"一颗坏节点废掉整份配置"
+  - **REALITY 的 `public_key` / `short_id` 做格式校验**：`public_key` 必须是
+    base64url 的 32 字节，`short_id` 必须是偶数长度的 hex；
+    超过 8 字节的 `short_id` 会让内核直接 **panic**
+  - `snell://` 的 version 不受支持时直接丢弃节点（经典 snell v1/v2/v3
+    与 sing-box 1.14 的 v4/v6 握手不兼容，改写成 4 只会"在列表里但连不上"）
+  - 手动粘贴订阅内容现在与 URL 订阅共用同一套解析降级链（直接解析 → Base64 →
+    去 URI 前缀后再 Base64）
+  - i18n：4 个语言的订阅格式提示补上 `hysteria://`
 - **修复「内核一直提示未安装」（issue #70）**：设置页此前用**运行中**内核的版本号（gRPC `GetVersion`）判断「内核是否已安装」——内核一停这个值就是空，界面随即从「已安装 v1.14.4」跳回「未安装」，哪怕内核文件好好地躺在磁盘上；用户「更新内核成功了也还是未安装」正是这个原因（状态轮询每 3 秒把版本号抹掉一次）。
   - **「已安装」与「运行中」彻底分层**：新增文件层事实 `installed` / `installed_version` / `install_state`（后端 `kernel_service/installation.rs`），运行态 `version` 不再兼任「是否已安装」的判据
   - **版本号不再被 `null` 覆盖**：状态合并此前是整体展开（`{...status, ...next}`），后端回传的 `version: null` 会把**已经知道**的版本号一起抹掉；版本类字段改为单独赋值
