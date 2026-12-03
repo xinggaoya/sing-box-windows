@@ -1,5 +1,9 @@
 <template>
-  <header class="app-header" data-tauri-drag-region>
+  <header
+    class="app-header"
+    data-tauri-drag-region
+    :style="{ '--traffic-light-inset': `${trafficLightInset(controlMode)}px` }"
+  >
     <!-- 品牌 + 运行状态 -->
     <div class="header-brand">
       <div class="brand-logo-wrapper" @click="emit('home')">
@@ -36,8 +40,8 @@
       </div>
     </div>
 
-    <!-- 窗口控制 -->
-    <div class="window-controls">
+    <!-- 窗口控制（macOS 用系统红绿灯，不自绘） -->
+    <div v-if="shouldRenderCustomControls(controlMode)" class="window-controls">
       <button class="control-btn minimize" @click="emit('minimize')">
         <n-icon size="16"><RemoveOutline /></n-icon>
       </button>
@@ -62,6 +66,11 @@ import {
 } from '@vicons/ionicons5'
 import logo from '@/assets/icon.png'
 import { formatSpeed } from '@/utils'
+import {
+  shouldRenderCustomControls,
+  trafficLightInset,
+  type WindowControlMode,
+} from '@/composables/useWindowChrome'
 
 defineProps<{
   appName: string
@@ -70,6 +79,8 @@ defineProps<{
   uploadSpeed: number
   downloadSpeed: number
   connectionCount: number
+  /** 窗口按钮由系统提供（macOS 红绿灯）还是需要自绘；null = 尚未确认 */
+  controlMode: WindowControlMode | null
 }>()
 
 const emit = defineEmits<{
@@ -87,6 +98,8 @@ const emit = defineEmits<{
   align-items: center;
   justify-content: space-between;
   padding: 0 var(--space-4);
+  /* macOS 原生红绿灯占住左侧，此处额外让出空间 */
+  padding-left: calc(var(--space-4) + var(--traffic-light-inset, 0px));
   background: var(--glass-bg);
   backdrop-filter: blur(var(--glass-blur, 18px));
   -webkit-backdrop-filter: blur(var(--glass-blur, 18px));

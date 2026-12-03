@@ -1,0 +1,60 @@
+import { ref, type Ref } from 'vue'
+import { systemService } from '@/services/system-service'
+
+/**
+ * 窗口控制按钮（最小化 / 最大化 / 关闭）由谁提供。
+ *
+ * `native` = 系统原生（macOS 红绿灯），`custom` = 前端自绘（Windows / Linux）。
+ * 与后端 `window_control_mode_label()` 的取值一一对应。
+ */
+export type WindowControlMode = 'native' | 'custom'
+
+/**
+ * macOS 原生红绿灯额外需要的左侧留白（px）。
+ *
+ * 红绿灯占窗口左侧约 13~67px，顶栏基础内边距为 16px，因此额外让出 56px，
+ * 合计 72px，保证 logo 与应用名不会被红绿灯压住。
+ */
+export const TRAFFIC_LIGHT_INSET = 56
+
+/** 模式 → 顶栏左侧额外留白；未知模式按 0 处理 */
+export function trafficLightInset(mode: WindowControlMode | null): number {
+  return mode === 'native' ? TRAFFIC_LIGHT_INSET : 0
+}
+
+/**
+ * 是否渲染自绘窗口按钮。
+ *
+ * 未知模式不渲染：后端命令失败或尚未返回时，顶栏右上角空一瞬即可，
+ * 绝不能在 macOS 上闪出与系统红绿灯重复的按钮。
+ */
+export function shouldRenderCustomControls(mode: WindowControlMode | null): boolean {
+  return mode === 'custom'
+}
+
+// 窗口控制模式在运行期不会变化，全应用共用一份
+const mode = ref<WindowControlMode | null>(null)
+
+export function useWindowChrome(): {
+  mode: Ref<WindowControlMode | null>
+  load: () => Promise<void>
+} {
+  /**
+   * 读取后端给出的窗口控制模式。
+   *
+   * 失败一律回退为「自绘窗口按钮」—— 自绘按钮在任何平台都可用，
+   * 回退成原生模式反而可能让窗口既没有红绿灯也没有关闭入口。
+   */
+  const load = async () => {
+    if (mode.value !== null) return
+    try {
+      const raw = await systemService.getWindowControlMode()
+      mode.value = raw === 'native' ? 'native' : 'custom'
+    } catch (error) {
+      console.warn('获取窗口控制模式失败，回退为自绘窗口按钮:', error)
+      mode.value = 'custom'
+    }
+  }
+
+  return { mode, load }
+}

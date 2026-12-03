@@ -64,6 +64,17 @@ export const systemService = {
     return invokeWithAppContext<string>('get_platform_info', undefined, { skipDataRestore: true })
   },
 
+  /**
+   * 窗口控制按钮由系统提供（macOS 红绿灯）还是需要前端自绘。
+   *
+   * 后端在启动时已按平台把窗口原生化，这里只回读结果。
+   */
+  getWindowControlMode() {
+    return invokeWithAppContext<'native' | 'custom'>('get_window_control_mode', undefined, {
+      skipDataRestore: true,
+    })
+  },
+
   getDetailedPlatformInfo() {
     return invokeWithAppContext<PlatformDetailedInfo>('get_detailed_platform_info', undefined, {
       skipDataRestore: true,

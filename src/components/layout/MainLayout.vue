@@ -9,6 +9,7 @@
         :upload-speed="trafficStore.traffic.up"
         :download-speed="trafficStore.traffic.down"
         :connection-count="connectionStore.activeConnections.length"
+        :control-mode="windowControlMode"
         @home="onSelect('home')"
         @minimize="windowStore.minimizeWindow"
         @toggle-maximize="windowStore.toggleMaximize"
@@ -58,7 +59,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/app/ThemeStore'
 import { useWindowStore } from '@/stores/app/WindowStore'
@@ -82,6 +83,7 @@ import UpdateModal from '@/components/UpdateModal.vue'
 import AppHeader from './AppHeader.vue'
 import AppSidebar, { type NavItem } from './AppSidebar.vue'
 import { useKernelStatus } from '@/composables/useKernelStatus'
+import { useWindowChrome } from '@/composables/useWindowChrome'
 
 defineOptions({
   name: 'MainLayout',
@@ -91,6 +93,12 @@ const router = useRouter()
 const route = useRoute()
 const collapsed = ref(false)
 const message = useMessage()
+
+// 窗口按钮由系统提供（macOS 红绿灯）还是需要自绘，由后端在启动时决定
+const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
+onMounted(() => {
+  void loadWindowChrome()
+})
 
 // Stores
 const themeStore = useThemeStore()
