@@ -18,10 +18,11 @@ use crate::app::storage::state_model::AppConfig;
 use crate::utils::http_client;
 use base64::{engine::general_purpose, Engine as _};
 use helpers::{backup_existing_config, resolve_target_config_path, runtime_state_from_config};
-use parser::extract_nodes_from_subscription;
+use parser::{collect_unconvertible_clash_proxy_types, extract_nodes_from_subscription};
 use reqwest::header::{HeaderMap, USER_AGENT};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager};
@@ -47,6 +48,47 @@ fn try_decode_base64_to_text(raw: &str) -> Option<String> {
         .or_else(|_| general_purpose::URL_SAFE.decode(&s))
         .ok()?;
     String::from_utf8(bytes).ok()
+}
+
+/// 依次尝试：直接解析 → Base64 解码 → 去掉 URI 前缀后再 Base64 解码。
+///
+/// 抽成独立函数是为了在“兼容 UA 抓到的内容解析不到节点”时，
+/// 用默认 UA 重试时复用同一套解析降级逻辑。
+fn extract_nodes_with_fallbacks(content: &str) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut nodes = extract_nodes_from_subscription(content)?;
+    info!("从原始内容提取到 {} 个节点", nodes.len());
+
+    if nodes.is_empty() {
+        info!("未从原始内容提取到节点，尝试base64解码...");
+
+        if let Some(decoded_text) = try_decode_base64_to_text(content) {
+            info!("base64 解码成功，重新从解码内容提取节点...");
+            nodes = extract_nodes_from_subscription(&decoded_text)?;
+            info!("从 base64 解码内容提取到 {} 个节点", nodes.len());
+        }
+    }
+
+    if nodes.is_empty() {
+        info!("标准解码方法均未提取到节点，尝试移除前缀后再解码...");
+
+        let stripped_text = content
+            .trim()
+            .replace("vmess://", "")
+            .replace("ss://", "")
+            .replace("trojan://", "")
+            .replace("vless://", "")
+            .replace("hysteria2://", "")
+            .replace("hysteria://", "");
+
+        if let Ok(decoded) = general_purpose::STANDARD.decode(&stripped_text) {
+            if let Ok(decoded_text) = String::from_utf8(decoded) {
+                nodes = extract_nodes_from_subscription(&decoded_text)?;
+                info!("从移除前缀后解码内容提取到 {} 个节点", nodes.len());
+            }
+        }
+    }
+
+    Ok(nodes)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -98,6 +140,98 @@ struct SubscriptionFetchResult {
 }
 
 const SUBSCRIPTION_USERINFO_COMPAT_UAS: [&str; 2] = ["clash.meta", "clash-verge/1.7.7"];
+
+/// 节点导入优先使用的 Clash(Mihomo) 兼容 UA。
+///
+/// 很多机场面板的 sing-box 目标会丢弃 Clash-only 协议（典型如 anytls），
+/// 返回的 sing-box JSON 看起来正常、但节点集合并不完整；同一订阅用
+/// Clash UA 请求则能拿到全部节点（本项目的 Clash YAML 转换已支持
+/// vmess/vless/trojan/ss/tuic/hysteria/hysteria2/anytls）。
+/// 仅用于“生成我们自己的配置”模式；`use_original_config` 必须保持
+/// 默认 UA，因为该模式直接消费服务端下发的 sing-box JSON。
+const NODE_IMPORT_COMPAT_USER_AGENT: &str = "clash-verge/1.7.7";
+
+/// 订阅拉取策略：首选 User-Agent + 回退规则。
+///
+/// 抽成纯函数是为了能写单测覆盖“哪种模式用哪个 UA、什么时候回退”。
+/// 这段决策以前散落在下载流程里，任何改动都没有测试兜底。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FetchStrategy {
+    /// 首选 User-Agent；`None` 表示用默认 UA（不设置 USER_AGENT 头）。
+    preferred_user_agent: Option<&'static str>,
+}
+
+impl FetchStrategy {
+    /// 按订阅模式选出拉取策略。
+    fn for_mode(use_original_config: bool) -> Self {
+        if use_original_config {
+            // 「使用原始配置」模式直接消费服务端下发的 sing-box JSON，
+            // 必须用默认 UA：换成 Clash UA 会拿到 YAML，无法当 sing-box JSON 用。
+            Self {
+                preferred_user_agent: None,
+            }
+        } else {
+            // 「生成自有配置」模式优先请求 Clash(Mihomo) 格式：节点集合最完整
+            // （部分机场的 sing-box 目标会丢掉 anytls 这类 only-Clash 协议）。
+            Self {
+                preferred_user_agent: Some(NODE_IMPORT_COMPAT_USER_AGENT),
+            }
+        }
+    }
+
+    /// 是否允许在首选 UA 失败时改用默认 UA 重试。
+    fn allows_default_user_agent_fallback(&self) -> bool {
+        self.preferred_user_agent.is_some()
+    }
+
+    /// 解析不到节点时是否需要用默认 UA 再试一次。
+    ///
+    /// 只有“首选 UA 与默认 UA 不同”且“一个节点都没解析出来”时才回退：
+    /// 解析出部分节点时无法判断是不是丢了协议，盲目回退会得到更少的节点。
+    fn should_retry_with_default_user_agent(&self, extracted_node_count: usize) -> bool {
+        self.allows_default_user_agent_fallback() && extracted_node_count == 0
+    }
+}
+
+/// 从默认 UA（sing-box JSON）的节点里挑出"缺失协议"的节点补进来。
+///
+/// 只补 `missing_types` 里列出的协议类型，并按 tag + server + port 去重，
+/// 避免与 Clash 转换出来的节点重复。
+fn supplement_missing_protocols(
+    existing: &[Value],
+    candidates: &[Value],
+    missing_types: &[String],
+) -> Vec<Value> {
+    if missing_types.is_empty() {
+        return Vec::new();
+    }
+    let existing_keys: HashSet<String> = existing.iter().map(node_identity).collect();
+    candidates
+        .iter()
+        .filter(|node| {
+            node.get("type")
+                .and_then(|t| t.as_str())
+                .map(|node_type| missing_types.iter().any(|missing| missing == node_type))
+                .unwrap_or(false)
+        })
+        .filter(|node| !existing_keys.contains(&node_identity(node)))
+        .cloned()
+        .collect()
+}
+
+/// 节点身份标识（类型 + 服务器 + 端口），用于跨来源去重。
+///
+/// 不能把 tag 算进去：Clash YAML 与 sing-box JSON 给同一个节点的 tag 往往不同
+/// （`🇭🇰 香港 01` vs `香港 01`），带 tag 去重会把同一个节点导入两次。
+fn node_identity(node: &Value) -> String {
+    let node_type = node.get("type").and_then(|t| t.as_str()).unwrap_or("");
+    let server = node.get("server").and_then(|s| s.as_str()).unwrap_or("");
+    let port = node
+        .get("server_port")
+        .and_then(|p| p.as_u64())
+        .unwrap_or(0);
+    format!("{}|{}|{}", node_type, server, port)
+}
 
 fn normalized_active_config_path(path: &Option<String>) -> Option<&str> {
     path.as_deref()
@@ -198,8 +332,9 @@ async fn fetch_subscription_content_with_user_agent(
 
 async fn fetch_subscription_content(
     url: &str,
+    preferred_user_agent: Option<&str>,
 ) -> Result<(String, Option<SubscriptionUserInfo>), Box<dyn Error>> {
-    let primary = fetch_subscription_content_with_user_agent(url, None).await?;
+    let primary = fetch_subscription_content_with_user_agent(url, preferred_user_agent).await?;
 
     if !should_retry_subscription_userinfo(&primary) {
         return Ok((primary.body, primary.userinfo));
@@ -211,7 +346,15 @@ async fn fetch_subscription_content(
     );
 
     let mut fallback_userinfo = None;
+    // 统计本次获取订阅内容实际发出的请求数，便于定位"订阅刷新很慢"这类问题。
+    let mut request_count = 1usize;
     for compat_user_agent in SUBSCRIPTION_USERINFO_COMPAT_UAS {
+        // 首选 UA 本身就是兼容 UA 时不必再重复请求一次
+        if Some(compat_user_agent) == preferred_user_agent {
+            continue;
+        }
+        request_count += 1;
+
         match fetch_subscription_content_with_user_agent(url, Some(compat_user_agent)).await {
             Ok(result) => {
                 if let Some(userinfo) = result.userinfo {
@@ -238,6 +381,11 @@ async fn fetch_subscription_content(
     }
 
     let merged = merge_subscription_fetch_result(primary, fallback_userinfo);
+    info!(
+        "订阅内容获取完成（首选 UA: {}，本次请求次数: {}）",
+        preferred_user_agent.unwrap_or("默认"),
+        request_count
+    );
     Ok((merged.body, merged.userinfo))
 }
 
@@ -552,9 +700,30 @@ async fn download_and_process_subscription(
 
     info!("开始下载订阅: {}", url);
 
-    let (response_text, userinfo) = fetch_subscription_content(url)
+    // 生成自有配置时优先请求 Clash 格式（节点集合最完整，含 anytls 等
+    // sing-box 目标不支持的协议）；“原始配置”模式保持默认 UA 以拿到 sing-box JSON。
+    let strategy = FetchStrategy::for_mode(use_original_config);
+    let preferred_user_agent = strategy.preferred_user_agent;
+
+    let fetched = fetch_subscription_content(url, preferred_user_agent)
         .await
-        .map_err(|e| format!("{}: {}", messages::ERR_SUBSCRIPTION_FAILED, e))?;
+        .map_err(|error| error.to_string());
+    let (response_text, userinfo) = match fetched {
+        Ok(result) => result,
+        Err(error_message) => {
+            if strategy.allows_default_user_agent_fallback() {
+                // 少数机场对不认识的 UA 直接返回 4xx；回退默认 UA，避免换 UA 引入新故障。
+                info!("兼容 UA 下载失败，回退到默认 UA 重试: {}", error_message);
+                fetch_subscription_content(url, None)
+                    .await
+                    .map_err(|e| format!("{}: {}", messages::ERR_SUBSCRIPTION_FAILED, e))?
+            } else {
+                return Err(
+                    format!("{}: {}", messages::ERR_SUBSCRIPTION_FAILED, error_message).into(),
+                );
+            }
+        }
+    };
 
     info!("订阅下载成功，内容长度: {} 字节", response_text.len());
 
@@ -564,38 +733,51 @@ async fn download_and_process_subscription(
         return Ok((userinfo, outcome));
     }
 
-    let mut extracted_nodes = extract_nodes_from_subscription(&response_text)?;
-    info!("从原始内容提取到 {} 个节点", extracted_nodes.len());
+    let mut extracted_nodes = extract_nodes_with_fallbacks(&response_text)?;
 
-    if extracted_nodes.is_empty() {
-        info!("未从原始内容提取到节点，尝试base64解码...");
-
-        if let Some(decoded_text) = try_decode_base64_to_text(&response_text) {
-            info!("base64 解码成功，重新从解码内容提取节点...");
-            extracted_nodes = extract_nodes_from_subscription(&decoded_text)?;
-            info!("从 base64 解码内容提取到 {} 个节点", extracted_nodes.len());
-        }
+    // Clash 转换器还不认识的协议类型（ssr / socks / http / snell / wireguard /
+    // tailscale 等）——这些节点要从默认 UA（sing-box JSON）的响应里补回来，
+    // 否则「订阅改用 Clash UA」会静默削弱协议能力。
+    let missing_types = collect_unconvertible_clash_proxy_types(&response_text);
+    if !missing_types.is_empty() {
+        warn!(
+            "Clash 订阅中有 {} 种协议当前转换器不支持，将用默认 UA 补齐: {}",
+            missing_types.len(),
+            missing_types.join(", ")
+        );
     }
 
-    if extracted_nodes.is_empty() {
-        info!("标准解码方法均未提取到节点，尝试移除前缀后再解码...");
-
-        let stripped_text = response_text
-            .trim()
-            .replace("vmess://", "")
-            .replace("ss://", "")
-            .replace("trojan://", "")
-            .replace("vless://", "")
-            .replace("hysteria2://", "");
-
-        if let Ok(decoded) = general_purpose::STANDARD.decode(&stripped_text) {
-            if let Ok(decoded_text) = String::from_utf8(decoded) {
-                extracted_nodes = extract_nodes_from_subscription(&decoded_text)?;
-                info!(
-                    "从移除前缀后解码内容提取到 {} 个节点",
-                    extracted_nodes.len()
-                );
+    // 兼容 UA 可能让部分只认 sing-box 的机场返回错误页/空内容；
+    // 此时回退到默认 UA 再试一次，避免“换个 UA 把原本能用的订阅弄挂”。
+    // 两种诉求（回退 + 补齐协议）共用同一次默认 UA 拉取，避免重复请求。
+    let mut userinfo = userinfo;
+    let needs_default_user_agent = strategy
+        .should_retry_with_default_user_agent(extracted_nodes.len())
+        || !missing_types.is_empty();
+    if needs_default_user_agent && strategy.allows_default_user_agent_fallback() {
+        info!("使用默认 UA 拉取一次订阅（补齐节点 / 回退）...");
+        match fetch_subscription_content(url, None).await {
+            Ok((default_text, default_userinfo)) => {
+                let default_nodes = extract_nodes_with_fallbacks(&default_text)?;
+                if !default_nodes.is_empty() {
+                    if extracted_nodes.is_empty() {
+                        // 一个节点都没解析出来 → 直接改用默认 UA 的结果。
+                        extracted_nodes = default_nodes;
+                    } else {
+                        let supplemented = supplement_missing_protocols(
+                            &extracted_nodes,
+                            &default_nodes,
+                            &missing_types,
+                        );
+                        if !supplemented.is_empty() {
+                            info!("用默认 UA 补齐了 {} 个节点", supplemented.len());
+                            extracted_nodes.extend(supplemented);
+                        }
+                    }
+                    userinfo = userinfo.or(default_userinfo);
+                }
             }
+            Err(e) => info!("默认 UA 拉取失败: {}", e),
         }
     }
 
@@ -665,16 +847,8 @@ async fn process_subscription_content(
         return process_original_config(&content, app_config, target_path);
     }
 
-    let mut extracted_nodes = extract_nodes_from_subscription(&content)?;
+    let extracted_nodes = extract_nodes_with_fallbacks(&content)?;
     info!("从手动内容提取到 {} 个节点", extracted_nodes.len());
-
-    if extracted_nodes.is_empty() {
-        if let Some(decoded_text) = try_decode_base64_to_text(&content) {
-            info!("手动内容 base64 解码成功，重新提取节点");
-            extracted_nodes = extract_nodes_from_subscription(&decoded_text)?;
-            info!("从解码内容提取到 {} 个节点", extracted_nodes.len());
-        }
-    }
 
     if extracted_nodes.is_empty() {
         return Err("无法从配置内容提取节点，请检查格式".into());

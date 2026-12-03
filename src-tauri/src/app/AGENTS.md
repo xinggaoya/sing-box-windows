@@ -66,6 +66,10 @@ cd src-tauri && cargo clippy
 ## NOTES
 
 - `network/subscription_service/` 与 `core/kernel_service/` 是高频联动区，改动其一需回归另一区域。
+- ⚠️ **订阅拉取的 User-Agent 策略**：部分机场面板的 sing-box 目标会丢弃 Clash-only 协议（典型如 `anytls`），同一订阅用 Clash UA 请求才能拿到完整节点集。因此「生成自有配置」模式**首选 Clash(Mihomo) UA**（`FetchStrategy::for_mode`），「使用原始配置」模式必须保持默认 UA（该模式直接消费服务端下发的 sing-box JSON，换 UA 会拿到 YAML）。首选 UA 失败或**一个节点都没解析出来**时自动回退默认 UA。代价是订阅节点要过一遍 Clash YAML → sing-box 转换，**转换器必须保持无损**（reality / transport / flow / client-fingerprint / 速率），否则 sing-box 原生 JSON 路径能用的节点会被转换器弄丢。
+- ⚠️ **Clash 速率字段（`up` / `down`）统一换算成整数 Mbps**：Mihomo 的写法是 `up: "30 Mbps"` 这种带单位字符串（单位区分 bit 与 Byte，语义见 Mihomo `common/utils/mbps.go`），sing-box 的两个出站字段集又不同——`hysteria` 接受 `up`/`down` 字符串但**不认 `bps` 单位**且速率低于 16 KiB/s 会报 `invalid upload speed`，`hysteria2` **只接受整数** `up_mbps`/`down_mbps`。因此本项目一律换算成整数 Mbps 并夹紧到最小可用值。
+- ⚠️ **机场下发的 sing-box JSON 也是「透传」路径**：`extract_nodes_from_subscription` 对 JSON 出站不做字段转换，因此 `server_ports` 单端口、`up` 用内核不认的单位、`shadowsocksr`/`tailscale` 这类内核已不支持的类型都会让内核拒绝**整份**配置。`sanitize_singbox_outbound` 负责兜底规范化，出站类型白名单见 `is_supported_outbound_type`。
+- ⚠️ **sing-box 的出站字段约束会毒化整份配置**：一个字段不合法的出站会让内核拒绝**整份**配置（同订阅其它正常节点一起失效）。典型雷区：`hysteria` 出站的 `up`/`down` 缺失 → `missing upload speed`；REALITY 客户端缺 `tls.utls` → `uTLS is required by reality client`；`server_ports` 写成单端口 → `bad port range`；uTLS 指纹 / VMess `security` / SS `plugin` 写了内核不认的值 → `unknown ...`。改 `subscription_service/parser.rs` 的转换逻辑后，**必须用真实内核跑一遍 `sing-box check`**——`parser.tests.rs` 里的 `converted_clash_outbounds_should_pass_sing_box_check` 就是这道门禁（找不到随包内核时自动跳过）。
 - `system/background_tasks` 在启动自动运行，新增任务需评估启动时序与资源占用；`lib.rs` setup 后是单任务顺序初始化链（存储 → 启动恢复 → 残留进程清理 → 订阅升级刷新 → 内核自动管理 → 托盘刷新 → 后台任务 → 订阅自动更新），勿乱序。
 - `singbox_api/` 客户端实现 gRPC-Web over HTTP/1.1 协议（参照 sing-box-dashboard `src/api/websocket.ts` 的帧格式）；无 prost 依赖，所有 protobuf 解码手写在 `singbox_api/proto.rs`，reqwest client 需 `.no_proxy()`。
 - metacubexd 预下载（`core/kernel_service/embedded.rs::ensure_external_ui`）已删除；启动时不再下载 metacubexd UI。

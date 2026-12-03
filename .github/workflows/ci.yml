@@ -96,5 +96,13 @@ jobs:
       - name: Rust clippy
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+      - name: Fetch kernel for sing-box check gate
+        # subscription_service 的转换逻辑有"真实内核校验"门禁
+        # （parser.tests.rs::converted_clash_outbounds_should_pass_sing_box_check），
+        # 没有内核时该测试会被跳过，转换字段级的回归就守不住。
+        # 版本必须钉死：门禁要校验的是用户实际运行的内核版本，
+        # 用"最新稳定版"会让门禁在 1.15 上跑，而用户跑的是 1.14.4。
+        run: node scripts/fetch-kernel.mjs --platform linux --arch amd64 --version 1.14.4
+
       - name: Rust test
         run: cargo test --manifest-path src-tauri/Cargo.toml

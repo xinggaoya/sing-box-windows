@@ -1,11 +1,40 @@
 use super::{
     active_config_change_requires_restart, extract_nodes_from_subscription,
     extract_subscription_userinfo, merge_subscription_fetch_result, parse_subscription_userinfo,
-    should_retry_subscription_userinfo, try_decode_base64_to_text, SubscriptionFetchResult,
-    SubscriptionUserInfo,
+    should_retry_subscription_userinfo, try_decode_base64_to_text, FetchStrategy,
+    SubscriptionFetchResult, SubscriptionUserInfo, NODE_IMPORT_COMPAT_USER_AGENT,
 };
 use base64::{engine::general_purpose, Engine as _};
 use reqwest::header::{HeaderMap, HeaderValue};
+
+#[test]
+fn fetch_strategy_for_original_config_uses_default_user_agent() {
+    // 「使用原始配置」直接消费服务端下发的 sing-box JSON，换 UA 会拿到 YAML。
+    let strategy = FetchStrategy::for_mode(true);
+    assert_eq!(strategy.preferred_user_agent, None);
+    assert!(!strategy.allows_default_user_agent_fallback());
+    assert!(!strategy.should_retry_with_default_user_agent(0));
+}
+
+#[test]
+fn fetch_strategy_for_generated_config_prefers_clash_user_agent() {
+    let strategy = FetchStrategy::for_mode(false);
+    assert_eq!(
+        strategy.preferred_user_agent,
+        Some(NODE_IMPORT_COMPAT_USER_AGENT)
+    );
+    assert!(strategy.allows_default_user_agent_fallback());
+}
+
+#[test]
+fn fetch_strategy_should_retry_with_default_user_agent_only_when_no_nodes() {
+    let strategy = FetchStrategy::for_mode(false);
+    // 一个节点都没解析出来 → 用默认 UA 再试一次。
+    assert!(strategy.should_retry_with_default_user_agent(0));
+    // 已经解析出节点 → 不回退（无法判断是不是丢了协议，盲目回退可能拿到更少的节点）。
+    assert!(!strategy.should_retry_with_default_user_agent(1));
+    assert!(!strategy.should_retry_with_default_user_agent(25));
+}
 
 #[test]
 fn base64_uri_list_should_extract_nodes_after_decode() {
@@ -191,4 +220,32 @@ fn merge_subscription_fetch_result_should_keep_none_when_fallback_missing() {
 
     assert_eq!(merged.body, "primary-body");
     assert!(merged.userinfo.is_none());
+}
+
+#[test]
+fn supplement_missing_protocols_should_add_only_missing_types() {
+    use serde_json::json;
+
+    // Clash 转换器拿到的节点（没有 snell）。
+    let existing = vec![json!({
+        "tag": "vless-1", "type": "vless", "server": "a.example.com", "server_port": 443
+    })];
+    // 默认 UA（sing-box JSON）返回的节点：既有重复的 vless，也有缺的 snell。
+    let candidates = vec![
+        json!({
+            "tag": "vless-1", "type": "vless", "server": "a.example.com", "server_port": 443
+        }),
+        json!({
+            "tag": "snell-1", "type": "snell", "server": "b.example.com", "server_port": 443
+        }),
+    ];
+
+    let supplemented =
+        super::supplement_missing_protocols(&existing, &candidates, &["snell".into()]);
+    assert_eq!(supplemented.len(), 1);
+    assert_eq!(supplemented[0]["type"].as_str().unwrap(), "snell");
+
+    // 没有缺失类型时不应该补任何东西。
+    let none = super::supplement_missing_protocols(&existing, &candidates, &[]);
+    assert!(none.is_empty());
 }
