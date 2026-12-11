@@ -168,7 +168,7 @@ pnpm tauri build:linux:rpm
 
 ## NOTES
 
-- 测试：后端 289 项（`cargo test`），前端 178 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
+- 测试：后端 393 项（`cargo test`），前端 178 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
 - **配置生成黄金样本**：`src-tauri/src/app/singbox/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内嵌内核版本 1.14.4**（上游 2026-10-24 发布的最新稳定版；仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取。**下载策略是「默认取最新稳定版」而非钉死版本**——钉版本需改 `scripts/fetch-kernel.mjs` 的默认解析或构建参数）。已逐文件 diff 上游 `v1.14.0...v1.14.4`（174 commits）确认：**gRPC API 协议层零变更**（`daemon/*.proto` 与 `service/api/web_bridge.go` 逐字节相同，`APIVersion` 仍为 4），手写 protobuf 与 gRPC-Web 客户端**不需要跟版**；配置 schema 变更均为内部 marshal 细节。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制）而不是只看 changelog。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `singbox/config_rules.rs::build_route_rules`，**只改那里**。
@@ -177,6 +177,9 @@ pnpm tauri build:linux:rpm
 - ⚠️ **`dns.optimistic` 必须带显式陈旧窗口**：裸 `optimistic: true` 隐含**3 天**陈旧窗口，被污染的解析结果会被钉住 3 天（"后台跑久了网络就坏、只能重启内核"）；配置里始终写成 `{"enabled":true,"timeout":"..."}`。
 - ⚠️ **`urltest.interrupt_exist_connections` 保持 `false`**：urltest 改选节点会成批掐断走该分组的长连接（"后台跑久了网络就断"），官方默认同样是 `false`。
 - ⚠️ **`http_clients` 直连客户端不能写 `detour`**：sing-box 1.14+ 对「detour 指向空 direct 出站」直接 `FATAL`（`detour to an empty direct outbound makes no sense`），冷缓存时内核根本起不来。直连要表达成**不写 `detour`**（走系统 dialer）。统一由 `singbox/config_render.rs::build_http_clients` 渲染，生成与补丁两条路径共用。
+- ⚠️ **内核日志的 ANSI 颜色码只能在接收侧剥离**：上游 sing-box 写日志时给带 ID 前缀的行加了 ANSI 转义码（`ESC[38;5;<n>m`），而写入「平台日志」（本项目走 gRPC `SubscribeLog`）的 formatter **没有**禁用颜色（上游把 `DisableColors` 那段代码注释掉了）；且 `log.disable_color` 在 option 里是 `json:"-"`，**不参与配置解析**，无法通过生成配置关闭。统一在 `utils/ansi.rs::strip_ansi` 剥离，调用点在 `core/kernel_service/event.rs::emit_log`（放后端而非前端 store，是为了让列表/复制/导出/搜索拿到同一份干净文本）。
+- ⚠️ **Windows 上不能用 rename 滚动内核日志**：内核用 Go 打开 `sing-box.log`，Go 在 Windows 上的 `sharemode` 不含 `FILE_SHARE_DELETE`，句柄被持有时重命名必然返回 `ERROR_SHARING_VIOLATION`（WinError 32）→ 滚动静默失效 → 日志无限增长。必须用 **copytruncate**（复制到 `.1` + 原地截断），见 `core/kernel_service/log_rotation.rs`。
+- ⚠️ **Windows 进程探测不能用「stdout 非空」当判据**：PowerShell 会自动加载用户 profile（oh-my-posh 等主题工具会往 stdout 打印），会把「没找到进程」误判成「找到了」→ 报「检测到非托管内核进程正在运行」（issue #64）。必须加 `-NoProfile` + 命中才打印专用标记 + 整行匹配，见 `platform/windows.rs` 与 `utils/process_util.rs`。
 - i18n：以 `zh-CN` 为基准，`pnpm test:i18n`（`scripts/check-i18n.mjs`）校验 4 个语言包 key 完全对齐；**禁止**在组件里写 `locale.startsWith('zh') ? '中文' : 'English'` 或 `t(key, '中文兜底')`，一律走 locale 语言包。
 - 事件：统一走 `eventService`，并使用 `on*()` 返回的 unlisten 做**精确**退订；「清空某事件全部监听器」是显式的 `removeAllListenersForEvent()`。已移除 `mitt` 事件总线（事件链从 4 跳缩到 2 跳）。
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。

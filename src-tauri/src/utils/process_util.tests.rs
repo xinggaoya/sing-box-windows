@@ -1,6 +1,52 @@
 use super::*;
 
 #[test]
+fn probe_script_targets_the_requested_process() {
+    let script = build_powershell_process_probe_script("sing-box");
+    assert!(script.contains("'sing-box'"));
+    assert!(script.contains(POWERSHELL_FOUND_MARKER));
+}
+
+#[test]
+fn probe_script_escapes_single_quotes() {
+    // 进程名里出现单引号时必须转义，否则会破坏 PowerShell 脚本结构
+    let script = build_powershell_process_probe_script("we'ird");
+    assert!(script.contains("'we''ird'"));
+}
+
+#[test]
+fn marker_output_is_detected() {
+    assert!(output_contains_found_marker(POWERSHELL_FOUND_MARKER));
+    assert!(output_contains_found_marker(&format!(
+        "some noise\n{POWERSHELL_FOUND_MARKER}\n"
+    )));
+}
+
+#[test]
+fn profile_noise_alone_is_not_a_hit() {
+    // issue #64 的实际场景：PowerShell profile 打印横幅，但目标进程并不存在
+    let profile_noise = "oh-my-posh banner line\nWindows PowerShell\n";
+    assert!(!output_contains_found_marker(profile_noise));
+    assert!(!output_contains_found_marker(""));
+}
+
+#[test]
+fn marker_must_be_a_whole_line() {
+    // profile 脚本恰好打印了含标记的句子时不应误判
+    assert!(!output_contains_found_marker(&format!(
+        "some text {POWERSHELL_FOUND_MARKER} tail"
+    )));
+}
+
+#[test]
+fn marker_line_with_bom_is_still_detected() {
+    // PowerShell 可能输出 UTF-8 BOM
+    assert!(output_contains_found_marker(&format!(
+        "\u{feff}{POWERSHELL_FOUND_MARKER}\r\n"
+    )));
+}
+
+#[test]
 fn test_create_hidden_command() {
     let cmd = create_hidden_command("echo");
     #[cfg(target_os = "windows")]

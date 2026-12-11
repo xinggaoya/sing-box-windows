@@ -39,6 +39,9 @@ src-tauri/src/app/
 | TUN 运行态策略    | `core/proxy_service/platform_policy.rs` | 区分「用户意图」与「运行态」，不改写用户设置 |
 | TUN inbound 渲染  | `core/tun_profile.rs`                   | **唯一实现**；生成路径与运行时切换路径共用 |
 | 事件中继          | `core/kernel_service/event.rs`           | 4 个 gRPC server-streaming（Status/Log/Connections/Groups），指数退避+清理纪元 |
+| 日志 ANSI 剥离   | `utils/ansi.rs`                          | 剥离内核日志里的 ANSI 转义码；**只能在接收侧做**（上游 `log.disable_color` 是 `json:"-"`，不参与配置解析） |
+| 内核日志滚动      | `core/kernel_service/log_rotation.rs`    | **copytruncate** 语义；Windows 上**不能**用 rename（内核的 Go 句柄不含 `FILE_SHARE_DELETE`） |
+| Windows 进程探测  | `platform/windows.rs` + `utils/process_util.rs` | PowerShell 探测必须带 `-NoProfile`；判据是「命中专用标记」而非「stdout 非空」 |
 | 托盘              | `tray/`                                  | 启动偏好、关窗后状态刷新、动作分发 |
 
 ## CONVENTIONS
@@ -48,6 +51,8 @@ src-tauri/src/app/
 - 错误信息优先携带上下文，便于前端展示与日志定位。
 - 业务分层保持单向：command -> domain service -> utility。
 - **平台差异要下沉到可单测的纯函数**：`system/elevation/state.rs` 与 `core/proxy_service/platform_policy.rs` 承载判定逻辑，平台相关的 FFI 只做取值。
+- **涉及外部命令的探测，判据必须精确匹配，不能用「输出非空」**：Windows PowerShell 会自动加载用户 profile（主题工具 / conda 初始化等会往 stdout 打印内容），「stdout 非空」会把「没找到」误判成「找到了」（issue #64）。正确做法：加 `-NoProfile` + 命中才打印专用标记 + 整行匹配。
+- **Windows 上不要重命名被其它进程打开的文件**：内核用 Go 打开日志（`sharemode` 不含 `FILE_SHARE_DELETE`），重命名会返回 `ERROR_SHARING_VIOLATION`。需要「清空并保留历史」时用 copytruncate（复制 + 原地截断）。
 
 ## ANTI-PATTERNS
 

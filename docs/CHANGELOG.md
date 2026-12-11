@@ -5,114 +5,81 @@
 ### ✨ 新功能
 
 - **macOS 改用系统原生标题栏**：窗口内容延伸到标题栏下，左上角显示系统红绿灯，并恢复 macOS 原生的窗口圆角、投影与缩放动画。
-  - 实现沿用 Tauri 的 Overlay 语义（等价于 `titleBarStyle: "Overlay"` + 隐藏标题文字），在启动时按平台切换；**Windows 与 Linux 的窗口外观保持不变**（实测二者本就是「系统原生 frame + 内容延伸到标题栏」，Win11 自带圆角与 DWM 阴影）
-  - 顶栏随之调整：macOS 下不再自绘最小化/最大化/关闭按钮，改为给系统红绿灯留出位置；Windows / Linux 仍为自绘按钮
-  - 窗口按钮由系统提供还是前端自绘，由后端在启动时决定并回读给前端（命令 `get_window_control_mode`）；前端拿不到该信息时一律回退为自绘按钮，保证任何平台都能正常关闭窗口
+  - **Windows 与 Linux 的窗口外观保持不变**（实测二者本就是「系统原生边框 + 内容延伸到标题栏」，Win11 自带圆角与阴影）
+  - macOS 下不再自绘最小化/最大化/关闭按钮，改为给系统红绿灯留出位置；Windows / Linux 仍为自绘按钮
+  - 窗口按钮由系统提供还是前端自绘，由后端在启动时决定并回读给前端；前端拿不到该信息时一律回退为自绘按钮，保证任何平台都能正常关闭窗口
   - 注意：macOS 上点系统红绿灯的关闭键走的是「关到托盘」而非退出应用（与此前自绘关闭按钮的行为一致）
 
 ### 🐛 问题修复
 
-- **修复订阅节点识别不完整（`hysteria` v1 与 `anytls` 丢失）**：解析器的协议白名单
-  与 Clash 转换缺少 hysteria v1，相关节点被静默丢弃；同时订阅默认以 sing-box UA
-  请求，而部分机场面板的 sing-box 目标会直接丢弃 only-Clash 协议（如 anytls），
-  返回的配置看似正常但节点集合并不完整。
-  - 解析器新增 hysteria v1：sing-box JSON 白名单、Clash YAML 转换（`auth_str` /
-    `up` / `down` / `obfs` / `ports`）、`hysteria://` URI 解析
-  - 生成自有配置时改用 Clash/Mihomo 兼容 UA 拉取订阅（节点集合最完整），解析不到
-    节点时自动回退默认 UA；「使用原始配置」模式仍保持 sing-box UA 以拿到原始 JSON
-  - **Clash YAML 转换补齐协议保真度**（订阅改走 Clash UA 后，转换器丢字段会让原本
-    能用的节点变成「在列表里但连不上」）：
-    - VLESS / VMess / Trojan 的 `reality-opts` → `tls.reality`，并强制补上
-      `tls.utls`（sing-box 的 REALITY 客户端缺 uTLS 会直接报
-      `uTLS is required by reality client` 拒绝整份配置）
-    - `network` + `ws-opts` / `grpc-opts` / `h2-opts` / `http-upgrade-opts`
-      → sing-box 的 `transport`（此前只有 VMess 支持 ws）
-    - VLESS 的 `flow`（`xtls-rprx-vision`）、`client-fingerprint` → `tls.utls.fingerprint`、
-      `packet-encoding`、Shadowsocks 的 `plugin`（obfs / v2ray-plugin）
-  - **Clash 速率字段（`up` / `down`）不再被丢弃**：Mihomo 的写法是带单位字符串
-    （`up: "30 Mbps"`），此前只认裸数字，带单位的字段会被整段丢掉 →
-    sing-box 报 `missing upload speed` 并拒绝**整份**配置，把同订阅其它节点一起废掉。
-    现在统一换算成整数 `up_mbps`/`down_mbps`（按 bit / Byte 语义区分），
-    速率过低时夹紧到内核允许的最小值，字段缺失时用保守兜底值并记录日志
-  - **Clash 端口跳跃（`ports` / `mport`）写法规范化**：sing-box 要求每一项都是
-    `start:end` 区间，单端口（`"443"`）会被内核以 `bad port range` 拒绝**整份**配置；
-    现在单端口统一写成 `443:443`，并且补上了此前整段丢弃的 Clash hysteria2 `ports`
-  - **Clash 节点的其它内核字段约束**：uTLS 指纹、VMess `security`、Shadowsocks
-    `plugin`、Shadowsocks 2022 PSK、HTTP 头值类型都做了白名单/校验，
-    避免面板给了 sing-box 不认的值时内核拒绝**整份**配置
-  - **Mihomo hysteria v1 的 `auth` 是 base64**：此前按明文写进 `auth_str`，
-    节点能导入但认证必然失败；现在会先解码
-  - **补齐被 Clash 转换器丢弃的协议**：订阅改用 Clash UA 后，
-    `socks` / `http` / `snell` / `wireguard` 这类 sing-box 原生支持、
-    但 Clash 转换器还不认识的协议会丢失；
-    现在会用默认 UA（sing-box JSON）的响应把这些协议补回来
-    （`ssr` 无法补齐：sing-box 1.6 起已移除 ShadowsocksR）
-  - **URI 解析路径补齐同样的内核字段约束**：此前只有 Clash 转换路径做了校验，
-    URI 解析仍有同类问题，一并修掉：
-    `snell://` 的 version（sing-box 只支持 4/6）与 obfs（扁平的
-    `obfs_mode`/`obfs_host`）、`vmess://` 的 `scy`、
-    `ss://` 的 2022 PSK、`anytls://` 与 `tuic://` 的时长单位
-    （裸数字会被内核报 `missing unit in duration`）
-  - **机场下发的 sing-box JSON 也做字段规范化**：这条路径原本是逐字透传，
-    机场 JSON 里出现单端口 `server_ports` 或内核不认的速率单位时，
-    内核会拒绝**整份**配置；现在同样会规范化
-  - **移除 sing-box 已不支持的出站类型**：`shadowsocksr`（1.6 起移除）、
-    `wireguard` outbound（1.13 起移除，只剩 endpoint）与
-    `tailscale`（1.14 起是 endpoint 而非 outbound）——留着会让内核
-    直接拒绝整份配置
-  - **枚举型字段统一按内核白名单校验**（三条入口共用同一层）：
-    Shadowsocks 加密方式（`chacha20` / `plain` 这类 Clash 经典算法内核不支持）、
-    VLESS `flow`、TUIC 拥塞算法 / UDP 中继模式 / `network`、
-    hysteria2 `obfs` 类型与密码、VMess `security`、`packet_encoding`、
-    传输层类型、uTLS 指纹——内核不认的值一律丢弃字段或丢弃节点，
-    不会再"一颗坏节点废掉整份配置"
-  - **REALITY 的 `public_key` / `short_id` 做格式校验**：`public_key` 必须是
-    base64url 的 32 字节，`short_id` 必须是偶数长度的 hex；
-    超过 8 字节的 `short_id` 会让内核直接 **panic**
-  - `snell://` 的 version 不受支持时直接丢弃节点（经典 snell v1/v2/v3
-    与 sing-box 1.14 的 v4/v6 握手不兼容，改写成 4 只会"在列表里但连不上"）
-  - 手动粘贴订阅内容现在与 URL 订阅共用同一套解析降级链（直接解析 → Base64 →
-    去 URI 前缀后再 Base64）
+- **修复日志页出现颜色控制字符（issue #78）**：日志内容里的 `[37m` `[0m` 等乱码不再显示，
+  列表、复制、导出均为干净文本。
+- **修复 Windows 上误报「检测到内核进程正在运行」（issue #64）**：任务管理器里没有内核进程、
+  端口也没被占用时，内核现在能正常启动，不再提示「检测到旧内核正在运行」。
+  - 该误报在装有终端主题（如 oh-my-posh）的系统上必现
+  - 顺带修复系统运行时长显示不准的问题
+- **修复 Windows 上内核日志文件无限增长（issue #60）**：日志超过 10MB 后自动归档，
+  保留最近 3 份，不再持续增大、拖高磁盘占用。
+  - 此前归档在 Windows 上实际不生效，日志会一直涨
+- **修复订阅节点识别不完整（`hysteria` v1 与 `anytls` 丢失）**：部分机场下发的订阅里，
+  `hysteria` v1 与 `anytls` 节点会被静默丢弃，看起来节点数正常但少了协议。
+  - 解析器补齐 hysteria v1（sing-box JSON、Clash YAML、`hysteria://` URI 三条路径）
+  - 拉取订阅时优先使用兼容性更好的格式，确保节点集合最完整；「使用原始配置」模式保持原样
+  - **Clash YAML 转换保真度**：VLESS / VMess / Trojan 的 REALITY、传输层（ws / grpc / h2 /
+    http-upgrade）、流控、指纹等字段此前未完整转换，表现为「节点在列表里但连不上」；现逐项补齐
+  - **速率与端口字段规范化**：Mihomo 的速率带单位（如 `30 Mbps`）、端口跳跃写成单端口，
+    此前会被整段丢弃并导致内核拒绝**整份**配置（同订阅其它节点一起废掉）；现按内核要求换算与展开
+  - **Mihomo hysteria v1 的 `auth` 是 base64**：此前按明文写入，节点能导入但认证必然失败；现先解码
+  - **补齐被转换器丢弃的协议**：`socks` / `http` / `snell` / `wireguard` 等 sing-box 原生支持
+    但转换器不认识的协议会丢失；现从原始响应补齐（`ssr` 因内核已移除而无法支持）
+  - **机场下发的 sing-box JSON 也做字段规范化**：此前是逐字透传，遇到内核不认的值会拒绝**整份**配置
+  - **移除内核已不支持的出站类型**：`shadowsocksr`、`wireguard` outbound、`tailscale` outbound
+  - **枚举型字段统一按内核白名单校验**（三条入口共用同一层）：内核不认的值一律丢弃字段或丢弃节点，
+    不会再「一颗坏节点废掉整份配置」
+  - **REALITY 的 `public_key` / `short_id` 做格式校验**：不合法的值会让内核直接 **panic**
+  - `snell://` 的 version 不受支持时直接丢弃节点（经典 snell 与 sing-box 1.14 的握手不兼容）
+  - 手动粘贴订阅内容现在与 URL 订阅共用同一套解析降级链
   - i18n：4 个语言的订阅格式提示补上 `hysteria://`
-- **修复「内核一直提示未安装」（issue #70）**：设置页此前用**运行中**内核的版本号（gRPC `GetVersion`）判断「内核是否已安装」——内核一停这个值就是空，界面随即从「已安装 v1.14.4」跳回「未安装」，哪怕内核文件好好地躺在磁盘上；用户「更新内核成功了也还是未安装」正是这个原因（状态轮询每 3 秒把版本号抹掉一次）。
-  - **「已安装」与「运行中」彻底分层**：新增文件层事实 `installed` / `installed_version` / `install_state`（后端 `kernel_service/installation.rs`），运行态 `version` 不再兼任「是否已安装」的判据
-  - **版本号不再被 `null` 覆盖**：状态合并此前是整体展开（`{...status, ...next}`），后端回传的 `version: null` 会把**已经知道**的版本号一起抹掉；版本类字段改为单独赋值
-  - **不再一律报「未安装」，改为报真实原因**：新增 `file_lost`（文件曾经存在、现在没了——典型是杀毒软件隔离）与 `unreadable`（文件在但执行不了——常见于被安全软件拦截）两种状态；设置页会明确提示「内核文件缺失（可能被杀毒软件隔离）」并给出处置建议
-  - **启动失败原因不再被藏起来**：状态接口此前只在事件路径带 `startup_diagnosis`，轮询路径丢了这个字段（页面一刷新就看不到失败原因）；现已补齐，设置页直接展示归因——配置非法 / 配置文件缺失 / 内核文件缺失 / 权限不足 / 需要系统密码 / 端口占用 / 启动后立即退出 / API 错误与超时
-  - 新增诊断归因组件 `components/kernel/KernelDiagnosisCard.vue`，首页与设置页共用同一份（此前首页一套、设置页没有，两边容易漂移）
-  - i18n：新增 `setting.kernel.installState.*` 与 `setting.kernel.diagnosis.*`（4 语言对齐）
-- **修复 2.4.0 侧边栏缺少「规则」页入口（issue #69）**：升级 sing-box 1.14 官方 gRPC API 时，规则页入口被以「官方 API 未暴露规则管理接口」为由注释掉，v2.4.0 又补上了规则页的「自定义规则」面板，唯独入口没恢复。现恢复侧边栏「规则」入口，并新增守护测试防止它再被隐藏。
-  > ⚠️ 该条目原文曾称「同一次迁移就已经接好了 `GetRules`」——经核查上游 `daemon/started_service.proto` (v1.14.4) **并无 `GetRules` 方法**，详见下方「修复规则页永远显示『暂无规则』」。
-
-- **修复规则页永远显示「暂无规则，或内核未启动」（根因在协议层）**：
-  - **根因一：上游根本没有这个方法**——逐字节比对上游 `daemon/started_service.proto` (v1.14.4) 确认，`daemon.StartedService` 的方法清单里**不存在** `GetRules`（也不存在 `GetServices`、`NetworkQualityTest`）。内核对 `GetRules` 的真实响应是 `Grpc-Status: 12 (UNIMPLEMENTED)` + `unknown method GetRules for service daemon.StartedService` + **空响应体**。
-  - **根因二：客户端把错误静默吞成了「空结果」**——gRPC-Web 的 trailers-only 错误形态把 `grpc-status` 放在 **HTTP 响应头**、body 为空；客户端原先只解析 body 末尾的 trailer frame，于是把 `status=12` 误判为「调用成功且返回空数据」。`get_rules` 返回 `Ok(空列表)` → 前端既不进入 catch 分支（状态标签仍显示「运行中」），又渲染出空表格，**全程零报错**。
-  - **修复**：`singbox_api/client.rs` 改为同时读 HTTP 响应头与 body trailer 的 gRPC 状态（body 优先），任何「方法不存在」都会以错误形式冒泡到前端；补 6 个单元测试锁定该行为。
-  - **运行时路由规则改读活动配置文件**：新增后端命令 `get_route_rules`（`core/proxy_service/route_rule_reader.rs`），读当前生效配置的 `route.rules` 并解析成结构化列表（序号 / 动作 / 匹配条件 / 出站）。UI 文案如实标注数据来源是「活动配置文件」，**不再宣称是内核运行时数据**；读取失败时明确报错，**不再伪装成空列表**。
-  - **服务状态改多路 streaming 聚合**：上游无 `GetServices`，改为订阅 `SubscribeTailscaleStatus` / `SubscribeUSBIPServerStatus` / `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流，由事件中继聚合成 `services-data` 事件推给前端。
-  - **网络质量测试改用真实方法**：上游只有 `StartNetworkQualityTest`（server-streaming），后端订阅该流取 `isFinal=true` 的帧；此前调用的 `NetworkQualityTest` 并不存在，同样被静默吞成「全 0 的网速」。
-  - **服务状态探测不再卡死**：`probe_service_status` 此前等 `SubscribeServiceStatus` 的首帧（该流不保证立即推帧）会一直阻塞到客户端 15s 超时，现改为 3 秒首帧上限。
-  - 移除 `get_rules` / `get_services` 两个必然失败的 Tauri 命令及其前后端类型（`Rule` / `RuleList`）；`ServiceList` 保留并改作 `services-data` 事件载荷复用。
-  - 文档更正：`docs/sing-box-api-migration.md` 与各层 `AGENTS.md` 中「官方 API 已暴露 `GetRules`」的错误表述已按上游 proto 事实订正；新增 `docs/rules-page-fix-design.md` 记录设计决策（含官方客户端 `sing-box-for-desktop` **根本没有规则页**的调研结论）。
-
-- **修复自定义规则在订阅更新后被静默丢弃**：自定义规则只注入活动配置文件一次，而订阅下载会**整份重写**该配置文件且不重新注入——用户每 12 小时（订阅自动更新间隔）就会悄悄失去全部自定义规则，而界面仍显示「已启用」。
+- **修复「内核一直提示未安装」（issue #70）**：此前界面用**运行中**内核的版本号判断「内核是否已安装」，
+  内核一停该值就为空，界面从「已安装 v1.14.4」跳回「未安装」，哪怕内核文件好好地躺在磁盘上；
+  用户「更新内核成功了也还是未安装」正是这个原因。
+  - **「已安装」与「运行中」彻底分层**：安装状态改为按文件判定，运行态版本不再兼任该判据
+  - **版本号不再被抹掉**：状态轮询不再用空值覆盖已知的版本号
+  - **不再一律报「未安装」，改为报真实原因**：新增「文件曾经存在、现在没了」（典型是杀毒软件隔离）
+    与「文件在但执行不了」（常见于被安全软件拦截）两种状态，并给出处置建议
+  - **启动失败原因不再被藏起来**：状态接口补齐失败归因字段，设置页直接展示原因——配置非法 /
+    配置文件缺失 / 内核文件缺失 / 权限不足 / 需要系统密码 / 端口占用 / 启动后立即退出 / API 错误与超时
+  - 新增诊断归因卡片，首页与设置页共用同一份
+  - i18n：新增安装状态与失败归因文案（4 语言对齐）
+- **修复 2.4.0 侧边栏缺少「规则」页入口（issue #69）**：升级内核接口时规则页入口被一并注释掉，
+  v2.4.0 又补上了规则页的「自定义规则」面板，唯独入口没恢复。现恢复入口，并新增守护测试防止它再被隐藏。
+- **修复规则页永远显示「暂无规则，或内核未启动」**：规则页此前调用的是一个内核并不存在的方法，
+  错误又被静默吞成「空结果」，于是页面永远空白且不报错。
+  - 运行时路由规则改读**活动配置文件**的 `route.rules`，UI 如实标注数据来源；读取失败时明确报错，
+    不再伪装成空列表
+  - 服务状态改由事件推送：订阅内核的四条服务状态流后聚合，不再依赖不存在的方法
+  - 网络质量测试改用内核真实存在的方法，此前被静默吞成「全 0 的网速」
+  - 服务状态探测不再卡死：改为 3 秒首帧上限
+  - 移除两个必然失败的 Tauri 命令及其前后端类型
+  - 新增 `docs/rules-page-fix-design.md` 记录设计决策
+- **修复自定义规则在订阅更新后被静默丢弃**：自定义规则只写入一次，而订阅更新会整份重写配置文件且不重新注入——
+  用户每 12 小时（订阅自动更新间隔）就会悄悄失去全部自定义规则，而界面仍显示「已启用」。
   - 现在**所有写活动配置的出口**（订阅下载/切换/手动内容、设置补丁、端口变更）在写盘后都会自动重注入自定义规则
-  - 注入沿用 `.injected` 台账的「先剔除再注入」幂等机制，不会与其它写入方的修改打架
-  - 自定义规则的 `id` 此前是纳秒时间戳的十六进制（并非注释所写的 uuid，同毫秒并发新增会碰撞），改用真正的 UUID v4
+  - 注入沿用幂等机制，不会与其它写入方的修改打架
+  - 自定义规则的 `id` 此前用纳秒时间戳（并非注释所写的 uuid，同毫秒并发新增会碰撞），改用真正的 UUID v4
 
 ### 🛠️ 开发体验
 
-- **浏览器可直接调试前端，并拿到真实后端数据**：新增 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge) 集成。
-  此前把前端页面丢进浏览器时，页面能打开但每一个后端调用都会炸（`Cannot read properties of undefined (reading 'invoke' / 'transformCallback')`），只能反复「改代码 → 重新打包桌面端 → 点一下」地调试。
-  该插件在应用进程内开一个只监听 `127.0.0.1` 的 HTTP 桥，把浏览器的请求**还原成一条真正的 Tauri IPC 消息**投递给应用**自身**的命令处理器——
-  因此浏览器里看到的是真实数据库、真实内核 gRPC 查询与真实事件流，切换节点会真的切换内核。
-  - 事件通道采用**短轮询**而非 SSE / WebSocket：长连接会让浏览器自动化工具的 *networkidle* 判定永远无法达成（实测 `agent-browser open` 挂起 > 300s），改为轮询后降至约 1.1s
+- **浏览器可直接调试前端，并拿到真实后端数据**：新增浏览器调试桥集成。
+  此前把前端页面丢进浏览器时，页面能打开但每一个后端调用都会炸，只能反复「改代码 → 重新打包桌面端 → 点一下」地调试。
+  该插件在应用进程内开一个只监听本机的 HTTP 桥，把浏览器的请求**还原成一条真正的 Tauri IPC 消息**投递给应用**自身**的命令处理器——
+  因此浏览器里看到的是真实数据库、真实内核查询与真实事件流，切换节点会真的切换内核。
+  - 事件通道采用**短轮询**而非 SSE / WebSocket：长连接会让浏览器自动化工具的空闲判定永远无法达成（实测挂起 > 300s），改为轮询后降至约 1.1s
   - 事件按**标签页**隔离，多标签页与自动化多上下文互不串扰
-  - release 构建自动跳过；桌面端行为完全不变（`installWebDevBridge()` 是空操作）
-- **新增 `docs/automation.md`：浏览器自动化测试指南**。后续 AI / 脚本化的端到端调试与回归测试统一走上述调试桥，文档内含 agent-browser 命令清单、curl 级断言方式、事件轮询协议与常见坑清单。
+  - release 构建自动跳过；桌面端行为完全不变
+- **新增 `docs/automation.md`：浏览器自动化测试指南**。后续 AI / 脚本化的端到端调试与回归测试统一走上述调试桥，文档内含命令清单、断言方式、事件轮询协议与常见坑清单。
 - **移除 CrabNebula DevTools 集成**（`v2.4.0` 引入）：该方案需要额外的第三方桌面应用、独立端口与日志桥接，与本项目的浏览器直连方案功能重叠且维护成本更高。
-  已移除 `devtools` cargo feature、`tauri-plugin-devtools(-app)` 依赖、日志桥接模块与 `pnpm tauri dev` 的 `--features devtools` 自动注入，CI 也不再跑 feature 双份构建。
-  **WebView 原生开发者工具（应用内 `open_devtools`）保留**，与浏览器调试桥是两套独立能力。
+  **WebView 原生开发者工具（应用内）保留**，与浏览器调试桥是两套独立能力。
 
 ## [v2.4.0] - 2026-10-31
 

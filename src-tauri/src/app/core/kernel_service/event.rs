@@ -505,9 +505,16 @@ fn emit_traffic_and_memory(app: &AppHandle, status: &Status) {
 
 fn emit_log(app: &AppHandle, log: &Log) {
     for entry in &log.messages {
+        // 剥离 ANSI 转义序列（issue #78）：上游内核写日志时带了颜色控制码
+        // （`ESC[37m` / `ESC[38;5;<n>m` / `ESC[0m`），原样透传会让 GUI 日志页
+        // 出现 `[37mDEBU[0m` 这类乱码。上游 `log.disable_color` 是 `json:"-"`
+        // 不参与配置解析，**无法**通过生成配置关闭，只能在接收侧剥离。
+        //
+        // 放在后端 emit 处（而非前端 store）是为了让列表、复制、导出、
+        // 搜索过滤全部拿到同一份干净文本。
         let payload = serde_json::json!({
             "type": format!("{:?}", entry.level).to_lowercase(),
-            "payload": entry.message,
+            "payload": crate::utils::ansi::strip_ansi(&entry.message),
         });
         if let Err(e) = app.emit("log-data", payload) {
             warn!("emit log-data failed: {}", e);

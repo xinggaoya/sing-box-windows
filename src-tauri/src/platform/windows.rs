@@ -37,20 +37,31 @@ pub async fn platform_is_process_running(process_name: &str) -> Result<bool, Str
     }
 
     // 方法2: 使用 PowerShell
+    //
+    // ⚠️ 必须带 `-NoProfile`：Windows PowerShell 会自动加载用户 profile 脚本
+    // （主题工具 / conda 初始化 / PATH 修改等），profile 的任何一行输出都会
+    // 让 stdout 非空。早期实现用「stdout 非空」当作「进程存在」的判据，
+    // 于是装有 oh-my-posh 的机器上，**根本没有内核进程**也会被判成
+    // 「内核正在运行」，报出「检测到非托管内核进程 sing-box.exe 正在运行」
+    // （issue #64）。
+    //
+    // 同时改为「命中才打印专用标记」：脚本未命中时无任何输出，
+    // profile 噪音再也不会被误当成命中信号。
     let mut cmd = tokio::process::Command::new("powershell");
     cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
         "-Command",
-        &format!(
-            "Get-Process | Where-Object {{ $_.ProcessName -eq '{}' }}",
-            process_name.trim_end_matches(".exe")
+        &crate::utils::process_util::build_powershell_process_probe_script(
+            process_name.trim_end_matches(".exe"),
         ),
     ]);
     platform_configure_process_command(&mut cmd);
 
     if let Ok(output) = cmd.output().await {
         let stdout = String::from_utf8_lossy(&output.stdout);
-        if !stdout.trim().is_empty() {
-            info!("通过PowerShell检测到进程");
+        if crate::utils::process_util::output_contains_found_marker(&stdout) {
+            info!("通过PowerShell检测到进程: {}", process_name);
             return Ok(true);
         }
     }
@@ -141,6 +152,10 @@ pub fn platform_get_kernel_executable_name() -> &'static str {
 pub async fn platform_get_system_uptime_ms() -> Result<u64, String> {
     let mut cmd = tokio::process::Command::new("powershell");
     cmd.args([
+        // `-NoProfile` 同样必要：profile 脚本的输出会污染 stdout，
+        // 而下面要把整段 stdout 解析成一个数字。
+        "-NoProfile",
+        "-NonInteractive",
         "-Command",
         "(Get-Date) - (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime | Select-Object -ExpandProperty TotalMilliseconds"
     ]);
@@ -149,8 +164,11 @@ pub async fn platform_get_system_uptime_ms() -> Result<u64, String> {
     match cmd.output().await {
         Ok(output) => {
             if output.status.success() {
-                let uptime_str = String::from_utf8_lossy(&output.stdout);
-                let uptime_ms: f64 = uptime_str.trim().parse().unwrap_or(0.0);
+                // stdout 可能含 profile 噪音行，只取**第一个能解析成数字**的行。
+                let uptime_ms = String::from_utf8_lossy(&output.stdout)
+                    .lines()
+                    .find_map(|line| line.trim().parse::<f64>().ok())
+                    .unwrap_or(0.0);
                 Ok(uptime_ms as u64)
             } else {
                 warn!("PowerShell获取系统时间失败，使用备用方法");
