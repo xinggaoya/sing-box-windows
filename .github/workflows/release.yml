@@ -28,7 +28,10 @@ jobs:
             target: x86_64-unknown-linux-gnu
             name: linux
           # Pin macOS runner to avoid latest image regressions in DMG bundling (bundle_dmg.sh).
-          - os: macos-14
+          # ⚠️ macos-14 已于 2026-11-02 从 GitHub Actions 退役（runner 镜像下架），
+          # 用它会让任务在分配 runner 时立刻失败（无 runner、0 个 step 执行）。
+          # 改为 macos-15：同为**固定版本**的 arm64 镜像，保留「不用 latest」的钉版意图。
+          - os: macos-15
             target: aarch64-apple-darwin
             name: macos-arm64
           - os: macos-15-intel

@@ -255,6 +255,48 @@ schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS
 - 是否仍通过 `scripts/tauri-wrapper.mjs` 进入构建
 - `tauri.conf.json` 的 `bundle.targets` 是否包含 `deb`、`rpm`、`appimage`
 
+### macOS 任务被瞬间取消（无 runner、0 个 step）
+
+表现：预发布里 macOS 那一腿的状态是 `cancelled`，且 `startedAt` 与 `completedAt`
+只差 1 秒，job 的 `runner_name` 为空 —— **任务从未拿到 runner**，不是构建失败。
+
+最常见原因是 **runner 镜像已退役**：`runs-on` 用了 GitHub 已下架的标签时，
+分配不到 runner，任务会被立刻取消（不是排队等待）。
+
+已知退役：
+
+| 标签                | 退役日期       | 替代                                        |
+| ------------------- | -------------- | ------------------------------------------- |
+| `macos-14`          | 2026-11-02     | `macos-15`（同为 arm64 固定版本）           |
+| `macos-14-large`    | 2026-11-02     | `macos-15-large` / `macos-15-intel`（x64）  |
+| `macos-14-xlarge`   | 2026-11-02     | `macos-15-xlarge`                           |
+
+处理：
+
+1. 把 `runs-on` 改成仍受支持的标签 —— 保持「钉版」意图就用同系列的
+   `macos-15`（arm64）/ `macos-15-intel`（x64），**不要**换成 `macos-latest`
+   （会丢掉「避开 latest 镜像回归」的初衷）；
+2. 改完重新触发：删掉远端 tag → tag 移到修复 commit → 重推 tag；
+3. 顺带核对 `docs/release-playbook.md` 与根 `AGENTS.md` 的 runner 描述是否也要同步。
+
+排查 runner 镜像是否可用：
+
+```bash
+# 看 job 是否拿到 runner（空 = 没拿到，是平台侧问题而非构建失败）
+gh api repos/<owner>/<repo>/actions/runs/<run_id>/jobs \
+  --jq '.jobs[] | "\(.name) runner=\(.runner_name) \(.started_at) → \(.completed_at)"'
+```
+
+### 预发布任务被取消（平台侧临时故障）
+
+与上面的「镜像退役」不同：若是 `runner` 已分配、跑了几分钟才被取消，
+多半是 GitHub 平台侧的临时故障。确认
+[GitHub 状态页](https://www.githubstatus.com/) 已恢复后重跑即可：
+
+```bash
+gh run rerun <run_id> --failed
+```
+
 ## 快速命令模板
 
 把版本变量改掉后可直接执行：
