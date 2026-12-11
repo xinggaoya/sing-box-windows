@@ -133,7 +133,7 @@ test('注册的 Tauri 命令名与基线一致', () => {
   - `singbox_core::model::{AppConfig, Subscription, ThemeConfig, LocaleConfig, WindowConfig, UpdateConfig, StartupPreferences, CustomRule}` 及 `singbox_core::model::entity::*`
   - `singbox_core::tun_profile::*`（原 `app::core::tun_profile` 全部公开项，名字不变）
   - `singbox_core::config::{common, config_generator, config_intent, config_render, config_rules, ownership, settings_patch}`（模块名与公开项不变）
-  - `pub struct GenPaths { pub kernel_work_dir: Option<PathBuf>, pub rule_set_cache_dir: Option<PathBuf> }`（派生 `Debug, Clone, Default`）
+  - `pub struct GenPaths { pub kernel_work_dir: Option<PathBuf>, pub rule_set_cache_dir: Option<PathBuf> }`（派生 `Debug, Clone, Default`；定义在 `singbox_core::config::paths`，并由 `singbox_core::config` 再导出）
   - `config_generator::generate_base_config(app_config: &AppConfig, paths: &GenPaths) -> Value`
   - `common::kernel_log_output_path(kernel_work_dir: &Path) -> String`
 - Consumes: 无（本 crate 不依赖其他 crate 的内部项）。
