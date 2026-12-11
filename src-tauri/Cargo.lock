@@ -5036,14 +5036,17 @@ dependencies = [
 
 [[package]]
 name = "tauri-plugin-web-dev-bridge"
-version = "0.1.0"
-source = "git+https://github.com/xinggaoya/tauri-plugin-web-dev-bridge?tag=v0.1.0#366b32ee1937e72168dddd6860497d136df2d907"
+version = "0.2.0"
+source = "git+https://github.com/xinggaoya/tauri-plugin-web-dev-bridge?rev=0999686e67cb78e130758c25f33b563d3f41cf72#0999686e67cb78e130758c25f33b563d3f41cf72"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "log",
  "serde",
  "serde_json",
  "tauri",
+ "thiserror 2.0.19",
  "tokio",
- "tracing",
  "url",
 ]
 
