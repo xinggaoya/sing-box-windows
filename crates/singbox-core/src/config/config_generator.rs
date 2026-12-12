@@ -14,7 +14,8 @@ use super::config_schema::{
     CacheFileConfig, DnsConfig, DnsServerConfig, ExperimentalConfig, LogConfig,
     RemoteRuleSetConfig, RouteConfig, SingBoxConfig,
 };
-use crate::app::storage::state_model::AppConfig;
+use super::paths::GenPaths;
+use crate::model::state_model::AppConfig;
 use serde_json::{json, Value};
 // 兼容旧引用：这些 tag 之前是 `config_generator` 的 `pub const`，保留同名导出以降低未来重构的破坏性。
 pub use super::common::{
@@ -28,9 +29,12 @@ pub use super::common::{
 /// - 默认规则：国内域名/IP 直连，其他走代理（可“绕过国内域名”）。
 /// - DNS：国内用国内 DNS，非国内用 DoH（尽量避免污染）。
 /// - 启用 sing-box 1.14+ 官方 `type: api` 服务，供前端通过 gRPC-Web 交互（节点选择、测速、连接管理等）。
-pub fn generate_base_config(app_config: &AppConfig) -> Value {
+///
+/// `paths` 注入与运行环境相关的路径（内核工作目录 / rule-set 本地缓存目录）；
+/// 缺失的路径对应字段不会被写入（见 [`GenPaths`]）。
+pub fn generate_base_config(app_config: &AppConfig, paths: &GenPaths) -> Value {
     let intent = ConfigIntent::from_app_config(app_config);
-    render_skeleton(&intent)
+    render_skeleton(&intent, paths)
 }
 
 /// 从配置意图渲染一份完整的 sing-box 配置骨架。
@@ -41,7 +45,7 @@ pub fn generate_base_config(app_config: &AppConfig) -> Value {
 /// 而让"生成"依赖"补丁"正是双模型的根源。
 ///
 /// 入口（inbounds）由 [`config_render::build_inbounds`] 产出，与补丁路径共用同一实现。
-fn render_skeleton(intent: &ConfigIntent) -> Value {
+fn render_skeleton(intent: &ConfigIntent, paths: &GenPaths) -> Value {
     let dns_strategy = intent.dns_strategy;
 
     let default_outbound = intent.default_outbound;
@@ -122,11 +126,11 @@ fn render_skeleton(intent: &ConfigIntent) -> Value {
     // detour 跟随用户的下载出站偏好；仅当偏好为 manual 时，private 这类本机规则集
     // 单独走 `http_clients["direct-download"]`（直连），保持 1.13 时代 `download_detour` 的语义。
     let download_via_manual = intent.download_via_manual();
-    let rule_set_cache_dir = crate::app::system::rule_set_cache_service::cache_dir().cloned();
+    let rule_set_cache_dir = paths.rule_set_cache_dir.as_deref();
     let rule_sets = remote_rule_set_sources(intent)
         .iter()
         .map(|source| {
-            let initial_path = rule_set_cache_dir.as_ref().map(|dir| {
+            let initial_path = rule_set_cache_dir.map(|dir| {
                 dir.join(format!("{}.srs", source.tag))
                     .to_string_lossy()
                     .to_string()
@@ -162,7 +166,8 @@ fn render_skeleton(intent: &ConfigIntent) -> Value {
             level: "info".to_string(),
             timestamp: true,
             // 将内核日志写入工作目录文件，避免 GUI 拉起时 console/stderr 输出长期堆积。
-            output: Some(kernel_log_output_path()),
+            // 工作目录不可用时不写 `output`（保持与旧实现“路径缺失就不写”的语义一致）。
+            output: paths.kernel_work_dir.as_deref().map(kernel_log_output_path),
         },
         experimental: ExperimentalConfig {
             cache_file: CacheFileConfig {
@@ -446,10 +451,11 @@ pub fn remote_rule_set_sources(intent: &ConfigIntent) -> Vec<RemoteRuleSetSource
 pub fn generate_config_with_nodes(
     app_config: &AppConfig,
     nodes: &[Value],
+    paths: &GenPaths,
 ) -> Result<Value, String> {
     // 配置语义只翻译一次：生成骨架与注入节点共用同一份 intent
     let intent = ConfigIntent::from_app_config(app_config);
-    let mut config = render_skeleton(&intent);
+    let mut config = render_skeleton(&intent, paths);
     inject_nodes(&mut config, &intent, nodes)?;
     Ok(config)
 }
@@ -735,7 +741,7 @@ where
 /// 返回注入的规则数量（0 表示无注入，调用方可据此决定是否触发重载）。
 pub fn inject_custom_rules(
     config: &mut Value,
-    rules: &[crate::app::storage::custom_rule::CustomRule],
+    rules: &[crate::model::custom_rule::CustomRule],
     default_outbound: &str,
 ) -> usize {
     let route_rules = match config
@@ -782,4 +788,7 @@ mod tests;
 
 #[cfg(test)]
 #[path = "config_golden.tests.rs"]
-mod golden_tests;
+// 模块名与文件名对齐：cargo test 的过滤是**子串匹配**，
+// 之前的 `golden_tests` 让 `cargo test config_golden` 一个测试都匹配不到
+// （命令会以“0 passed”假性通过），改名后该命令能真正跑到黄金样本断言。
+mod config_golden;

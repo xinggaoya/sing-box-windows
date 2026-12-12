@@ -123,7 +123,7 @@ fn ensure_kernel_log_output_should_insert_file_output() {
     .cloned()
     .expect("config json should be an object");
 
-    ensure_kernel_log_output(&mut config_obj);
+    ensure_kernel_log_output(&mut config_obj, Some(&paths::get_kernel_work_dir()));
 
     let log = config_obj
         .get("log")
@@ -152,7 +152,7 @@ fn ensure_kernel_log_output_should_replace_invalid_log_value() {
     .cloned()
     .expect("config json should be an object");
 
-    ensure_kernel_log_output(&mut config_obj);
+    ensure_kernel_log_output(&mut config_obj, Some(&paths::get_kernel_work_dir()));
 
     assert!(config_obj
         .get("log")

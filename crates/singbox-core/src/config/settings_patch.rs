@@ -35,7 +35,8 @@ use super::config_render::{
 };
 use super::config_rules::{dns_final_server, sync_dns_rules, sync_route_rules};
 use super::ownership::Ownership;
-use crate::app::storage::state_model::AppConfig;
+use super::paths::GenPaths;
+use crate::model::state_model::AppConfig;
 use serde_json::{json, Map, Value};
 
 /// 将应用设置（端口 / System Proxy / TUN / IPv6 偏好等）同步到 sing-box 配置。
@@ -45,10 +46,10 @@ use serde_json::{json, Map, Value};
 ///
 /// 需要精确控制归属时（例如归属已落库、或明确知道这份配置是外来配置），
 /// 请直接调用 [`apply_intent_to_config`]。
-pub fn apply_app_settings_to_config(config: &mut Value, app_config: &AppConfig) {
+pub fn apply_app_settings_to_config(config: &mut Value, app_config: &AppConfig, paths: &GenPaths) {
     let intent = ConfigIntent::from_app_config(app_config);
     let ownership = Ownership::inferred(config);
-    apply_intent_to_config(config, &intent, &ownership);
+    apply_intent_to_config(config, &intent, &ownership, paths);
 }
 
 /// 按配置意图 + 归属同步到已有配置。
@@ -56,9 +57,16 @@ pub fn apply_app_settings_to_config(config: &mut Value, app_config: &AppConfig) 
 /// - `ownership.managed == false`（外来配置）：**不动**入口 / DNS / 路由 / 出站，
 ///   只做内核版本兼容清理与 gRPC API 服务兜底。
 /// - `ownership.managed == true`：按设置完整同步。
-pub fn apply_intent_to_config(config: &mut Value, intent: &ConfigIntent, ownership: &Ownership) {
+///
+/// `paths` 注入内核工作目录（用于写 `log.output`）。
+pub fn apply_intent_to_config(
+    config: &mut Value,
+    intent: &ConfigIntent,
+    ownership: &Ownership,
+    paths: &GenPaths,
+) {
     if let Some(config_obj) = config.as_object_mut() {
-        ensure_kernel_log_output(config_obj);
+        ensure_kernel_log_output(config_obj, paths.kernel_work_dir.as_deref());
 
         // 入口 / DNS / 路由 / 出站的重建只对本程序拥有的配置做，
         // 否则会把用户导入的原始配置改坏。

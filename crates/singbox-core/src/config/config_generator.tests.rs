@@ -1,8 +1,22 @@
 use super::*;
-use crate::app::core::tun_profile::default_tun_route_exclude_addresses;
-use crate::app::singbox::common::DNS_FAKEIP;
-use crate::app::storage::state_model::AppConfig;
+use crate::config::common::DNS_FAKEIP;
+use crate::config::paths::GenPaths;
+use crate::model::state_model::AppConfig;
+use crate::tun_profile::default_tun_route_exclude_addresses;
 use serde_json::Value;
+use std::path::PathBuf;
+
+/// 测试用的路径参数。
+///
+/// 与桌面端实际取值保持一致的语义：内核工作目录有值（因此配置里会写 `log.output`），
+/// rule-set 本地缓存目录无值（因此不写 `initial_path`）。
+fn test_gen_paths() -> GenPaths {
+    GenPaths {
+        kernel_work_dir: Some(PathBuf::from("test-kernel-work-dir")),
+        rule_set_cache_dir: None,
+    }
+}
+
 fn assert_inbounds_do_not_contain_legacy_fields(config: &Value) {
     let inbounds = config
         .get("inbounds")
@@ -45,7 +59,7 @@ fn assert_route_rules_keep_sniff_action(config: &Value) {
 
 #[test]
 fn generated_dns_servers_should_use_new_format() {
-    let config = generate_base_config(&AppConfig::default());
+    let config = generate_base_config(&AppConfig::default(), &test_gen_paths());
     let servers = config
         .get("dns")
         .and_then(|v| v.get("servers"))
@@ -100,7 +114,7 @@ fn generated_dns_servers_should_use_new_format() {
 
 #[test]
 fn generated_log_should_write_to_kernel_work_dir_file() {
-    let config = generate_base_config(&AppConfig::default());
+    let config = generate_base_config(&AppConfig::default(), &test_gen_paths());
     let log = config
         .get("log")
         .and_then(|v| v.as_object())
@@ -127,7 +141,7 @@ fn ads_dns_rule_should_use_reject_action() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let rules = config
         .get("dns")
         .and_then(|v| v.get("rules"))
@@ -153,7 +167,7 @@ fn fake_dns_should_append_fakeip_server_and_enable_reverse_mapping() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let servers = config
         .get("dns")
         .and_then(|v| v.get("servers"))
@@ -203,7 +217,7 @@ fn fake_dns_global_non_cn_should_add_catch_all_query_rule() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let rules = config
         .get("dns")
         .and_then(|v| v.get("rules"))
@@ -223,7 +237,7 @@ fn fake_dns_global_non_cn_should_add_catch_all_query_rule() {
 
 #[test]
 fn generated_inbounds_should_not_use_legacy_fields() {
-    let config = generate_base_config(&AppConfig::default());
+    let config = generate_base_config(&AppConfig::default(), &test_gen_paths());
 
     assert_inbounds_do_not_contain_legacy_fields(&config);
     assert_route_rules_keep_sniff_action(&config);
@@ -237,7 +251,7 @@ fn generated_tun_inbounds_should_not_use_legacy_fields() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let inbounds = config
         .get("inbounds")
         .and_then(|v| v.as_array())
@@ -255,7 +269,7 @@ fn generated_tun_inbound_should_use_canonical_route_exclude_address_default() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let tun_in = config
         .get("inbounds")
         .and_then(|value| value.as_array())
@@ -280,7 +294,7 @@ fn generated_tun_inbound_should_use_explicit_route_exclude_address_override() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let tun_in = config
         .get("inbounds")
         .and_then(|value| value.as_array())
@@ -304,7 +318,7 @@ fn prefer_ipv6_should_not_leak_into_dns_bootstrap_strategy() {
         ..AppConfig::default()
     };
 
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
     let servers = config
         .get("dns")
         .and_then(|v| v.get("servers"))
@@ -351,7 +365,7 @@ fn generated_http_clients_should_not_detour_to_empty_direct_outbound() {
     //   "detour to an empty direct outbound makes no sense"
     // 冷缓存（规则集需要联网下载）时这条配置会让内核根本起不来。
     // 不写 detour 时 http_client 走系统 dialer，语义同样是直连。
-    let config = generate_base_config(&AppConfig::default());
+    let config = generate_base_config(&AppConfig::default(), &test_gen_paths());
 
     let clients = config
         .get("http_clients")
@@ -376,7 +390,7 @@ fn generated_http_clients_should_follow_manual_download_preference() {
         singbox_download_detour: "manual".to_string(),
         ..AppConfig::default()
     };
-    let config = generate_base_config(&app_config);
+    let config = generate_base_config(&app_config, &test_gen_paths());
 
     let clients = config
         .get("http_clients")
@@ -389,7 +403,7 @@ fn generated_http_clients_should_follow_manual_download_preference() {
         .expect("default 客户端应存在");
     assert_eq!(
         default_client.get("detour").and_then(|v| v.as_str()),
-        Some(crate::app::singbox::common::TAG_MANUAL)
+        Some(crate::config::common::TAG_MANUAL)
     );
 
     let direct_client = clients

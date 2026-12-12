@@ -47,6 +47,7 @@ fn sync_settings_to_config_file(
     ownership: &Ownership,
 ) -> Result<(), String> {
     use crate::app::singbox::config_intent::ConfigIntent;
+    use crate::app::singbox::gen_paths::default_gen_paths;
     use crate::app::singbox::settings_patch::{apply_intent_to_config, apply_port_settings_only};
 
     // 读取现有配置
@@ -61,7 +62,7 @@ fn sync_settings_to_config_file(
     match patch_mode {
         ConfigPatchMode::Full => {
             let intent = ConfigIntent::from_app_config(app_config);
-            apply_intent_to_config(&mut config, &intent, ownership);
+            apply_intent_to_config(&mut config, &intent, ownership, &default_gen_paths());
         }
         ConfigPatchMode::PortsOnly => apply_port_settings_only(&mut config, app_config),
     }

@@ -4,6 +4,7 @@ use crate::app::singbox::common::{
     ensure_kernel_log_output, PRIVATE_IP_CIDRS, RS_GEOIP_PRIVATE, RS_GEOSITE_PRIVATE, TAG_DIRECT,
 };
 use crate::app::singbox::config_generator;
+use crate::app::singbox::gen_paths::default_gen_paths;
 use crate::app::storage::state_model::AppConfig;
 use serde_json::json;
 use serde_json::Map;
@@ -106,7 +107,7 @@ fn write_default_config(path: &Path, app_config: &AppConfig) -> Result<(), Strin
     }
 
     // 不再依赖打包资源中的 template.json：这里直接生成一份通用配置骨架。
-    let config = config_generator::generate_base_config(app_config);
+    let config = config_generator::generate_base_config(app_config, &default_gen_paths());
     let content =
         serde_json::to_string_pretty(&config).map_err(|e| format!("序列化默认配置失败: {}", e))?;
     fs::write(path, content).map_err(|e| format!("写入默认配置失败: {}", e))?;
@@ -292,7 +293,7 @@ async fn update_singbox_config_ports(
     // 修改API端口和代理端口
     if let Some(config_obj) = config.as_object_mut() {
         sanitize_geoip_private_rule_sets(config_obj);
-        ensure_kernel_log_output(config_obj);
+        ensure_kernel_log_output(config_obj, default_gen_paths().kernel_work_dir.as_deref());
 
         // 更新 sing-box 1.14+ 官方 gRPC API 服务（type=api）的监听端口。
         // 兼容两种结构：顶层 services 数组或实验性 experimental.api 兜底。

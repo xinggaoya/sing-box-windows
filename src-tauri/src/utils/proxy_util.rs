@@ -10,9 +10,11 @@ use winreg::enums::*;
 use winreg::RegKey;
 
 /// 默认的系统代理绕过列表
-pub const DEFAULT_BYPASS_LIST: &str =
-    "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;\
-172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*";
+///
+/// 常量本体已随迁到共享核心（`singbox-core` 的 `model::state_model`）——
+/// `AppConfig::default()` 需要它，而 `AppConfig` 是跨端共享的模型。
+/// 这里只做再导出，保证既有的 `proxy_util::DEFAULT_BYPASS_LIST` 调用路径不变。
+pub use singbox_core::model::state_model::DEFAULT_BYPASS_LIST;
 
 fn parse_bypass_entries(raw: Option<&str>) -> Vec<String> {
     let source = raw

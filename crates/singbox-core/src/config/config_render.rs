@@ -21,7 +21,7 @@ use super::common::{
 };
 use super::config_intent::ConfigIntent;
 use super::config_schema::{DnsServerConfig, HttpClientConfig};
-use crate::app::core::tun_profile::normalize_persisted_tun_route_exclude_address;
+use crate::tun_profile::normalize_persisted_tun_route_exclude_address;
 use serde_json::{json, Map, Value};
 
 /// 构建入口（inbounds）列表。
@@ -56,9 +56,9 @@ pub fn build_inbounds(
             .route_exclude_address
             .clone()
             .or(existing_route_exclude)
-            .unwrap_or_else(crate::app::core::tun_profile::default_tun_route_exclude_addresses);
+            .unwrap_or_else(crate::tun_profile::default_tun_route_exclude_addresses);
 
-        let tun_profile = crate::app::core::tun_profile::TunProfile::from_options(
+        let tun_profile = crate::tun_profile::TunProfile::from_options(
             &intent.tun.to_proxy_options(),
             Some(&route_exclude_address),
         );

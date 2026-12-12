@@ -1,5 +1,5 @@
-use crate::app::singbox::common::{normalize_dns_mode, PRIVATE_IP_CIDRS};
-use crate::entity::config_model;
+use crate::config::common::{normalize_dns_mode, PRIVATE_IP_CIDRS};
+use crate::model::entity::config_model;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 

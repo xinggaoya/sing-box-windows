@@ -11,6 +11,7 @@ use crate::app::core::proxy_service::custom_rule_crud::{
 };
 use crate::app::singbox::config_generator;
 use crate::app::singbox::config_validator::{self, ValidationOutcome};
+use crate::app::singbox::gen_paths::default_gen_paths;
 use crate::app::singbox::ownership::{self, Ownership};
 use crate::app::singbox::settings_patch::apply_port_settings_only;
 use crate::app::storage::enhanced_storage_service::{
@@ -824,8 +825,12 @@ async fn download_and_process_subscription(
     }
 
     // 不再读取/替换模板文件：直接根据 AppConfig 生成一份通用配置骨架，然后注入订阅节点。
-    let config = config_generator::generate_config_with_nodes(app_config, &extracted_nodes)
-        .map_err(|e| format!("生成配置失败: {}", e))?;
+    let config = config_generator::generate_config_with_nodes(
+        app_config,
+        &extracted_nodes,
+        &default_gen_paths(),
+    )
+    .map_err(|e| format!("生成配置失败: {}", e))?;
 
     info!("正在保存配置到: {:?}", target_path);
 
@@ -882,8 +887,12 @@ async fn process_subscription_content(
     }
 
     // 手动输入的订阅内容（URI/节点列表等）同样走“生成骨架 + 注入节点”的路径。
-    let config = config_generator::generate_config_with_nodes(app_config, &extracted_nodes)
-        .map_err(|e| format!("生成配置失败: {}", e))?;
+    let config = config_generator::generate_config_with_nodes(
+        app_config,
+        &extracted_nodes,
+        &default_gen_paths(),
+    )
+    .map_err(|e| format!("生成配置失败: {}", e))?;
 
     info!("正在保存手动配置到: {:?}", target_path);
 

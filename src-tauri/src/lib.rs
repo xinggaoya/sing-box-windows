@@ -6,7 +6,9 @@ use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
 
 pub mod app;
-pub mod entity;
+// 实体模型已迁移到 `singbox-core`；这里只做再导出，
+// 保证既有的 `crate::entity::*` 路径不变，调用方无需修改 import。
+pub use singbox_core::model::entity;
 pub mod platform;
 pub mod process;
 pub mod utils;

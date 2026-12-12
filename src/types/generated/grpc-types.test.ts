@@ -28,30 +28,66 @@ import { resolve } from 'node:path'
 const ROOT = resolve(process.cwd())
 const GENERATED_DIR = resolve(ROOT, 'src/types/generated')
 const RUST_TYPES = resolve(ROOT, 'src-tauri/src/app/singbox_api/types.rs')
-const RUST_STORAGE_DIR = resolve(ROOT, 'src-tauri/src/app/storage')
+const RUST_DESKTOP_DIR = resolve(ROOT, 'src-tauri/src')
+const RUST_CRATES_DIR = resolve(ROOT, 'crates')
 
 const readRust = (file: string) => readFileSync(file, 'utf8')
 
-describe('ts-rs 生成类型', () => {
-  it('Rust 侧导出路径统一指向 git 跟踪目录 src/types/generated/', () => {
-    const sources = [RUST_TYPES, ...readdirSync(RUST_STORAGE_DIR).map((f) => resolve(RUST_STORAGE_DIR, f))]
-    const exportPaths: string[] = []
+/**
+ * 收集目录下所有 Rust 源码里的 ts-rs `export_to` 声明。
+ *
+ * ts-rs 的相对路径基于「运行 cargo test 时的工作目录」= crate 源码根 + `bindings/`
+ * （ts-rs 的默认导出目录），因此不同深度的 crate 前缀不同：
+ * - `src-tauri/`（深度 1）→ `../../src/types/generated/`
+ * - `crates/<name>/`（深度 2）→ `../../../src/types/generated/`
+ *
+ * 两者最终都落在仓库根的 `src/types/generated/`（git 跟踪目录）。
+ */
+const collectExportPaths = (dir: string): string[] => {
+  const exportPaths: string[] = []
 
-    for (const file of sources) {
-      if (!file.endsWith('.rs')) continue
-      const content = readRust(file)
+  const walk = (current: string) => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const full = resolve(current, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+        continue
+      }
+      if (!entry.name.endsWith('.rs')) continue
+      const content = readRust(full)
       for (const match of content.matchAll(/export_to\s*=\s*"([^"]+)"/g)) {
         exportPaths.push(match[1])
       }
     }
+  }
 
-    expect(exportPaths.length).toBeGreaterThan(0)
-    for (const p of exportPaths) {
-      // ts-rs 的相对路径基于 crate 源码根（src-tauri/src），故 "../../src/types/generated/"
-      // 才是仓库根的 src/types/generated/。写成 "../src/..." 会落到被 gitignore 的
-      // src-tauri/src/types/generated/（ts-rs v7 时代遗留），导致前后端类型不同步。
+  walk(dir)
+  return exportPaths
+}
+
+describe('ts-rs 生成类型', () => {
+  it('Rust 侧导出路径统一指向 git 跟踪目录 src/types/generated/', () => {
+    const desktopExportPaths = collectExportPaths(RUST_DESKTOP_DIR)
+    const crateExportPaths = collectExportPaths(RUST_CRATES_DIR)
+
+    expect(desktopExportPaths.length).toBeGreaterThan(0)
+    expect(crateExportPaths.length).toBeGreaterThan(0)
+
+    for (const p of desktopExportPaths) {
+      // ts-rs 的相对路径基于 crate 源码根 + bindings/，故 src-tauri/crate 下的
+      // "../../src/types/generated/" 才是仓库根的 src/types/generated/。
+      // 写成 "../src/..." 会落到被 gitignore 的 src-tauri/src/types/generated/
+      // （ts-rs v7 时代遗留），导致前后端类型不同步。
       expect(p, `导出路径必须落在 src/types/generated/，实际为 ${p}`).toMatch(
         /^\.\.\/\.\.\/src\/types\/generated\/[A-Za-z0-9_]+\.ts$/,
+      )
+    }
+
+    for (const p of crateExportPaths) {
+      // crates/ 下的 crate 比 src-tauri/ 深一层，导出前缀相应多一个 "../"，
+      // 否则会落到 crates/src/types/generated/（无人跟踪），前后端类型就此不同步。
+      expect(p, `导出路径必须落在 src/types/generated/，实际为 ${p}`).toMatch(
+        /^\.\.\/\.\.\/\.\.\/src\/types\/generated\/[A-Za-z0-9_]+\.ts$/,
       )
     }
   })

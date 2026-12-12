@@ -13,16 +13,16 @@
 //! ## 重新生成快照
 //!
 //! ```powershell
-//! $env:SINGBOX_BLESS_GOLDEN = '1'; cd src-tauri; cargo test config_golden
+//! $env:SINGBOX_BLESS_GOLDEN = '1'; cargo test -p singbox-core config_golden
 //! ```
 //!
 //! 快照里对环境相关字段做了归一化（见 [`normalize_for_snapshot`]），
 //! 因此在不同机器 / 不同工作目录下结果一致。
 
 use super::*;
-use crate::app::singbox::ownership::Ownership;
-use crate::app::singbox::settings_patch::apply_intent_to_config;
-use crate::app::storage::state_model::AppConfig;
+use crate::config::ownership::Ownership;
+use crate::config::settings_patch::apply_intent_to_config;
+use crate::model::state_model::AppConfig;
 use serde_json::Value;
 use std::path::PathBuf;
 
@@ -30,10 +30,22 @@ use std::path::PathBuf;
 fn snapshot_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("src")
-        .join("app")
-        .join("singbox")
+        .join("config")
         .join("testdata")
         .join("config_golden")
+}
+
+/// 黄金样本使用的路径参数。
+///
+/// 与搬迁前（桌面端直接读全局状态）的实际取值保持一致：
+/// - `kernel_work_dir`：有值 —— 快照里 `log.output` 会被归一化成 `<LOG_PATH>`；
+/// - `rule_set_cache_dir`：无值 —— 快照运行环境下 rule-set 缓存目录未初始化，
+///   因此快照里**不出现** `initial_path`。
+fn golden_gen_paths() -> GenPaths {
+    GenPaths {
+        kernel_work_dir: Some(PathBuf::from("golden-kernel-work-dir")),
+        rule_set_cache_dir: None,
+    }
 }
 
 /// 环境相关字段归一化：保证快照跨机器可复现
@@ -136,7 +148,8 @@ fn generated_config_matches_golden_snapshots() {
     let dir = snapshot_dir();
 
     for (name, app_config) in golden_variants() {
-        let generated = normalize_for_snapshot(generate_base_config(&app_config));
+        let generated =
+            normalize_for_snapshot(generate_base_config(&app_config, &golden_gen_paths()));
         let snapshot_path = dir.join(format!("{name}.json"));
 
         if bless {
@@ -170,8 +183,8 @@ fn generated_config_matches_golden_snapshots() {
 fn generated_config_is_stable_across_calls() {
     // 同一份 AppConfig 连续生成两次必须完全一致（防止生成过程里混入随机/时间因素）
     for (_, app_config) in golden_variants() {
-        let first = generate_base_config(&app_config);
-        let second = generate_base_config(&app_config);
+        let first = generate_base_config(&app_config, &golden_gen_paths());
+        let second = generate_base_config(&app_config, &golden_gen_paths());
         assert_eq!(
             first, second,
             "相同 AppConfig 连续生成结果不一致，说明生成过程存在非确定性"
@@ -191,11 +204,11 @@ fn generated_config_should_be_stable_under_patch() {
     // 收敛后：生成路径的产物再走一遍补丁路径，必须**逐字段不变**。
     for (name, app_config) in golden_variants() {
         let intent = ConfigIntent::from_app_config(&app_config);
-        let expected = render_skeleton(&intent);
+        let expected = render_skeleton(&intent, &golden_gen_paths());
 
-        let mut patched = render_skeleton(&intent);
+        let mut patched = render_skeleton(&intent, &golden_gen_paths());
         let ownership = Ownership::claimed(&patched);
-        apply_intent_to_config(&mut patched, &intent, &ownership);
+        apply_intent_to_config(&mut patched, &intent, &ownership, &golden_gen_paths());
 
         let mut diffs = Vec::new();
         diff_json(&expected, &patched, "", &mut diffs);

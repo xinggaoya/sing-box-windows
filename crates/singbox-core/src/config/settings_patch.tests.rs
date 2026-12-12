@@ -1,8 +1,22 @@
 use super::*;
-use crate::app::core::tun_profile::default_tun_route_exclude_addresses;
-use crate::app::singbox::common::DNS_CN;
-use crate::app::storage::state_model::AppConfig;
+use crate::config::common::DNS_CN;
+use crate::config::paths::GenPaths;
+use crate::model::state_model::AppConfig;
+use crate::tun_profile::default_tun_route_exclude_addresses;
 use serde_json::{json, Value};
+use std::path::PathBuf;
+
+/// 测试用的路径参数。
+///
+/// 与桌面端实际取值保持一致的语义：内核工作目录有值（因此配置里会写 `log.output`），
+/// rule-set 本地缓存目录无值（因此不写 `initial_path`）。
+fn test_gen_paths() -> GenPaths {
+    GenPaths {
+        kernel_work_dir: Some(PathBuf::from("test-kernel-work-dir")),
+        rule_set_cache_dir: None,
+    }
+}
+
 fn assert_inbounds_do_not_contain_legacy_fields(config: &Value) {
     let inbounds = config
         .get("inbounds")
@@ -63,7 +77,7 @@ fn apply_app_settings_should_remove_legacy_inbound_fields_from_existing_config()
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default());
+    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
 
     assert_inbounds_do_not_contain_legacy_fields(&config);
 }
@@ -88,7 +102,7 @@ fn apply_app_settings_should_add_kernel_log_output_to_existing_config() {
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default());
+    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
 
     let log = config
         .get("log")
@@ -137,7 +151,7 @@ fn apply_app_settings_should_not_reintroduce_legacy_fields_when_tun_enabled() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config);
+    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
 
     let inbounds = config
         .get("inbounds")
@@ -176,7 +190,7 @@ fn apply_app_settings_should_insert_sniff_route_for_legacy_configs() {
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default());
+    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
 
     let rules = config
         .get("route")
@@ -221,7 +235,7 @@ fn apply_app_settings_should_use_explicit_tun_route_exclude_address_override() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config);
+    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
 
     let tun_in = config
         .get("inbounds")
@@ -273,7 +287,7 @@ fn apply_app_settings_should_preserve_existing_tun_route_exclude_address_when_ov
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config);
+    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
 
     let tun_in = config
         .get("inbounds")
@@ -319,7 +333,7 @@ fn apply_app_settings_should_fallback_to_canonical_tun_route_exclude_address_def
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config);
+    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
 
     let tun_in = config
         .get("inbounds")
@@ -369,7 +383,7 @@ fn apply_app_settings_should_keep_dns_bootstrap_ipv4_first_when_prefer_ipv6() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config);
+    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
 
     let servers = config
         .get("dns")
@@ -439,7 +453,7 @@ fn apply_intent_should_not_touch_foreign_config() {
     let before = config.clone();
 
     let intent = ConfigIntent::from_app_config(&AppConfig::default());
-    apply_intent_to_config(&mut config, &intent, &Ownership::empty());
+    apply_intent_to_config(&mut config, &intent, &Ownership::empty(), &test_gen_paths());
 
     assert_eq!(
         config.get("inbounds"),
@@ -480,7 +494,7 @@ fn apply_intent_should_manage_config_owned_by_app() {
     let ownership = Ownership::inferred(&owned);
     assert!(ownership.managed, "带 mixed-in 入口的配置应被接管");
 
-    apply_intent_to_config(&mut owned, &intent, &ownership);
+    apply_intent_to_config(&mut owned, &intent, &ownership, &test_gen_paths());
 
     let inbounds = owned
         .get("inbounds")
@@ -548,7 +562,7 @@ fn sync_http_clients_should_omit_detour_when_downloading_directly() {
     let ownership = Ownership::inferred(&config);
     assert!(ownership.managed, "带 mixed-in 入口的配置应被接管");
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let default_client = http_client_by_tag(&config, "default").expect("default 客户端应存在");
     assert!(
@@ -565,7 +579,7 @@ fn sync_http_clients_should_repair_legacy_direct_detour() {
     let mut config = owned_config_with_legacy_http_clients();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     // default 客户端：必须存在，且不再带 detour
     let default_client = http_client_by_tag(&config, "default").expect("default 客户端必须存在");
@@ -608,12 +622,12 @@ fn sync_http_clients_should_follow_manual_download_preference() {
         }
     }
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let default_client = http_client_by_tag(&config, "default").expect("default 客户端应存在");
     assert_eq!(
         default_client.get("detour").and_then(|v| v.as_str()),
-        Some(crate::app::singbox::common::TAG_MANUAL),
+        Some(crate::config::common::TAG_MANUAL),
         "走手动选择出站时 default 客户端应 detour 到手动分组"
     );
 
@@ -647,7 +661,7 @@ fn sync_http_clients_should_drop_dangling_direct_download_reference() {
     let mut config = owned_config_with_legacy_http_clients();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     assert!(
         http_client_by_tag(&config, "direct-download").is_none(),
@@ -675,7 +689,7 @@ fn sync_http_clients_should_not_touch_foreign_config() {
     let before = config.get("http_clients").cloned();
 
     let intent = ConfigIntent::from_app_config(&AppConfig::default());
-    apply_intent_to_config(&mut config, &intent, &Ownership::empty());
+    apply_intent_to_config(&mut config, &intent, &Ownership::empty(), &test_gen_paths());
 
     assert_eq!(
         config.get("http_clients"),
@@ -700,12 +714,13 @@ fn generated_and_patched_http_clients_should_match() {
         };
         let intent = ConfigIntent::from_app_config(&app_config);
 
-        let generated = super::super::config_generator::generate_base_config(&app_config);
+        let generated =
+            super::super::config_generator::generate_base_config(&app_config, &test_gen_paths());
 
         // 起点：存量配置（写错的 detour + 悬空的 http_client 引用）
         let mut patched = owned_config_with_legacy_http_clients();
         let ownership = Ownership::inferred(&patched);
-        apply_intent_to_config(&mut patched, &intent, &ownership);
+        apply_intent_to_config(&mut patched, &intent, &ownership, &test_gen_paths());
 
         assert_eq!(
             patched.get("http_clients"),
@@ -732,7 +747,7 @@ fn sync_http_clients_should_preserve_user_defined_clients() {
         }));
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let user_client =
         http_client_by_tag(&config, "my-proxy-client").expect("用户自己加的 http_client 必须保留");
@@ -760,7 +775,7 @@ fn sync_http_clients_should_handle_missing_or_invalid_key() {
         .expect("配置应为对象")
         .remove("http_clients");
     let ownership = Ownership::inferred(&missing);
-    apply_intent_to_config(&mut missing, &intent, &ownership);
+    apply_intent_to_config(&mut missing, &intent, &ownership, &test_gen_paths());
     assert!(
         http_client_by_tag(&missing, "default").is_some(),
         "缺少 http_clients 时应补齐 default 客户端"
@@ -769,7 +784,7 @@ fn sync_http_clients_should_handle_missing_or_invalid_key() {
     let mut invalid = owned_config_with_legacy_http_clients();
     invalid["http_clients"] = json!("not-an-array");
     let ownership = Ownership::inferred(&invalid);
-    apply_intent_to_config(&mut invalid, &intent, &ownership);
+    apply_intent_to_config(&mut invalid, &intent, &ownership, &test_gen_paths());
     assert!(
         invalid
             .get("http_clients")
@@ -793,7 +808,7 @@ fn sync_http_clients_should_repair_dangling_default_http_client() {
     config["route"]["default_http_client"] = json!("direct-download");
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     assert!(
         http_client_by_tag(&config, "direct-download").is_none(),
@@ -855,7 +870,7 @@ fn apply_intent_should_upgrade_legacy_cn_rules_with_resolve_action() {
     let ownership = Ownership::inferred(&config);
     assert!(ownership.managed, "带 mixed-in 入口的配置应被接管");
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let rules = config
         .pointer("/route/rules")
@@ -892,7 +907,7 @@ fn apply_intent_should_switch_dns_final_to_cn_resolver() {
     let mut config = owned_config_with_legacy_cn_rules();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     assert_eq!(
         config.pointer("/dns/final").and_then(|v| v.as_str()),
@@ -909,7 +924,7 @@ fn apply_intent_should_drop_geoip_cn_from_dns_rules() {
     let mut config = owned_config_with_legacy_cn_rules();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let dns_rules = config
         .pointer("/dns/rules")
@@ -938,7 +953,7 @@ fn apply_intent_should_disable_urltest_interrupt_existing_connections() {
     let mut config = owned_config_with_legacy_cn_rules();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let outbounds = config
         .get("outbounds")
@@ -963,7 +978,7 @@ fn apply_intent_should_add_direct_fallback_to_manual_group() {
     let mut config = owned_config_with_legacy_cn_rules();
     let ownership = Ownership::inferred(&config);
 
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let outbounds = config
         .get("outbounds")
@@ -1002,7 +1017,7 @@ fn apply_intent_should_bound_optimistic_dns_cache_window() {
 
     let mut config = owned_config_with_legacy_cn_rules();
     let ownership = Ownership::inferred(&config);
-    apply_intent_to_config(&mut config, &intent, &ownership);
+    apply_intent_to_config(&mut config, &intent, &ownership, &test_gen_paths());
 
     let optimistic = config
         .pointer("/dns/optimistic")

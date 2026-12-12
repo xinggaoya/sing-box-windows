@@ -10,11 +10,11 @@
 //! 5. `urltest` 的 `interrupt_exist_connections: true` → 节点抖动时长连接被成批掐断
 
 use super::*;
-use crate::app::singbox::common::{
+use crate::config::common::{
     DNS_CN, DNS_PROXY, RS_GEOIP_CN, RS_GEOSITE_ADS, RS_GEOSITE_CN, RS_GEOSITE_GEOLOCATION_NOT_CN,
     TAG_DIRECT,
 };
-use crate::app::storage::state_model::AppConfig;
+use crate::model::state_model::AppConfig;
 use serde_json::Value;
 
 fn default_intent() -> ConfigIntent {

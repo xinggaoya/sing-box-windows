@@ -1,0 +1,24 @@
+[package]
+name = "singbox-core"
+version = "0.1.0"
+description = "sing-box 配置生成的纯业务逻辑核心（模型 / TUN profile / 配置生成），可被桌面端与移动端共享"
+license = "MIT"
+repository = "https://github.com/xinggaoya/sing-box-windows"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "singbox_core"
+path = "src/lib.rs"
+
+[dependencies]
+# ⚠️ 本 crate 必须是「纯业务逻辑」：不得引入 tauri / sqlx / reqwest / tokio，
+#    否则桌面端与移动端无法共用同一份模型与配置生成逻辑。
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+ts-rs = "11.1"
+chrono = { version = "0.4.42", features = ["serde"] }
+# DNS server 地址解析（common::build_dns_server_config）
+url = "2.5"
+# 结构化日志（tun_profile 的告警）
+tracing = "0.1"

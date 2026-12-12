@@ -348,7 +348,9 @@ fn spawn_guard_loop(app_handle: AppHandle) -> JoinHandle<()> {
             // 周期性检查内核日志大小并滚动，避免长期运行无限增长（不只在启动时滚动一次）。
             if last_log_rotation_at.elapsed() >= Duration::from_secs(LOG_ROTATION_INTERVAL_SECS) {
                 let log_path =
-                    std::path::PathBuf::from(crate::app::singbox::common::kernel_log_output_path());
+                    std::path::PathBuf::from(crate::app::singbox::common::kernel_log_output_path(
+                        &crate::app::constants::paths::get_kernel_work_dir(),
+                    ));
                 log_rotation::rotate_if_needed(&log_path);
                 last_log_rotation_at = Instant::now();
             }

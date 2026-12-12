@@ -1,0 +1,3 @@
+[build]
+# 产物目录保持原位：Tauri CLI 与 CI 的路径都不用改
+target-dir = "src-tauri/target"

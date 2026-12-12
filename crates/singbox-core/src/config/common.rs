@@ -1,8 +1,8 @@
 use super::config_schema::DnsServerConfig;
-use crate::app::constants::paths;
-use crate::app::storage::state_model::AppConfig;
+use crate::model::state_model::AppConfig;
 use serde_json::{json, Map, Value};
 use std::net::IpAddr;
+use std::path::Path;
 use url::Url;
 
 // 代理组/出站标签（这些标签会暴露在 Clash API 里，尽量保持稳定，避免前端/用户习惯被破坏）。
@@ -58,14 +58,24 @@ pub const PRIVATE_IP_CIDRS: &[&str] = &[
     "fe80::/10",
 ];
 
-pub fn kernel_log_output_path() -> String {
-    paths::get_kernel_work_dir()
+/// 内核日志输出路径：`<kernel_work_dir>/sing-box.log`。
+///
+/// 工作目录由调用方注入（共享核心不读桌面端的全局状态）。
+pub fn kernel_log_output_path(kernel_work_dir: &Path) -> String {
+    kernel_work_dir
         .join("sing-box.log")
         .to_string_lossy()
         .to_string()
 }
 
-pub fn ensure_kernel_log_output(config_obj: &mut Map<String, Value>) {
+/// 确保配置里的 `log` 段落存在且指向内核日志文件。
+///
+/// `kernel_work_dir` 为 `None`（路径当前不可用）时**不写** `log.output`，
+/// 其余 `log` 字段照常补齐。
+pub fn ensure_kernel_log_output(
+    config_obj: &mut Map<String, Value>,
+    kernel_work_dir: Option<&Path>,
+) {
     let log = config_obj.entry("log".to_string()).or_insert(json!({}));
     if !log.is_object() {
         *log = json!({});
@@ -82,7 +92,12 @@ pub fn ensure_kernel_log_output(config_obj: &mut Map<String, Value>) {
     log_obj
         .entry("timestamp".to_string())
         .or_insert(json!(true));
-    log_obj.insert("output".to_string(), json!(kernel_log_output_path()));
+    if let Some(kernel_work_dir) = kernel_work_dir {
+        log_obj.insert(
+            "output".to_string(),
+            json!(kernel_log_output_path(kernel_work_dir)),
+        );
+    }
 }
 
 pub fn normalize_default_outbound(app_config: &AppConfig) -> &'static str {

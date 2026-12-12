@@ -377,7 +377,9 @@ pub(super) async fn start_kernel_impl(
     // 启动内核前检查磁盘日志大小，超过阈值则滚动，避免 sing-box.log 无限增长。
     {
         let log_path =
-            std::path::PathBuf::from(crate::app::singbox::common::kernel_log_output_path());
+            std::path::PathBuf::from(crate::app::singbox::common::kernel_log_output_path(
+                &crate::app::constants::paths::get_kernel_work_dir(),
+            ));
         crate::app::core::kernel_service::log_rotation::rotate_if_needed(&log_path);
     }
 

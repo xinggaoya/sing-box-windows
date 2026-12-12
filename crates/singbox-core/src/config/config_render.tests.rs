@@ -1,8 +1,8 @@
 //! TUN inbound 渲染收敛测试（TUN-12）。
 //!
 //! 背景：TUN inbound 此前有**两份并行实现**：
-//! - [`crate::app::singbox::config_render::build_inbounds`]（生成路径 / 补丁路径）
-//! - [`crate::app::core::tun_profile::TunProfile::to_inbounds`]（运行时切换路径）
+//! - [`crate::config::config_render::build_inbounds`]（生成路径 / 补丁路径）
+//! - [`crate::tun_profile::TunProfile::to_inbounds`]（运行时切换路径）
 //!
 //! 两份产出的字段不一致（生成路径没有 `interface_name`），意味着
 //! 「订阅更新后生成的配置」与「用户手动切换 TUN 后写入的配置」不是同一份东西 ——
@@ -11,9 +11,9 @@
 //! 本测试锁定：**两条路径产出的 TUN inbound 必须逐字段相同**。
 
 use super::build_inbounds;
-use crate::app::core::tun_profile::{TunProfile, TunProxyOptions};
-use crate::app::singbox::config_intent::ConfigIntent;
-use crate::app::storage::state_model::AppConfig;
+use crate::config::config_intent::ConfigIntent;
+use crate::model::state_model::AppConfig;
+use crate::tun_profile::{TunProfile, TunProxyOptions};
 use serde_json::Value;
 
 /// 构造一个启用 TUN 的应用配置。

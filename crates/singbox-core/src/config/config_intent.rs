@@ -28,7 +28,7 @@ use super::common::{
     normalize_download_detour, normalize_fake_dns_filter_mode, FAKE_DNS_FILTER_GLOBAL_NON_CN,
     TAG_MANUAL,
 };
-use crate::app::storage::state_model::AppConfig;
+use crate::model::state_model::AppConfig;
 
 /// 假 DNS（FakeIP）语义
 ///
@@ -85,8 +85,8 @@ impl TunIntent {
     ///
     /// TUN-12：生成路径与运行时切换路径必须基于**同一份**「意图 → 运行时选项」映射，
     /// 否则两条路径产出的 TUN inbound 会不一致。
-    pub fn to_proxy_options(&self) -> crate::app::core::tun_profile::TunProxyOptions {
-        crate::app::core::tun_profile::TunProxyOptions {
+    pub fn to_proxy_options(&self) -> crate::tun_profile::TunProxyOptions {
+        crate::tun_profile::TunProxyOptions {
             ipv4_address: self.ipv4.clone(),
             ipv6_address: self.ipv6.clone(),
             mtu: self.mtu,

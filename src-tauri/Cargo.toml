@@ -21,6 +21,8 @@ tauri-build = { version = "2.8", features = [] }
 default = []
 
 [dependencies]
+# 共享核心：模型 / TUN profile / 配置生成（与未来移动端共用）
+singbox-core = { path = "../crates/singbox-core" }
 # 浏览器调试桥：让普通浏览器直连运行中的真实后端（dev-only，release 自动跳过）
 tauri-plugin-web-dev-bridge = { git = "https://github.com/xinggaoya/tauri-plugin-web-dev-bridge", rev = "0999686e67cb78e130758c25f33b563d3f41cf72" }
 # 使用最新稳定版本

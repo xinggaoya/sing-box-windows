@@ -1,9 +1,18 @@
-use crate::utils::proxy_util::DEFAULT_BYPASS_LIST;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+/// 默认的系统代理绕过列表。
+///
+/// 原本定义在桌面端的 `utils/proxy_util.rs`，但 `AppConfig::default()` 需要它，
+/// 而 `AppConfig` 属于共享核心 —— 因此常量随迁到本模块，
+/// 桌面端改为 `pub use singbox_core::model::state_model::DEFAULT_BYPASS_LIST;` 再导出，
+/// 旧的 `proxy_util::DEFAULT_BYPASS_LIST` 路径保持可用。
+pub const DEFAULT_BYPASS_LIST: &str =
+    "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;\
+172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/AppConfig.ts")]
+#[ts(export, export_to = "../../../src/types/generated/AppConfig.ts")]
 pub struct AppConfig {
     pub auto_start_kernel: bool,
     pub auto_start_app: bool,
@@ -246,7 +255,7 @@ impl Default for StartupPreferences {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/ThemeConfig.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ThemeConfig.ts")]
 pub struct ThemeConfig {
     pub is_dark: bool,
     pub mode: String,
@@ -266,7 +275,7 @@ impl Default for ThemeConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/LocaleConfig.ts")]
+#[ts(export, export_to = "../../../src/types/generated/LocaleConfig.ts")]
 pub struct LocaleConfig {
     pub locale: String,
 }
@@ -280,7 +289,7 @@ impl Default for LocaleConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/WindowConfig.ts")]
+#[ts(export, export_to = "../../../src/types/generated/WindowConfig.ts")]
 pub struct WindowConfig {
     pub is_maximized: bool,
     pub width: u32,
@@ -298,7 +307,7 @@ impl Default for WindowConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/UpdateConfig.ts")]
+#[ts(export, export_to = "../../../src/types/generated/UpdateConfig.ts")]
 pub struct UpdateConfig {
     pub auto_check: bool,
     /// 时间戳在 JSON 里是普通数字；ts-rs 默认会把 i64 映射成 `bigint`，需显式覆写。
@@ -324,7 +333,7 @@ impl Default for UpdateConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Subscription.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Subscription.ts")]
 pub struct Subscription {
     pub name: String,
     pub url: String,
