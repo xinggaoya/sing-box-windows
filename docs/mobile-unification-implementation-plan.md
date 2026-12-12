@@ -355,9 +355,10 @@ async fn handle_is_transport_agnostic_for_streaming() { /* subscribe_status(1) �
   > 注：`ci.yml` 的 `--workspace` 已由 Task 2 的修复轮提前落地（引入 workspace 后 `--manifest-path src-tauri/Cargo.toml` 只会选中应用 crate，核心 crate 的 102 个测试含 3 个黄金样本守护在 CI 里不再执行）。因此本步的守护测试**写完即为绿**（这是预期的，回归守护价值仍在）；Step 2 变成核对而非改动。**不要把 `--workspace` 删回去。**
 
 - [ ] **Step 3: 文档同步**（对照根 `AGENTS.md` 的 DOC SYNC GATE）
-  - 根 `AGENTS.md`：STRUCTURE 加 `crates/`；WHERE TO LOOK 把订阅解析、配置生成、gRPC 客户端的路径改到 `crates/`；COMMANDS 的 cargo 三条改为 `--workspace`；NOTES 补一句「`cd src-tauri && cargo test` 只测应用 crate」。
-  - `src-tauri/AGENTS.md`：模块树改为 `shared / desktop / constants`，命令注册位置不变。
-  - `docs/development.md`：ts-rs 重新生成的命令改为 `cargo test --workspace ts_rs`。
+  - 根 `AGENTS.md`：STRUCTURE 加 `crates/`；WHERE TO LOOK 把订阅解析、配置生成、gRPC 客户端的路径改到 `crates/`；COMMANDS 的 cargo 三条改为带 `--workspace`（`AGENTS.md:152-154` 现在是 `cd src-tauri && cargo fmt --all -- --check` / `cargo clippy --all-targets -- -D warnings` / `cargo test`——`src-tauri` 已是 workspace 成员且默认成员只有 `sing-box-windows`，这三条现在只测应用 crate，核心 crate 的 102 个测试（含 3 个黄金样本守护）不跑）；NOTES 补一句「`cd src-tauri && cargo test` 只测应用 crate，要测全 workspace 用 `--workspace`」。
+  - `src-tauri/AGENTS.md`：模块树改为 `shared / desktop / constants`，命令注册位置不变；`src-tauri/AGENTS.md:53-54` 的 `cd src-tauri && cargo clippy` / `cargo test` 同样要加 `--workspace`。
+  - `docs/development.md`：ts-rs 重新生成的命令改为 `cargo test --workspace ts_rs`；`:231-235` 与 `:537` 的 cargo 命令加 `--workspace`。
+  - `docs/release-playbook.md`：多处 `src-tauri/Cargo.lock` 路径已失效（锁文件移到仓库根），`git add src-tauri/Cargo.lock` 会失败，需改为 `Cargo.lock`。
   - `docs/CHANGELOG.md` `[未发布]`：一条「内部：抽出共享核心 crate，为安卓端铺路（无用户可见变化）」。
   - 设计文档状态行改为「①已实施」。
 
