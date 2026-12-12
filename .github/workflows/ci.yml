@@ -112,5 +112,5 @@ jobs:
         run: node scripts/fetch-kernel.mjs --platform linux --arch amd64 --version 1.14.4
 
       - name: Rust test
-        # 必须带 --workspace：否则 singbox-core 的 102 个测试（含 3 个黄金样本守护）不会执行
+        # 必须带 --workspace：否则 singbox-core 的 171 个测试（含 3 个黄金样本守护）不会执行
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace

@@ -10,13 +10,20 @@
  *
  * 这类「门禁形同虚设」的回归必须由测试守住，不能靠人记得加参数。
  *
- * ⚠️ 已实测过、必须一起守住的削弱手法：
- * 1. 把根 `Cargo.toml` 的 `members` 改成只剩 `src-tauri` → `--workspace` 也只跑应用 crate；
+ * ⚠️ 已实测过、必须一起守住的削弱手法（前两轮评审各找出几条）：
+ * 1. 改根 `Cargo.toml` 的 `members` / `exclude` → `--workspace` 也只跑应用 crate。
+ *    → 用 `cargo metadata` 读**实际生效的成员集合**（cargo 自己应用 glob + exclude），绕不过。
  * 2. 给 cargo 命令加 `--exclude` / `--no-run` / `-- --skip` → 断言里 `includes('--workspace')` 仍为真。
+ * 3. 把命令挪进 `run: |` 多行块 → 只解析单行 `run:` 的守护完全看不见。
+ *    → 命令采集必须支持 YAML 块标量。
+ * 4. 去掉门禁开关（`cargo fmt` 的 `-- --check`、clippy 的 `-D warnings`）→ 命令照样退出 0。
+ * 5. 用管道（`cargo test ... | tee log`）→ 退出码变成管道末端的状态。
+ * 6. 给 cargo 步骤加 `continue-on-error: true` → 步骤失败不 fail job。
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -28,18 +35,92 @@ const readText = (file) => readFileSync(file, 'utf8')
 const CI_FILE = resolve(WORKFLOWS_DIR, 'ci.yml')
 const WORKSPACE_MANIFEST = resolve(ROOT, 'Cargo.toml')
 
+/** 共享核心 crate 与应用 crate 的包名（cargo 的真实包名，不是目录名）。 */
+const REQUIRED_PACKAGES = ['singbox-core', 'singbox-api', 'sing-box-windows']
+
 /**
- * 取 YAML 里所有形如 `run: <命令>` 的行。
+ * 取 YAML 里所有 `run:` 承载的命令。
  *
- * 不引入 YAML 解析依赖：CI 文件里的 run 块都是单行命令，
- * 多行块用 `|` 缩进书写，这里只关心单行 `run:`。
+ * 同时支持两种形态：
+ * - 单行：`run: cargo test --workspace`
+ * - 块标量：`run: |` / `run: >` + 后续缩进块（CI 文件里本来就有这种写法）
+ *
+ * 块标量里的多行会被拼成一条命令（按行连接），
+ * 这样「把命令拆成多行」不会让命令从守护的视野里消失。
  */
 function collectRunCommands(text) {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith('run:'))
-    .map((line) => line.slice('run:'.length).trim())
+  const lines = text.split('\n')
+  const commands = []
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('run:')) continue
+
+    const afterRun = trimmed.slice('run:'.length).trim()
+
+    // 块标量：run: |  /  run: |-  /  run: >  /  run: >-
+    if (afterRun === '|' || afterRun === '|-' || afterRun === '>' || afterRun === '>-') {
+      const indent = line.length - line.trimStart().length
+      const block = []
+      let j = i + 1
+      for (; j < lines.length; j++) {
+        const candidate = lines[j]
+        if (candidate.trim() === '') {
+          block.push('')
+          continue
+        }
+        const candidateIndent = candidate.length - candidate.trimStart().length
+        if (candidateIndent <= indent) break
+        block.push(candidate.trim())
+      }
+      i = j - 1
+      const body = block.join(' ').trim()
+      if (body) commands.push(body)
+      continue
+    }
+
+    if (afterRun) commands.push(afterRun)
+  }
+
+  return commands
+}
+
+/**
+ * 禁止「把测试跑起来但不执行」这类削弱手法。
+ *
+ * 这些参数都能让命令退出码为 0 却跳过真实用例：
+ * - `--exclude <pkg>`：把共享核心整个排除
+ * - `--no-run`：只编译不执行
+ * - `-- --skip <name>` / `-- --ignored`：跳过指定用例 / 只跑被忽略的用例
+ */
+function assertNoWeakening(command) {
+  // 词边界匹配：避免将来出现 `--skipped` 之类合法参数时被误伤
+  const forbidden = ['--exclude', '--no-run', '--skip', '--ignored']
+  for (const flag of forbidden) {
+    const pattern = new RegExp(`(^|\\s)${flag}(\\s|=|$)`)
+    assert.ok(
+      !pattern.test(command),
+      `cargo 门禁不允许削弱参数 \`${flag}\`（会让命令退出码为 0 却跳过真实用例）：${command}`
+    )
+  }
+  // `-- --skip` / `-- --ignored` 是传给测试二进制的那一段
+  assert.ok(
+    !/\s--\s+--(skip|ignored)\b/.test(command),
+    `cargo 门禁不允许把 --skip / --ignored 透传给测试二进制：${command}`
+  )
+  // 管道：退出码会变成管道末端的状态，测试挂了 CI 仍然绿
+  assert.ok(
+    !command.includes('|'),
+    `cargo 门禁不允许用管道（退出码会变成管道末端的状态）：${command}`
+  )
+}
+
+/**
+ * 取 cargo 步骤所在的 YAML 片段，检查有没有 `continue-on-error: true`。
+ */
+function hasContinueOnError(text) {
+  return /continue-on-error:\s*true/.test(text)
 }
 
 test('cargo 门禁必须作用于整个 workspace', () => {
@@ -57,6 +138,10 @@ test('cargo 门禁必须作用于整个 workspace', () => {
     assert.ok(
       command.includes('--workspace'),
       `cargo clippy 必须带 --workspace，否则共享核心 crate 的 lint 不会跑：${command}`
+    )
+    assert.ok(
+      /-D\s+warnings/.test(command),
+      `cargo clippy 必须带 \`-D warnings\`，否则 lint 警告不再让 CI 失败：${command}`
     )
     assertNoWeakening(command)
   }
@@ -78,75 +163,70 @@ test('cargo 门禁必须作用于整个 workspace', () => {
       command.includes('--all'),
       `cargo fmt 必须带 --all，否则 workspace 其他成员的格式不检查：${command}`
     )
-  }
-})
-
-/**
- * 禁止「把测试跑起来但不执行」这类削弱手法。
- *
- * 这些参数都能让命令退出码为 0 却跳过真实用例：
- * - `--exclude <pkg>`：把共享核心整个排除
- * - `--no-run`：只编译不执行
- * - `-- --skip <name>` / `-- --ignored`：跳过指定用例 / 只跑被忽略的用例
- */
-function assertNoWeakening(command) {
-  const forbidden = [
-    '--exclude',
-    '--no-run',
-    '--skip',
-    '--ignored',
-    '--test-threads=1 --no',
-  ]
-  for (const flag of forbidden) {
     assert.ok(
-      !command.includes(flag),
-      `cargo 门禁不允许削弱参数 \`${flag}\`（会让命令退出码为 0 却跳过真实用例）：${command}`
+      command.includes('--check'),
+      `cargo fmt 必须带 \`-- --check\`，否则它会重写文件并永远退出 0：${command}`
     )
   }
-  // `-- --skip` / `-- --ignored` 是传给测试二进制的那一段
+
   assert.ok(
-    !/\s--\s+--(skip|ignored)/.test(command),
-    `cargo 门禁不允许把 --skip / --ignored 透传给测试二进制：${command}`
+    !hasContinueOnError(ci),
+    'ci.yml 里不应出现 `continue-on-error: true`——它会让失败的门禁不 fail job'
   )
-}
+})
 
-test('workspace 成员必须覆盖共享核心与应用 crate', () => {
-  const manifest = readText(WORKSPACE_MANIFEST)
-
-  const membersSection = manifest.split(/^\[workspace\]\s*$/m)[1]
-  assert.ok(membersSection, '根 Cargo.toml 应有 [workspace] 段')
-
-  const members = []
-  for (const line of membersSection.split('\n')) {
-    const match = line.match(/^\s*members\s*=\s*\[(.*)\]\s*$/)
-    if (!match) {
-      // 数组跨行时逐行收集
-      const item = line.match(/^\s*"(.*)"\s*,?\s*$/)
-      if (item) members.push(item[1])
-      continue
-    }
-    for (const item of match[1].split(',')) {
-      const trimmed = item.trim().replace(/^['"]|['"]$/g, '')
-      if (trimmed) members.push(trimmed)
-    }
+test('workspace 成员必须覆盖共享核心与应用 crate', (t) => {
+  // 用 cargo 自己解析成员集合：glob 与 exclude 都由 cargo 应用，字符串启发式绕不过
+  let metadata
+  try {
+    metadata = JSON.parse(
+      execFileSync(
+        'cargo',
+        ['metadata', '--format-version', '1', '--no-deps'],
+        { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+      )
+    )
+  } catch (error) {
+    t.skip(`cargo metadata 不可用，跳过成员集合校验：${error.message}`)
+    return
   }
 
-  assert.ok(members.length > 0, '根 Cargo.toml 的 [workspace].members 不应为空')
+  // `workspace_members` 是 Package ID（如 `path+file:///…#singbox-core@0.1.0`），
+  // 需要经 `packages` 映射回包名。
+  const memberIds = new Set(metadata.workspace_members || [])
+  const memberNames = new Set()
+  for (const pkg of metadata.packages || []) {
+    if (memberIds.has(pkg.id)) memberNames.add(pkg.name)
+  }
+  assert.ok(
+    memberNames.size > 0,
+    `无法从 cargo metadata 解析 workspace 成员（workspace_members=${[...memberIds].join(', ')}）`
+  )
 
-  // `crates/*` 覆盖两个共享 crate；`src-tauri` 是应用 crate
-  const coversCrates = members.some(
-    (member) => member === 'crates/*' || member.startsWith('crates/')
-  )
-  assert.ok(
-    coversCrates,
-    `workspace members 必须包含 crates/* （当前：${members.join(', ')}）——` +
-      '否则 crates/singbox-core 与 crates/singbox-api 不在 workspace 里，' +
-      'cargo test --workspace 只跑应用 crate，共享核心的测试与黄金样本守护一次都不执行'
-  )
-  assert.ok(
-    members.includes('src-tauri') || members.includes('src-tauri/*'),
-    `workspace members 必须包含 src-tauri（当前：${members.join(', ')}）`
-  )
+  for (const name of REQUIRED_PACKAGES) {
+    assert.ok(
+      memberNames.has(name),
+      `workspace 实际成员必须包含 \`${name}\`（当前：${[...memberNames].join(', ')}）——` +
+        '否则 cargo test --workspace 只跑部分 crate，共享核心的测试与黄金样本守护不会执行'
+    )
+  }
+
+  // 静态兜底：`[workspace].exclude` 里不能排除掉共享核心
+  const manifest = readText(WORKSPACE_MANIFEST)
+  const workspaceSection = manifest.split(/^\[workspace\]\s*$/m)[1] || ''
+  const excludeMatch = workspaceSection.match(/^\s*exclude\s*=\s*\[([^\]]*)\]/m)
+  if (excludeMatch) {
+    const excluded = excludeMatch[1]
+      .split(',')
+      .map((item) => item.trim().replace(/^['"]|['"]$/g, ''))
+      .filter(Boolean)
+    for (const name of REQUIRED_PACKAGES) {
+      assert.ok(
+        !excluded.includes(name) && !excluded.includes('crates/*'),
+        `[workspace].exclude 不能排除 \`${name}\`（当前：${excluded.join(', ')}）`
+      )
+    }
+  }
 })
 
 test('pull_request 触发路径必须覆盖 workspace 相关文件', () => {

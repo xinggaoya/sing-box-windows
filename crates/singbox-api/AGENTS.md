@@ -24,7 +24,7 @@
 | | 接入方式 | 实现 |
 | --- | --- | --- |
 | 桌面端 | `127.0.0.1:<api_port>`，HTTP/1.1 + gRPC-Web | `transport/grpc_web.rs` |
-| 移动端 | 进程内 libbox，Unix socket `command.sock` + 原生 gRPC/HTTP2 | 子项目③实现 |
+| 移动端 | 进程内 libbox，Unix socket `command.sock` + 原生 gRPC/HTTP2 | 子项目②「安卓打通」实现 |
 
 因此传输被抽成两个 trait（`transport/mod.rs`）：
 

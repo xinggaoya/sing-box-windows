@@ -431,11 +431,11 @@ const refreshCurrentSubscription = async () => {
 
 ### 模块边界
 
-- 内核启停与健康相关逻辑放 `core/`
-- 订阅下载与解析放 `network/`
-- 配置持久化放 `storage/`
-- 平台、更新、备份、提权放 `system/`
-- 托盘行为放 `tray/`
+- 内核启停与健康相关逻辑放 `desktop/kernel_service/`
+- 订阅下载与自动更新放 `shared/subscription/`（订阅**内容解析**在 `crates/singbox-core/src/subscription/`）
+- 配置持久化放 `shared/storage/`
+- 后台任务、备份恢复、启动恢复放 `shared/system/`；平台、更新、提权、窗口装饰放 `desktop/system/`
+- 托盘行为放 `desktop/tray/`
 
 ### 日志建议
 

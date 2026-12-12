@@ -11,11 +11,21 @@
 //!
 //! 本层目前有 **18 处**引用 `crate::desktop::*`（分布在 9 个文件里），分三类：
 //!
-//! | 类别 | 位置 | 性质 |
+//! | 位置 | 引用 | 性质 |
 //! | --- | --- | --- |
-//! | 路径注入 | `desktop::gen_paths` | 桌面按运行时构造路径；安卓要换成应用私有目录 |
-//! | 内核进程状态 | `desktop::kernel_service::*`、`desktop::platform::is_process_running` | 桌面是**外置进程**，安卓是**进程内 libbox**，语义不同 |
-//! | 应用内更新 | `desktop::system::update_service` | 安卓走应用商店，不适用 |
+//! | `system/config_service.rs` | `desktop::gen_paths` | 路径注入 |
+//! | `storage/enhanced_storage_service.rs` | `desktop::gen_paths`、`desktop::kernel_auto_manage` | 路径注入 / 内核自动管理 |
+//! | `subscription/subscription_service.rs` | `desktop::gen_paths`、`desktop::inbound_writer`、`desktop::kernel_auto_manage` | 路径注入 / 写 inbound / 内核自动管理 |
+//! | `subscription/subscription_service/helpers.rs` | `desktop::inbound_writer::ProxyRuntimeState` | 写 inbound |
+//! | `system/backup_service.rs` | `desktop::kernel_auto_manage` | 内核自动管理 |
+//! | `system/background_tasks.rs` | `desktop::kernel_service::status`、`desktop::system::update_service` | 内核健康 / 应用内更新 |
+//! | `proxy_service/status.rs` | `desktop::kernel_service::{PROCESS_MANAGER,health,state,installation}`、`desktop::platform::{is_process_running,get_kernel_executable_name}` | 内核进程状态 |
+//! | `config_validator.rs` | `desktop::platform::configure_std_command` | **起子进程校验**（Windows 专属） |
+//! | `subscription/subscription_service/parser_kernel_check.tests.rs` | `desktop::platform::configure_std_command` | 同上（仅测试） |
+//! 分类：**路径注入**（`gen_paths`）、**写 inbound / 内核自动管理**（`inbound_writer`、
+//! `kernel_auto_manage`）、**内核进程状态**（`kernel_service::*`、`platform::is_process_running`）、
+//! **起子进程校验**（`platform::configure_std_command`，Windows 专属）、
+//! **应用内更新**（`system::update_service`，安卓走应用商店不适用）。
 //!
 //! **子项目②（安卓打通）开工前必须把它们改成参数 / trait 注入**，
 //! 否则安卓目标会连带编译 `desktop/`（托盘 / 窗口装饰 / 外置内核 / 提权 / Windows 平台扫描），

@@ -89,7 +89,7 @@ pub fn run() {
             // 窗口按钮由系统提供（macOS 红绿灯）还是需要前端自绘：按窗口**实际**
             // 的装饰状态判定 —— macOS 的原生 Overlay 标题栏由构建期配置
             // `tauri.macos.conf.json` 决定（运行时切换样式有 GCD 延迟生效的竞态，
-            // 详见 app/system/window_chrome.rs 的模块注释）。
+            // 详见 desktop/system/window_chrome.rs 的模块注释）。
             // 必须在调试桥启动之前注册状态：否则外部浏览器可能先于状态就绪发起调用。
             let chrome_mode = app
                 .get_webview_window("main")
