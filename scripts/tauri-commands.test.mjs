@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { extractCommandNames } from './tauri-commands.mjs'
 
 /**
  * Tauri 命令名基线守护
@@ -14,31 +16,16 @@ import fs from 'node:fs'
  * 这个测试把「当前注册的命令名集合」钉成一份基线 JSON：
  * 之后任何新增 / 删除 / 改名都会让基线对不上，测试立刻变红。
  *
- * ## 关于 `extractCommandNames`
+ * ## 文件拆分
  *
- * 注意：handler 块里每条命令上方都带注释行，而注释与命令之间是**换行**而不是逗号。
- * 所以不能直接按 `,` 切分 —— 紧跟注释的那条命令会和注释粘在同一段里，
- * 因为不以 `crate::` 开头而被过滤掉（实测会少 14 条，只剩 74 条）。
- * 这里先剥掉行注释再切分，保证取到的是**全部**注册命令。
+ * 实现放在纯库 `scripts/tauri-commands.mjs` 里，本文件**只注册测试**。
+ * 这样后续任务 `import` 那个库时不会连带执行 `node:test` 的注册逻辑、
+ * 往 stdout 打印 TAP 块（详见纯库文件顶部的说明）。
+ * 这里补一条守护，确认**导入库文件不产生任何输出**。
  */
-export function extractCommandNames(libRs) {
-  const marker = 'tauri::generate_handler!['
-  const start = libRs.indexOf(marker)
-  if (start < 0) {
-    throw new Error('src-tauri/src/lib.rs 里找不到 tauri::generate_handler![...]')
-  }
-  const end = libRs.indexOf('])', start)
-  if (end < 0) {
-    throw new Error('src-tauri/src/lib.rs 里的 tauri::generate_handler![...] 没有闭合')
-  }
-  return libRs
-    .slice(start + marker.length, end)
-    .replace(/\/\/.*$/gm, '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.startsWith('crate::'))
-    .map((item) => item.split('::').pop())
-}
+
+/** 纯库文件的绝对 URL，用子进程导入并断言 stdout 为空 */
+const LIB_URL = new URL('./tauri-commands.mjs', import.meta.url).href
 
 test('注册的 Tauri 命令名与基线一致', () => {
   const libRs = fs.readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
@@ -47,4 +34,16 @@ test('注册的 Tauri 命令名与基线一致', () => {
   )
   assert.deepEqual(extractCommandNames(libRs).sort(), baseline)
   assert.equal(baseline.length, 88)
+})
+
+test('导入库文件不产生任何输出', () => {
+  // 用**普通脚本**（非 `node --test`）导入纯库，捕获 stdout 断言为空字符串。
+  // 如果库里混进了 `node:test` 的注册逻辑，这里会打印整段 TAP，测试立刻变红。
+  const result = spawnSync(process.execPath, ['-e', `import(${JSON.stringify(LIB_URL)})`], {
+    encoding: 'utf8'
+  })
+
+  assert.equal(result.status, 0, `导入库文件失败：${result.stderr}`)
+  assert.equal(result.stdout, '', '导入 scripts/tauri-commands.mjs 时不应有任何 stdout 输出')
+  assert.equal(result.stderr, '', '导入 scripts/tauri-commands.mjs 时不应有任何 stderr 输出')
 })
