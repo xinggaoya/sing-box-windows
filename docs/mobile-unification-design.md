@@ -226,6 +226,7 @@ flowchart TB
 | `common.rs` 的日志输出路径 | 经 `constants::paths` 探测工作目录 | 由 `PlatformProfile` 提供 |
 | `config_render.rs` / `config_intent.rs` → `tun_profile` | `tun_profile` 带平台相关的 `interface_name` | `tun_profile` 随迁进核心，平台值由 profile 给 |
 | `AppConfig` 所在的 `storage/state_model.rs` | 与 sqlx 存储服务同模块 | 模型层随迁，存储服务留在 `src-tauri` |
+| `state_model.rs` → `utils/proxy_util::DEFAULT_BYPASS_LIST` | 模型层引用了桌面专属模块（系统代理注册表操作）里的常量 | 常量随迁到核心，桌面侧改为从核心引用 |
 | `utils/app_util.rs` 的 `get_work_dir_sync()` | 按操作系统拼路径；Android 会落到兜底分支（缓存目录或 `/tmp`，不可持久化） | 引入 `AppPaths`（数据根 / 配置目录 / 日志目录 / 内核路径），桌面取现值，安卓取应用私有文件目录；旧应用的数据也在那里，这是一次性迁移可行的前提。这一处在子项目②开始时落地，其余 5 处在①完成 |
 
 ### D2. `AppConfig` 保持扁平不变，安卓专属设置另设 `MobileConfig`

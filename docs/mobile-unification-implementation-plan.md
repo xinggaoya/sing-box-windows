@@ -162,6 +162,7 @@ test('注册的 Tauri 命令名与基线一致', () => {
   - `singbox_core::tun_profile::*`（原 `app::core::tun_profile` 全部公开项，名字不变）
   - `singbox_core::config::{common, config_generator, config_intent, config_render, config_rules, ownership, settings_patch}`（模块名与公开项不变）
   - `pub struct GenPaths { pub kernel_work_dir: Option<PathBuf>, pub rule_set_cache_dir: Option<PathBuf> }`（派生 `Debug, Clone, Default`；定义在 `singbox_core::config::paths`，并由 `singbox_core::config` 再导出）
+  - `singbox_core::model::state_model::DEFAULT_BYPASS_LIST: &str`（从桌面 `utils/proxy_util.rs` 随迁；桌面侧改为从核心引用）
   - `config_generator::generate_base_config(app_config: &AppConfig, paths: &GenPaths) -> Value`
   - `common::kernel_log_output_path(kernel_work_dir: &Path) -> String`
 - Consumes: 无（本 crate 不依赖其他 crate 的内部项）。
@@ -223,6 +224,7 @@ fn generate_base_config_with_paths_writes_log_output_and_initial_path() {
   - `config_generator.rs`：`generate_base_config` 增加 `paths: &GenPaths`；`log.output` 取 `paths.kernel_work_dir`，`initial_path` 取 `paths.rule_set_cache_dir`（`None` 时保持现有「不写 initial_path」行为）。
   - `config_golden.tests.rs::snapshot_dir()`：按新位置定位 `testdata`。
   - 黄金样本测试传 `GenPaths { kernel_work_dir: Some(PathBuf::from("<LOG_DIR>")), rule_set_cache_dir: None }`——与搬迁前的实际取值一致，保证快照逐字段不变。
+  - `DEFAULT_BYPASS_LIST`：定义移到 `crates/singbox-core/src/model/state_model.rs`（与 `AppConfig` 同处），`src-tauri/src/utils/proxy_util.rs` 改为从核心引用（保留 `proxy_util::DEFAULT_BYPASS_LIST` 这个路径对既有调用方可用）。核心 crate 内不得出现对 `src-tauri` 的任何引用。
   - 搬迁前先确认 `state_model.rs` 是否派生了 `sqlx::FromRow` 或用到 tauri 类型。若有，把那些行结构体留在 `src-tauri`（新建 `src-tauri/src/app/storage/rows.rs`），不进核心。
 
 - [ ] **Step 4: 在 `src-tauri` 放再导出垫片**，让旧路径继续可用（本任务不改任何调用方的 import）
