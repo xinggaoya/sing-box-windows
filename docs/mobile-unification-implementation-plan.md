@@ -56,7 +56,9 @@
 
 ```js
 // scripts/tauri-commands.mjs —— 纯库，导入时不得产生任何输出
-export function extractCommandNames(libRs, markers = ['tauri::generate_handler![']) {
+const DEFAULT_MARKERS = ['tauri::generate_handler![']
+
+export function extractCommandNames(libRs, markers = DEFAULT_MARKERS) {
   const names = []
   for (const marker of markers) {
     let searchFrom = 0
@@ -64,24 +66,26 @@ export function extractCommandNames(libRs, markers = ['tauri::generate_handler![
     for (;;) {
       const start = libRs.indexOf(marker, searchFrom)
       if (start === -1) break
-      const end = libRs.indexOf('])', start)
-      if (end === -1) throw new Error(`找不到 ${marker} 的结束标记`)
-      names.push(
-        ...libRs
-          .slice(start, end)
-          // 先剥掉行注释：handler 列表里注释与命令之间是换行而非逗号，
-          // 不剥注释直接按逗号切分会把紧跟注释的命令粘进注释分段而被丢掉（88 条只剩 74 条）。
-          .replace(/\/\/[^\n]*/g, '')
-          .split(',')
-          .map((item) => item.trim())
-          // 不写死 `crate::` 前缀：搬迁会改写模块路径，写死后会静默取到 0 条。
-          .filter((item) => item.length > 0 && item.includes('::'))
-          .map((item) => item.split('::').pop())
-      )
+      const bodyStart = start + marker.length
+      const end = libRs.indexOf('])', bodyStart)
+      if (end === -1) throw new Error(`找不到 ${marker} 对应 handler 块的结束标记 "])"`)
+      const paths = libRs
+        .slice(bodyStart, end)
+        // 先剥掉行注释：handler 列表里注释与命令之间是换行而非逗号，
+        // 不剥注释直接按逗号切分会把紧跟注释的命令粘进注释分段而被丢掉（88 条只剩 74 条）。
+        .replace(/\/\/[^\n]*/g, '')
+        .split(',')
+        .map((item) => item.trim())
+        // 不写死 `crate::` 前缀：搬迁会改写模块路径，写死后会静默取到 0 条。
+        .filter((item) => item.length > 0 && item.includes('::'))
+      if (paths.length === 0) {
+        throw new Error(`${marker} 对应的 handler 块是空的，没有取到任何命令`)
+      }
+      names.push(...paths.map((item) => item.split('::').pop()))
       searchFrom = end + 2
       found += 1
     }
-    if (found === 0) throw new Error(`找不到 ${marker}`)
+    if (found === 0) throw new Error(`在源码里找不到 ${marker}，无法提取 Tauri 命令名`)
   }
   return names
 }
