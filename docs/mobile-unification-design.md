@@ -1,7 +1,7 @@
 # 统一架构设计：共享核心 + Tauri 移动端（桌面 / 安卓）
 
 **编写日期**：2026-12-11
-**状态**：待评审（未实施）
+**状态**：子项目①（共享核心抽取）已实施（分支 `refactor/shared-core`）；②③④ 依次进行
 **对应仓库**：本仓库（桌面端）与 `xinggaoya/sing-box-windows-android`（衍生安卓端）
 **后续文档**：`docs/mobile-unification-implementation-plan.md`（子项目①的分步计划；②③④ 各有一份，依次产出）
 

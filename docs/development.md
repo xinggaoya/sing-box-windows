@@ -20,10 +20,10 @@ Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeSc
 - Tauri 事件监听入口：`src/services/event-service.ts`
 - 路由与托盘空白页：`src/router/index.ts`、`src/views/BlankView.vue`
 - 后端入口与命令注册：`src-tauri/src/lib.rs`
-- 订阅下载/解析/自动更新：`src-tauri/src/app/network/subscription_service/`
-- 内核生命周期：`src-tauri/src/app/core/kernel_service/`
-- 本地存储：`src-tauri/src/app/storage/`
-- 后端托盘能力：`src-tauri/src/app/tray/`
+- 订阅下载/解析/自动更新：`src-tauri/src/shared/subscription/`（解析在 `crates/singbox-core/src/subscription/`）
+- 内核生命周期：`src-tauri/src/desktop/kernel_service/`
+- 本地存储：`src-tauri/src/shared/storage/`
+- 后端托盘能力：`src-tauri/src/desktop/tray/`
 - 内核拉取与打包包装：`scripts/fetch-kernel.mjs`、`scripts/tauri-wrapper.mjs`
 - 发布流程：`.github/workflows/release.yml`、`.github/workflows/promote-release.yml`
 - 浏览器调试桥（外部插件）：[xinggaoya/tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)
@@ -93,33 +93,28 @@ Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeSc
 
 ### 后端模块分层
 
-`src-tauri/src/app/` 是后端主业务目录，当前可以按职责理解为：
+后端业务代码分三层（`src-tauri/src/`）：
 
-- `core/`
+- `shared/` —— **桌面与安卓共用**（子项目②起安卓端直接引用）
+  - `subscription/`：订阅下载、自动更新、配置切换与回滚
+    （订阅**内容解析**在 `crates/singbox-core/src/subscription/`）
+  - `storage/`：SQLite 初始化与迁移（WAL + busy_timeout + `user_version` 版本记录；
+    增量列用显式查列的 `ensure_columns`，不再静默吞错）、应用配置与主题/语言/窗口/更新设置持久化、
+    应用配置内存快照（`AppConfig` 写时更新、读时命中）、与配置文件同步
+  - `proxy_service/`：gRPC 桥接、自定义规则 CRUD、运行时路由规则读取、平台策略
+  - `system/`：后台任务、备份恢复、配置门面、rule-set 缓存、启动恢复
+  - `utils/`：ansi 剥离、文件工具、HTTP 客户端、配置工具、日志工具
+  - `config_validator.rs`
+- `desktop/` —— **桌面专属**
   - `kernel_service/`：内核生命周期（orchestrator 单队列串行化 / runtime / guard 分级自愈 /
-    state 状态机 / event 事件中继 / **archive 压缩包解压**）
-  - 内核启停
-  - 代理模式切换
-  - 运行健康检查
-  - 流量、规则、连接等运行态能力
-- `network/`
-  - 订阅下载
-  - 订阅解析
-  - 自动更新
-  - 配置切换与回滚
-- `storage/`
-  - SQLite 初始化与迁移（WAL + busy_timeout + `user_version` 版本记录；
-    增量列用显式查列的 `ensure_columns`，不再静默吞错）
-  - 应用配置、主题、语言、窗口、更新设置持久化
-  - 应用配置内存快照（`AppConfig` 写时更新、读时命中，避免高频 SQLite 往返）
-  - 与配置文件同步
-- `system/`
-  - 平台能力
-  - 应用更新
-  - sudo / 提权
-  - 备份恢复
-- `tray/`
-  - 后端主导的托盘菜单与窗口控制
+    state 状态机 / event 事件中继 / **archive 压缩包解压**）、内核启停、运行健康检查
+  - `inbound_writer.rs`：代理模式翻译成 inbound 配置并落盘 + 操作 OS 代理
+  - `system/`：提权、应用更新、窗口装饰
+  - `tray/`：后端主导的托盘菜单与窗口控制
+  - `platform/`、`process/`、`utils/`
+- `constants/` —— 应用常量
+- `crates/singbox-core/` —— 纯逻辑共享核心（模型 / 配置生成 / 订阅解析）
+- `crates/singbox-api/` —— gRPC 协议层 + 可替换传输层
 
 ### 关键页面
 
@@ -228,11 +223,11 @@ pnpm test
 pnpm test:i18n
 
 # Rust 格式化 / 静态检查
-cd src-tauri && cargo fmt --all -- --check
-cd src-tauri && cargo clippy --all-targets -- -D warnings
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
 # Rust 测试
-cd src-tauri && cargo test
+cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
 # 脚本测试
 pnpm test:kernel-targets
@@ -467,7 +462,7 @@ Rust 侧的结构体通过 `ts-rs` 导出成 TypeScript，**仓库根 `src/types
 
 ```bash
 cd src-tauri
-cargo test --lib        # ts-rs 的 derive 在测试编译时写出 .ts 文件
+cargo test --manifest-path src-tauri/Cargo.toml --workspace ts_rs   # ts-rs 的 derive 在测试编译时写出 .ts 文件
 ```
 
 生成目录是 `src/types/generated/`，已加入 `.prettierignore`（机器产物不参与格式化）。
@@ -534,7 +529,7 @@ serde/ts rename 同步、生成类型不含 `bigint`、前端没有手写同名 
 ```bash
 pnpm lint
 pnpm type-check
-cd src-tauri && cargo clippy --all-targets -- -D warnings && cargo test
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings && cargo test --manifest-path src-tauri/Cargo.toml --workspace
 pnpm test:kernel-targets
 ```
 
@@ -588,7 +583,7 @@ lint → type-check → prettier → i18n key 校验 → 前端测试 → 内核
 - 不要绕过 `scripts/tauri-wrapper.mjs` 直接改资源打包
 - 不要为了过类型检查使用类型压制
 - 不要把多平台内核一起塞进单平台安装包
-- **改 sing-box 配置语义时，生成路径与补丁路径都要看**：配置语义只有一份（`src-tauri/src/app/singbox/config_intent.rs`），渲染细节共享（`config_render.rs`），生成路径**不应**再回调补丁路径。改完必须让 `src-tauri/src/app/singbox/testdata/config_golden/` 的黄金样本逐字段不变
+- **改 sing-box 配置语义时，生成路径与补丁路径都要看**：配置语义只有一份（`crates/singbox-core/src/config/config_intent.rs`），渲染细节共享（`config_render.rs`），生成路径**不应**再回调补丁路径。改完必须让 `crates/singbox-core/src/config/testdata/config_golden/` 的黄金样本逐字段不变
 - **不要用结构猜测判断"这份配置是不是本程序的"**：走 `ownership.rs` 的归属判定；判定为外来配置时只同步端口，改坏用户导入的原始配置不会报错，只表现为"能连但走错线路"
 - `src-tauri/src/lib.rs` 当前存在重复 websocket plugin 注册风险，修改时先确认影响
 

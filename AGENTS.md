@@ -42,7 +42,7 @@
 
 | 变更类型                        | 必须同步的文档                                                                             |
 | ------------------------------- | ------------------------------------------------------------------------------------------ |
-| 新增/修改 Tauri 命令、事件名、gRPC 接口 | 对应层级 AGENTS.md（根/src/src-tauri/src/app）；涉及通信架构时加 `docs/development.md`     |
+| 新增/修改 Tauri 命令、事件名、gRPC 接口 | 对应层级 AGENTS.md（根/src/src-tauri/src/shared、src-tauri/src/desktop）；涉及通信架构时加 `docs/development.md`     |
 | 内核版本 / sing-box API 协议变化 | `docs/sing-box-api-migration.md`、`src/AGENTS.md` 与 `src-tauri/AGENTS.md` 的 NOTES        |
 | 用户可见功能变化（含 fix）       | `docs/CHANGELOG.md` 的 `[未发布]` 段                                                       |
 | 构建脚本、依赖、npm scripts、CI  | 根 AGENTS.md 与 CLAUDE.md 的 COMMANDS 段；发布相关加 `docs/release-playbook.md`            |
@@ -60,7 +60,7 @@
 | 前端事件消费         | `src/services/event-service.ts` + `src/constants/events.ts` | 事件名常量约 28 个；统一精确退订 |
 | 应用配置字段         | `src/stores/app/composables/appConfigSchema.ts`     | 54 个字段的单一事实来源；load/save/watch 全自动生成 |
 | TUN 切换状态机       | `src/composables/useTunToggle.ts`                    | 置位→应用→重启→失败回滚（含运行态恢复）；含 sudo 重试与提权 |
-| 提权状态判定（后端） | `src-tauri/src/app/system/elevation/`                | Windows 读进程 token 判定提权；Unix 查 UID |
+| 提权状态判定（后端） | `src-tauri/src/desktop/system/elevation/`                | Windows 读进程 token 判定提权；Unix 查 UID |
 | 排序/分组列表        | `src/composables/useSortableGroupedList.ts`          | 日志页与连接页共用 |
 | 内核错误归因         | `src/utils/kernel-errors.ts`                         | sudo 错误码识别 + 权限不足识别 + 失败文案三级回退 |
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
@@ -70,39 +70,39 @@
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
 | 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 87 个命令；setup 同步+异步初始化链       |
-| 内核生命周期         | `src-tauri/src/app/core/kernel_service/`          | orchestrator/runtime/guard/state/event/archive/health |
-| 内核存活判定         | `src-tauri/src/app/core/kernel_service/health.rs` | 唯一判定入口：端口 > 托管句柄 > 平台扫描 |
-| 内核安装态判定       | `src-tauri/src/app/core/kernel_service/installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
-| 内核版本管理         | `src-tauri/src/app/core/kernel_service/versioning.rs` | 默认最新版；指定版本下载前前端强制确认兼容风险 |
-| 订阅解析与模式切换   | `src-tauri/src/app/network/subscription_service/` | parser/mode/helpers 分层明显             |
-| sing-box 配置生成    | `src-tauri/src/app/singbox/config_generator.rs`   | 1.14 DNS（mDNS）与自定义规则注入 |
-| 配置语义唯一来源    | `src-tauri/src/app/singbox/config_intent.rs`     | `AppConfig` → 配置语义的纯映射，生成/补丁共用 |
-| 配置渲染共享层       | `src-tauri/src/app/singbox/config_render.rs`      | 入口/假 DNS 等两条路径共用的纯函数 |
-| 路由/DNS 规则语义    | `src-tauri/src/app/singbox/config_rules.rs`       | 规则定义与对齐（生成/补丁共用），含 `action: resolve` |
-| 配置补丁与归属       | `src-tauri/src/app/singbox/settings_patch.rs` + `ownership.rs` | 按归属打补丁；外来配置只改端口 |
-| 自定义规则 CRUD      | `src-tauri/src/app/core/proxy_service/custom_rule_crud.rs` + `app/storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules`；所有写活动配置的出口都要重注入 |
-| 运行时路由规则（只读） | `src-tauri/src/app/core/proxy_service/route_rule_reader.rs` | 读活动配置文件 `route.rules`（上游无 `GetRules`） |
+| 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive/health |
+| 内核存活判定         | `src-tauri/src/desktop/kernel_service/health.rs` | 唯一判定入口：端口 > 托管句柄 > 平台扫描 |
+| 内核安装态判定       | `src-tauri/src/desktop/kernel_service/installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
+| 内核版本管理         | `src-tauri/src/desktop/kernel_service/versioning.rs` | 默认最新版；指定版本下载前前端强制确认兼容风险 |
+| 订阅解析与模式切换   | `src-tauri/src/shared/subscription/` + `crates/singbox-core/src/subscription/` | 订阅编排在 shared，解析在共享核心 |
+| sing-box 配置生成    | `crates/singbox-core/src/config/config_generator.rs`   | 1.14 DNS（mDNS）与自定义规则注入 |
+| 配置语义唯一来源    | `crates/singbox-core/src/config/config_intent.rs`     | `AppConfig` → 配置语义的纯映射，生成/补丁共用 |
+| 配置渲染共享层       | `crates/singbox-core/src/config/config_render.rs`      | 入口/假 DNS 等两条路径共用的纯函数 |
+| 路由/DNS 规则语义    | `crates/singbox-core/src/config/config_rules.rs`       | 规则定义与对齐（生成/补丁共用），含 `action: resolve` |
+| 配置补丁与归属       | `crates/singbox-core/src/config/settings_patch.rs` + `ownership.rs` | 按归属打补丁；外来配置只改端口 |
+| 自定义规则 CRUD      | `src-tauri/src/shared/proxy_service/custom_rule_crud.rs` + `crates/singbox-core/src/model/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules`；所有写活动配置的出口都要重注入 |
+| 运行时路由规则（只读） | `src-tauri/src/shared/proxy_service/route_rule_reader.rs` | 读活动配置文件 `route.rules`（上游无 `GetRules`） |
 | 自定义规则 UI        | `src/components/rules/CustomRulePanel.vue` + `src/stores/kernel/CustomRuleStore.ts` | 规则页 CRUD 面板（走文件+重启） |
 | 内核安装/启动失败归因 | `src/composables/useKernelDiagnosis.ts` + `src/components/kernel/KernelDiagnosisCard.vue` | 诊断 kind → 本地化文案（配置非法/被隔离/权限/端口占用）；首页与设置页共用同一组件 |
 | 出站总览页面        | `src/views/OutboundsView.vue` + `src/composables/useOutboundList.ts` | 侧边栏「出站」独立页（路由 `/outbounds`），代理页零占用 |
 | 网络诊断 / 服务状态  | `src/views/setting/components/SettingsDiagnosticsCard.vue` | 维护页诊断指标 + `probe_service_status` |
-| 内核压缩包解压       | `src-tauri/src/app/core/kernel_service/archive.rs`   | zip/tar.gz/tgz/tar；阻塞 IO 在 spawn_blocking |
+| 内核压缩包解压       | `src-tauri/src/desktop/kernel_service/archive.rs`   | zip/tar.gz/tgz/tar；阻塞 IO 在 spawn_blocking |
 | 国家 / 地区常量     | `src/constants/countries.ts`                       | 国旗码由 scripts/gen-country-codes.mjs 生成 + 测试守护 |
 | 节点名 → 国旗解析   | `src/composables/useNodeFlag.ts`                   | 地名正则 → 本地化国名 → 裸 token 三层兜底；注意 flag-icons 文件名恒为小写 |
 | 首页运行环境/节点模式| `src/composables/useHomeDashboard.ts`               | 平台+管理员探测、节点模式、一键测速 |
 | 订阅表单（三来源）  | `src/composables/useSubscriptionForm.ts`            | URL / 手动 JSON / 手动 URI 的校验与提交 |
 | 页面样式           | `src/assets/views/*.css`                            | 用 `@import` 而非 script import，保留 scoped 语义 |
-| 应用配置读写         | `src-tauri/src/app/storage/database.rs` + `enhanced_storage_service.rs` | WAL + busy_timeout + user_version；AppConfig 内存快照 |
-| 存储实现             | `src-tauri/src/app/storage/`                      | SQLite + OnceCell 单例初始化             |
-| 应用内更新           | `src-tauri/src/app/system/update_service.rs`      | 自研 GitHub Release 下载，仅 Windows     |
-| 托盘                 | `src-tauri/src/app/tray/`                         | 启动偏好、状态刷新、动作分发             |
+| 应用配置读写         | `src-tauri/src/shared/storage/database.rs` + `enhanced_storage_service.rs` | WAL + busy_timeout + user_version；AppConfig 内存快照 |
+| 存储实现             | `src-tauri/src/shared/storage/`                | SQLite + OnceCell 单例初始化             |
+| 应用内更新           | `src-tauri/src/desktop/system/update_service.rs`      | 自研 GitHub Release 下载，仅 Windows     |
+| 托盘                 | `src-tauri/src/desktop/tray/`                         | 启动偏好、状态刷新、动作分发             |
 | 发布流水线           | `.github/workflows/release.yml` + `promote-release.yml` | 两阶段发布，glibc 兼容检查         |
 | 竞品对标与改进清单   | `docs/gap-analysis-vs-mature-projects.md`          | 对标 Clash Verge Rev / v2rayN / FlClash 的差距与 5 批次建议 |
 | 实施方案（存量接线 + 双模型收敛） | `docs/implementation-plan-2026-10.md`      | 阶段 0 类型基线 / 阶段 1 前端接线 / 阶段 2 配置双模型收敛（7 步） |
 | 浏览器调试桥         | 外部插件 `xinggaoya/tauri-plugin-web-dev-bridge` | 让普通浏览器直连**运行中**的真实后端（真实数据，非 mock）；Rust 侧 git 依赖 + 前端 npm git 依赖，详见 `docs/development.md` |
 | 浏览器自动化测试     | `docs/automation.md`                              | AI/脚本驱动浏览器做端到端调试与回归；基于浏览器调试桥，含 agent-browser 命令清单与常见坑 |
 | TUN 提权/重启问题清单 | `docs/tun-privilege-restart-issues.md`             | 12 条问题的定位与修复状态；TUN 相关改动先看这里 |
-| 窗口装饰 / 平台原生外观 | `src-tauri/src/app/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows/Linux 实测已是原生 frame + 内容延伸到标题栏；设计与实测见 `docs/window-chrome-design.md` |
+| 窗口装饰 / 平台原生外观 | `src-tauri/src/desktop/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows/Linux 实测已是原生 frame + 内容延伸到标题栏；设计与实测见 `docs/window-chrome-design.md` |
 
 ## CODE MAP
 
@@ -110,16 +110,16 @@
 | ----------------------------- | ------------------ | ------------------------------------------------------- | ----------------------------------- |
 | `useAppBootstrap`             | Frontend bootstrap | `src/boot/useAppBootstrap.ts`                           | 统一串联 store 初始化与后端事件桥接 |
 | `run()`                       | Backend entry      | `src-tauri/src/lib.rs`                                  | 插件注册、异步初始化链、命令暴露    |
-| `kernel_start_enhanced` 等    | Tauri commands     | `src-tauri/src/app/core/kernel_service/*`               | 内核启停与健康检查                  |
-| `get_groups`/`get_route_rules` 等 | Tauri commands  | `src-tauri/src/app/core/proxy_service/`               | gRPC 代理查询/选择/测速/自定义规则  |
-| `download_subscription` 等    | Tauri commands     | `src-tauri/src/app/network/subscription_service.rs`     | 订阅下载、切换、回滚                |
-| `EnhancedStorageService`      | Storage service    | `src-tauri/src/app/storage/enhanced_storage_service.rs` | 应用配置与结构化数据持久化          |
-| `config_generator`            | Config builder     | `src-tauri/src/app/singbox/config_generator.rs`         | 规则/outbounds/DNS 组装与 1.14 注入 |
-| `ConfigIntent`                | Config semantics   | `src-tauri/src/app/singbox/config_intent.rs`            | `AppConfig` → 配置语义的唯一映射点    |
-| `config_render`               | Config renderer    | `src-tauri/src/app/singbox/config_render.rs`             | 生成/补丁两条路径共用的纯函数         |
-| `config_rules`                | Rule semantics     | `src-tauri/src/app/singbox/config_rules.rs`              | 路由/DNS 规则的定义与对齐（含 resolve） |
-| `Ownership`                   | Config ownership   | `src-tauri/src/app/singbox/ownership.rs`                 | 本程序创建的 tag 清单，判定配置归属   |
-| `event.rs` 中继               | Event relay        | `src-tauri/src/app/core/kernel_service/event.rs`        | 5 个 gRPC server-streaming → Tauri event |
+| `kernel_start_enhanced` 等    | Tauri commands     | `src-tauri/src/desktop/kernel_service/*`               | 内核启停与健康检查                  |
+| `get_groups`/`get_route_rules` 等 | Tauri commands  | `src-tauri/src/shared/proxy_service/`               | gRPC 代理查询/选择/测速/自定义规则  |
+| `download_subscription` 等    | Tauri commands     | `src-tauri/src/shared/subscription/subscription_service.rs`     | 订阅下载、切换、回滚                |
+| `EnhancedStorageService`      | Storage service    | `src-tauri/src/shared/storage/enhanced_storage_service.rs` | 应用配置与结构化数据持久化          |
+| `config_generator`            | Config builder     | `crates/singbox-core/src/config/config_generator.rs`         | 规则/outbounds/DNS 组装与 1.14 注入 |
+| `ConfigIntent`                | Config semantics   | `crates/singbox-core/src/config/config_intent.rs`            | `AppConfig` → 配置语义的唯一映射点    |
+| `config_render`               | Config renderer    | `crates/singbox-core/src/config/config_render.rs`             | 生成/补丁两条路径共用的纯函数         |
+| `config_rules`                | Rule semantics     | `crates/singbox-core/src/config/config_rules.rs`              | 路由/DNS 规则的定义与对齐（含 resolve） |
+| `Ownership`                   | Config ownership   | `crates/singbox-core/src/config/ownership.rs`                 | 本程序创建的 tag 清单，判定配置归属   |
+| `event.rs` 中继               | Event relay        | `src-tauri/src/desktop/kernel_service/event.rs`        | 5 个 gRPC server-streaming → Tauri event |
 
 ## CONVENTIONS
 
@@ -154,9 +154,9 @@ pnpm format:check
 pnpm test:i18n
 pnpm test
 pnpm test:kernel-targets
-cd src-tauri && cargo fmt --all -- --check
-cd src-tauri && cargo clippy --all-targets -- -D warnings
-cd src-tauri && cargo test
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
 # 构建（全部经 scripts/tauri-wrapper.mjs 包装）
 pnpm tauri build
@@ -174,7 +174,7 @@ pnpm tauri build:linux:rpm
 ## NOTES
 
 - 测试：后端 393 项（`cargo test`），前端 178 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
-- **配置生成黄金样本**：`src-tauri/src/app/singbox/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
+- **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内嵌内核版本 1.14.4**（上游 2026-10-24 发布的最新稳定版；仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取。**下载策略是「默认取最新稳定版」而非钉死版本**——钉版本需改 `scripts/fetch-kernel.mjs` 的默认解析或构建参数）。已逐文件 diff 上游 `v1.14.0...v1.14.4`（174 commits）确认：**gRPC API 协议层零变更**（`daemon/*.proto` 与 `service/api/web_bridge.go` 逐字节相同，`APIVersion` 仍为 4），手写 protobuf 与 gRPC-Web 客户端**不需要跟版**；配置 schema 变更均为内部 marshal 细节。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制）而不是只看 changelog。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `singbox/config_rules.rs::build_route_rules`，**只改那里**。
 - ⚠️ **`dns.rules` 不写 `geoip-cn`**：IP 规则集在 DNS 阶段无法匹配未解析的域名，且属 sing-box 1.14 起废弃的 "Legacy Address Filter Fields"（1.16 移除，内核打印弃用告警）。IP 判定交给 `route.rules`。
@@ -191,6 +191,6 @@ pnpm tauri build:linux:rpm
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
 - 应用更新不走 tauri-plugin-updater，由 `system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
-- 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`src-tauri/src/app/` 细化；改到哪层就核对哪层的文档。
+- 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`src-tauri/src/shared/`、`src-tauri/src/desktop/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
 - ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 的原生标题栏在**建窗期**由 `src-tauri/tauri.macos.conf.json` 决定（`decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`）——**不要**在运行时用 `set_decorations(true)` 去切：tao 的 `set_style_mask_async` 走 GCD 主队列延迟生效，而随后的 `set_title_bar_style(Overlay)` 读的是当时的旧 mask，最终会丢掉 `FullSizeContentView`、窗口退化成普通标题栏。后端只**探测**不切换（`app/system/window_chrome.rs`，按 `is_decorated()` 判定，配置缺失时回退自绘按钮）。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 的圆角来自 Wayland 合成器（X11 下 frameless 即直角，与 Electron 同），不要用 CSS 模拟。两份窗口配置靠 `scripts/tauri-window-config.test.mjs` 守护不漂移。详见 `docs/window-chrome-design.md`。

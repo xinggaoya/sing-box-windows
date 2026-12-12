@@ -8,7 +8,10 @@ Rust + Tauri 后端根目录，聚合命令注册、插件配置、平台打包�
 
 ```
 src-tauri/
-├── src/            # 业务代码（app/entity/platform/process/types/utils + lib.rs/main.rs/error.rs）
+├── src/            # 业务代码（shared/desktop/constants + lib.rs/main.rs）
+│   ├── shared/     # 桌面与安卓共用层（storage/subscription/proxy_service/system/utils/config_validator）
+│   ├── desktop/    # 桌面专属层（kernel_service/tray/platform/process/system/utils）
+│   └── constants/  # 应用常量
 
 ├── types/generated/ # ts-rs 本地中间产物（gitignore），勿依赖勿修改
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
@@ -23,21 +26,21 @@ src-tauri/
 | -------------- | ----------------- | ----------------------------------- |
 | 命令注册总入口 | `src/lib.rs`      | `invoke_handler`（88 个命令）暴露边界 |
 | 进程主入口     | `src/main.rs`     | 仅启动入口，逻辑薄                  |
-| 后端分层实现   | `src/app/`        | core/network/singbox/storage/system/tray |
-| gRPC API 客户端 | `crates/singbox-api/` | 替代 experimental.clash_api；桌面端经 `app/mod.rs` 的 `pub use singbox_api;` 保持旧路径兼容 |
-| 内核安装态判定 | `src/app/core/kernel_service/installation.rs` | 文件层事实：已安装 / 文件丢失（疑似被杀软隔离）/ 未安装 / 文件存在但不可读；`check_kernel_version` 与 `get_kernel_installation` 共用同一判定 |
-| 路由 / DNS 规则语义 | `src/app/singbox/config_rules.rs` | 生成路径与补丁路径共用的规则定义与对齐（含 `action: resolve`） |
-| 配置生成 / 补丁 | `src/app/singbox/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
-| 应用内更新     | `src/app/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
+| 后端分层实现   | `src/shared/` + `src/desktop/` | shared = 两端共用；desktop = 桌面专属 |
+| gRPC API 客户端 | `crates/singbox-api/` | 替代 experimental.clash_api；桌面端经 `src/lib.rs` 的 `pub use singbox_api;` 保持旧路径兼容 |
+| 内核安装态判定 | `src/desktop/kernel_service/installation.rs` | 文件层事实：已安装 / 文件丢失（疑似被杀软隔离）/ 未安装 / 文件存在但不可读；`check_kernel_version` 与 `get_kernel_installation` 共用同一判定 |
+| 路由 / DNS 规则语义 | `crates/singbox-core/src/config/config_rules.rs` | 生成路径与补丁路径共用的规则定义与对齐（含 `action: resolve`） |
+| 配置生成 / 补丁 | `crates/singbox-core/src/config/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
+| 应用内更新     | `src/desktop/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
 | 平台差异实现   | `src/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
-| 窗口原生外观   | `src/app/system/window_chrome.rs` + `tauri.macos.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；后端只探测不切换；`get_window_control_mode` 回读结果给前端 |
+| 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；后端只探测不切换；`get_window_control_mode` 回读结果给前端 |
 | 日志目录 / 写入器   | `src/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
 ## CONVENTIONS
 
 - Tauri command 返回值统一 `Result<T, String>`。
-- 领域服务优先放在 `src/app/*`，避免在 `lib.rs` 堆业务逻辑。
+- 领域服务优先放在 `src/shared/*`（两端共用）或 `src/desktop/*`（桌面专属），避免在 `lib.rs` 堆业务逻辑。
 - 新命令必须在 `lib.rs` 注册，且与前端 service 名称对齐。
 - 异步任务放启动阶段后台执行，避免阻塞应用启动。
 
@@ -50,8 +53,8 @@ src-tauri/
 ## COMMANDS
 
 ```bash
-cd src-tauri && cargo clippy
-cd src-tauri && cargo test
+cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --workspace
 ```
 
 ## NOTES
@@ -67,7 +70,7 @@ cd src-tauri && cargo test
 - 新增/修改命令后必须同步：`lib.rs` 注册、前端 service、对应层级 AGENTS.md（见根 AGENTS.md 的 DOC SYNC GATE）。
 - **全局 tracing subscriber 只能设置一次**：`log_util::install_direct_subscriber` 在 `lib.rs::run()` 里调用，全局默认只能设置一次；后续任何需要安装 subscriber 的代码都会失败。
 - **开发调试走浏览器直连**：`pnpm tauri dev` 后可用普通浏览器打开 vite dev server 地址调试前端，并拿到真实后端数据（外部插件 `tauri-plugin-web-dev-bridge`）。桥在应用进程内合成真正的 Tauri IPC 消息，因此新命令无需在插件侧登记。用法见根目录 `docs/development.md`，自动化测试见 `docs/automation.md`。
-- ⚠️ **路由规则里的 IP 匹配需要 `action: "resolve"`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集**只在目标已经是 IP 时才命中**，目标仍是域名时**不会隐式解析**。因此 `geoip-cn`（按 IP 判定国内）必须排在一条 `{"action":"resolve"}` 规则之后，否则它对域名流量**完全不生效**——国内站点会一路落到 `final` 走代理。规则定义与顺序集中在 `src/app/singbox/config_rules.rs`（`build_route_rules` / `sync_route_rules`），**新增/调整规则只能改那里**，不要在两条路径里各写一份。
+- ⚠️ **路由规则里的 IP 匹配需要 `action: "resolve"`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集**只在目标已经是 IP 时才命中**，目标仍是域名时**不会隐式解析**。因此 `geoip-cn`（按 IP 判定国内）必须排在一条 `{"action":"resolve"}` 规则之后，否则它对域名流量**完全不生效**——国内站点会一路落到 `final` 走代理。规则定义与顺序集中在 `crates/singbox-core/src/config/config_rules.rs`（`build_route_rules` / `sync_route_rules`），**新增/调整规则只能改那里**，不要在两条路径里各写一份。
 - ⚠️ **`dns.rules` 里不要写 `geoip-cn`**：IP 规则集在 DNS 阶段无法匹配"尚未解析的域名"（先有鸡还是先有蛋），且属于 sing-box 1.14 起废弃的 "Legacy Address Filter Fields"（1.16 移除，内核会打印弃用告警）。IP 判定一律交给 `route.rules`。
 - ⚠️ **`dns.optimistic` 必须显式写出陈旧窗口**：裸 `optimistic: true` 隐含**3 天**的陈旧窗口，被污染的解析结果会被钉住 3 天，表现为"后台跑久了网络就坏，只能重启内核"（重启只是清空了内存缓存）。配置里始终写成 `{"enabled": true, "timeout": "<用户配置>"}`。
 - ⚠️ **`urltest.interrupt_exist_connections` 保持 `false`**：urltest 每次测速都可能改选节点，开启后**所有**走该分组的长连接（视频 / 远程桌面 / 下载）会被成批掐断。sing-box 官方默认同样是 `false`。

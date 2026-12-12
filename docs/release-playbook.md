@@ -48,9 +48,9 @@ schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS
 - `package.json`
 - `src-tauri/Cargo.toml`
 - `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.lock`
+- `Cargo.lock`
 
-其中 `src-tauri/Cargo.lock` 只需要同步根包 `sing-box-windows` 对应的版本。
+其中 `Cargo.lock` 只需要同步根包 `sing-box-windows` 对应的版本。
 
 ## Changelog 规则
 
@@ -92,7 +92,7 @@ git pull --ff-only
 - `package.json`
 - `src-tauri/Cargo.toml`
 - `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.lock`
+- `Cargo.lock`
 
 ### 3. 更新 changelog
 
@@ -128,7 +128,7 @@ node .github/scripts/extract-release-notes.js v2.2.7
 ### 5. 提交发布 commit
 
 ```bash
-git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock docs/CHANGELOG.md
+git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json Cargo.lock docs/CHANGELOG.md
 git commit -m "chore: release v2.2.7"
 ```
 
@@ -305,7 +305,7 @@ gh run rerun <run_id> --failed
 # 例：发布 2.2.7
 git status --short --branch
 node .github/scripts/extract-release-notes.js v2.2.7
-git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock docs/CHANGELOG.md
+git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json Cargo.lock docs/CHANGELOG.md
 git commit -m "chore: release v2.2.7"
 git tag v2.2.7
 git push origin master v2.2.7

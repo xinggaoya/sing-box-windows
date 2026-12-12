@@ -2,6 +2,18 @@
 
 ## [未发布]
 
+### 🔧 内部
+
+- **抽出共享核心 crate，为安卓端并入铺路**：桌面端与安卓端原本是两套独立实现
+  （同一套业务逻辑在 Rust 与 Kotlin 里各写一遍），内核一升级就要两边各改一次。
+  现在把两端都要用的逻辑收敛到仓库内的三个 crate：
+  - `crates/singbox-core`：模型、TUN profile、配置生成、订阅解析（纯逻辑，不依赖 Tauri/SQLx）
+  - `crates/singbox-api`：sing-box 官方 gRPC 协议层，传输层抽成 `GrpcTransport` trait
+    （桌面端走 gRPC-Web over HTTP/1.1，移动端将来走进程内 libbox 的原生 gRPC）
+  - `src-tauri/src/shared`：订阅编排、存储、代理服务、后台任务等两端共用代码
+  - `src-tauri/src/desktop`：托盘、窗口装饰、外置内核进程管理等桌面专属代码
+  - **本条改动无用户可见变化**：命令名、命令签名、配置生成结果、界面均不变。
+
 ## [v2.5.0] - 2026-12-11
 
 ### ✨ 新功能
