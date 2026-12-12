@@ -40,12 +40,13 @@
 ### Task 0: 分支、基线与命令名守护
 
 **Files:**
-- Create: `scripts/tauri-commands.test.mjs`
+- Create: `scripts/tauri-commands.mjs`（纯库：只导出 `extractCommandNames`，不注册任何测试，导入时无任何输出）
+- Create: `scripts/tauri-commands.test.mjs`（只注册测试，从上面的库文件导入）
 - Create: `scripts/tauri-commands.baseline.json`
 - Modify: `package.json`（`test:scripts` 追加新测试文件）
 
 **Interfaces:**
-- Produces: `scripts/tauri-commands.test.mjs` 导出 `extractCommandNames(libRs: string): string[]`（从 `tauri::generate_handler![...]` 的列表里取每条路径的最后一段）；供后续任务复用。
+- Produces: `scripts/tauri-commands.mjs` 导出 `extractCommandNames(libRs: string, markers?: string[]): string[]`（从 `tauri::generate_handler![` 的**全部出现位置**取每条路径的最后一段；`markers` 默认 `['tauri::generate_handler![']`；遇到空块或不存在的标记时抛错而不是返回空数组）；供后续任务复用。
 
 - [ ] **Step 1: 按 `using-git-worktrees` 技能建隔离工作区，分支名 `refactor/shared-core`**
 
@@ -54,24 +55,44 @@
 - [ ] **Step 3: 写失败的守护测试**
 
 ```js
-// scripts/tauri-commands.test.mjs
+// scripts/tauri-commands.mjs —— 纯库，导入时不得产生任何输出
+export function extractCommandNames(libRs, markers = ['tauri::generate_handler![']) {
+  const names = []
+  for (const marker of markers) {
+    let searchFrom = 0
+    let found = 0
+    for (;;) {
+      const start = libRs.indexOf(marker, searchFrom)
+      if (start === -1) break
+      const end = libRs.indexOf('])', start)
+      if (end === -1) throw new Error(`找不到 ${marker} 的结束标记`)
+      names.push(
+        ...libRs
+          .slice(start, end)
+          // 先剥掉行注释：handler 列表里注释与命令之间是换行而非逗号，
+          // 不剥注释直接按逗号切分会把紧跟注释的命令粘进注释分段而被丢掉（88 条只剩 74 条）。
+          .replace(/\/\/[^\n]*/g, '')
+          .split(',')
+          .map((item) => item.trim())
+          // 不写死 `crate::` 前缀：搬迁会改写模块路径，写死后会静默取到 0 条。
+          .filter((item) => item.length > 0 && item.includes('::'))
+          .map((item) => item.split('::').pop())
+      )
+      searchFrom = end + 2
+      found += 1
+    }
+    if (found === 0) throw new Error(`找不到 ${marker}`)
+  }
+  return names
+}
+```
+
+```js
+// scripts/tauri-commands.test.mjs —— 只注册测试
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-
-export function extractCommandNames(libRs) {
-  const start = libRs.indexOf('tauri::generate_handler![')
-  const end = libRs.indexOf('])', start)
-  return libRs
-    .slice(start, end)
-    // 先剥掉行注释：handler 列表里注释与命令之间是换行而非逗号，
-    // 不剥注释直接按逗号切分会把紧跟注释的命令粘进注释分段而被丢掉（88 条只剩 74 条）。
-    .replace(/\/\/[^\n]*/g, '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter((item) => item.startsWith('crate::'))
-    .map((item) => item.split('::').pop())
-}
+import { extractCommandNames } from './tauri-commands.mjs'
 
 test('注册的 Tauri 命令名与基线一致', () => {
   const libRs = fs.readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
