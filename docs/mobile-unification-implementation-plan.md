@@ -350,7 +350,11 @@ async fn handle_is_transport_agnostic_for_streaming() { /* subscribe_status(1) �
 
 **Interfaces:** 无代码接口。
 
-- [ ] **Step 1: 写守护测试** `scripts/ci-workspace.test.mjs`：读取 `.github/workflows/ci.yml`，断言 `cargo clippy` 与 `cargo test` 两行都包含 `--workspace`，`cargo fmt` 那行包含 `--all`。加进 `test:scripts`。
+- [ ] **Step 1: 写守护测试** `scripts/ci-workspace.test.mjs`：读取 `.github/workflows/ci.yml`，断言三件事：
+  1. `cargo clippy` 与 `cargo test` 两行都包含 `--workspace`，`cargo fmt` 那行包含 `--all`；
+  2. `pull_request.paths` 里含 `crates/**`、`Cargo.toml`、`Cargo.lock`、`.cargo/config.toml`（这四条由 Task 2 的修复轮加入；漏掉任何一条，只改核心 crate 的 PR 就不会触发 CI）；
+  3. `pull_request` 的 `paths` 过滤存在时，`.github/workflows/` 下其它 workflow 不得有更窄的 paths 过滤漏掉 `crates/**`。
+  加进 `test:scripts`。
 
   > 注：`ci.yml` 的 `--workspace` 已由 Task 2 的修复轮提前落地（引入 workspace 后 `--manifest-path src-tauri/Cargo.toml` 只会选中应用 crate，核心 crate 的 102 个测试含 3 个黄金样本守护在 CI 里不再执行）。因此本步的守护测试**写完即为绿**（这是预期的，回归守护价值仍在）；Step 2 变成核对而非改动。**不要把 `--workspace` 删回去。**
 
