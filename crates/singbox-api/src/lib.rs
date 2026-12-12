@@ -28,7 +28,7 @@
 //!   必填 header `Content-Type: application/grpc-web+proto` / `X-Grpc-Web: 1` / `TE: trailers`。
 //!   ⚠️ 该传输的 reqwest 客户端必须 `.no_proxy()`（Windows 上 TUN 客户端可能残留
 //!   `127.0.0.1:12080` 代理配置，会让请求走代理而不是直连内核）。
-//! - 移动端：进程内 libbox 的原生 gRPC over Unix socket（子项目③实现）。
+//! - 移动端：进程内 libbox 的原生 gRPC over Unix socket（子项目②「安卓打通」实现）。
 
 pub mod client;
 pub mod proto;
@@ -38,8 +38,8 @@ pub mod types;
 pub use client::{
     encode_field_tag, encode_request_frame, encode_string, encode_varint, encode_varint_i64,
     parse_grpc_frames, parse_trailer_headers, read_frame, ApiClientConfig, ApiClientHandle,
-    GroupsSubscription, GrpcFrame, GrpcFrames, GrpcTrailers, ServiceStreamKind,
-    ServiceSubscription,
+    ApiError, ApiResult, GroupsSubscription, GrpcFrame, GrpcFrames, GrpcTrailers,
+    ServiceStreamKind, ServiceSubscription,
 };
 #[cfg(feature = "grpc-web")]
 pub use transport::{grpc_web::HttpStream, GrpcWebTransport};

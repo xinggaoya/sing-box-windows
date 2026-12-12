@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "sing-box 配置生成的纯业务逻辑核心（模型 / TUN profile / 配置生成），可被桌面端与移动端共享"
 license = "MIT"
 repository = "https://github.com/xinggaoya/sing-box-windows"
+# 内部 crate，不发布到 crates.io
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 

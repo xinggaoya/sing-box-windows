@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "sing-box 官方 daemon gRPC 客户端（协议编解码 + 可替换传输层），桌面端与移动端共用"
 license = "MIT"
 repository = "https://github.com/xinggaoya/sing-box-windows"
+# 内部 crate，不发布到 crates.io
+publish = false
 edition.workspace = true
 rust-version.workspace = true
 

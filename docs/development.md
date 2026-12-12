@@ -461,17 +461,23 @@ Rust 侧的结构体通过 `ts-rs` 导出成 TypeScript，**仓库根 `src/types
 ### 生成方式
 
 ```bash
-cd src-tauri
-cargo test --manifest-path src-tauri/Cargo.toml --workspace ts_rs   # ts-rs 的 derive 在测试编译时写出 .ts 文件
+cargo test --manifest-path src-tauri/Cargo.toml --workspace export_bindings   # ts-rs 的 derive 在测试编译时写出 .ts 文件
 ```
+
+⚠️ **过滤名必须是 `export_bindings`**——ts-rs 生成的用例名形如
+`model::state_model::export_bindings_appconfig`。写 `ts_rs` 会**匹配 0 个测试**
+（退出码 0 但什么也没跑），是典型的假门禁。
 
 生成目录是 `src/types/generated/`，已加入 `.prettierignore`（机器产物不参与格式化）。
 
 ### 三个必须记住的坑
 
-1. **`export_to` 的相对路径基准是 crate 源码根 `src-tauri/src/`**，不是仓库根。
-   所以要写到仓库根的 `src/types/generated/`，必须写 `../../src/types/generated/X.ts`。
-   `src-tauri/src/types/generated/` 已被 `.gitignore` 忽略，是历史遗留的本地中间产物。
+1. **`export_to` 的相对路径基准是 `<包根>/bindings/`**（ts-rs 的默认导出目录），不是包根、也不是仓库根。
+   - `src-tauri/`（深度 1）→ `../../src/types/generated/X.ts`
+   - `crates/<name>/`（深度 2）→ `../../../src/types/generated/X.ts`（**三級 `..`**）
+
+   写成 `../../` 会落到野目录 `crates/src/types/generated/`，而且**不会报错**——
+   必须实测生成文件的落点。
 2. **serde 的 rename 会被 ts-rs 继承，但 `#[ts(...)]` 优先级更高**。
    ts-rs 11 默认开启 `serde-compat`，`#[serde(rename_all = "camelCase")]` 单独写也能生成 camelCase 字段；
    但一旦两边写法不一致，最终以 `#[ts(...)]` 为准，且继承行为依赖 feature 开关。

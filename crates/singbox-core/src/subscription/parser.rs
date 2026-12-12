@@ -2996,7 +2996,7 @@ fn parse_ss_method_password(input: &str) -> Option<(String, String)> {
     Some((m.to_string(), p.to_string()))
 }
 
-// `selector` 分组的更新逻辑已迁移至 `app::singbox::config_generator`：
+// `selector` 分组的更新逻辑已迁移至 `config::config_generator`：
 // - 订阅模块只负责“提取节点”，不再耦合模板替换与特定分组名字。
 
 #[cfg(test)]

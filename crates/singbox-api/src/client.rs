@@ -515,12 +515,21 @@ pub fn parse_grpc_frames(buffer: &[u8]) -> ApiResult<GrpcFrames> {
     let mut pos = 0;
     while pos < buffer.len() {
         let Some((frame, next)) = read_frame(buffer, pos) else {
-            // 错误变体沿用 `Http`（与搬迁前一致，避免桌面端错误文案变化）
-            return Err(ApiError::Http(format!(
-                "frame body truncated: pos={} len={}",
-                pos,
-                buffer.len() - pos
-            )));
+            // 错误变体与文案沿用搬迁前的 `parse_grpc_web_body`：
+            // 剩余不足 5 字节是「帧头被截断」，否则是「帧体被截断」（len = 帧声明长度）。
+            let remaining = buffer.len() - pos;
+            let message = if remaining < 5 {
+                format!("truncated frame at pos {}", pos)
+            } else {
+                let declared = u32::from_be_bytes([
+                    buffer[pos + 1],
+                    buffer[pos + 2],
+                    buffer[pos + 3],
+                    buffer[pos + 4],
+                ]) as usize;
+                format!("frame body truncated: pos={} len={}", pos, declared)
+            };
+            return Err(ApiError::Http(message));
         };
         match frame {
             GrpcFrame::Data(payload) => frames.messages.push(payload.to_vec()),

@@ -1027,7 +1027,7 @@ impl ProcessManager {
         }
 
         // 启动前执行一次显式配置检查，避免内核启动后才暴露语法/迁移错误。
-        // 走 `app::singbox::config_validator` 公共路径，错误信息中文化与订阅写入路径保持一致。
+        // 走 `shared::config_validator` 公共路径，错误信息中文化与订阅写入路径保持一致。
         // 校验是阻塞命令，spawn_blocking 防止阻塞 tokio runtime 线程。
         let cp = config_path.to_path_buf();
         let outcome = tokio::task::spawn_blocking(move || {

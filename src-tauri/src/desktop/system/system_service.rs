@@ -295,7 +295,7 @@ fn restart_as_admin_macos(app_handle: tauri::AppHandle) -> Result<(), String> {
 
 // 检查是否有管理员权限 - 跨平台实现
 //
-// 实现委托给 `app::system::elevation`：Windows 上读取进程 token 的
+// 实现委托给 `desktop::system::elevation`：Windows 上读取进程 token 的
 // `TokenElevation`（权威、无外部依赖），Unix 上检查 UID
 // （Linux 用真实 UID、macOS 用有效 UID —— 在 admin 组中不代表进程有 root 权限）。
 // 早期实现用 `net session` 判定，该命令依赖 Server 服务可用性，

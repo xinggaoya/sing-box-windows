@@ -20,12 +20,11 @@
 ├── scripts/             # 内核下载 fetch-kernel、tauri wrapper、目标矩阵、i18n 校验、国家码生成
 ├── src-tauri/           # Rust 后端 + Tauri 打包
 │   └── src/
-│       ├── app/             # 业务分层（core/network/singbox/storage/system/tray/constants）
-│       ├── entity/          # 数据模型（config/github）
-│       ├── platform/        # 平台特定实现（windows/linux/macos）
-│       ├── process/         # 内核进程管理 ProcessManager
-│       ├── types/generated/ # ts-rs 本地中间产物（gitignore），勿依赖勿修改
-│       └── utils/           # 通用工具（http/file/log/process 等）
+│       ├── shared/          # 桌面与安卓共用层（storage/subscription/proxy_service/system/utils）
+│       ├── desktop/         # 桌面专属层（kernel_service/tray/platform/process/system/utils）
+│       ├── constants/       # 应用常量
+│       ├── lib.rs           # 命令注册入口（88 个命令）
+│       └── main.rs          # 进程入口（逻辑薄）
 ├── docs/                # 开发文档（development/i18n/release-playbook/automation/CHANGELOG 等）
 │                       # + gap-analysis-vs-mature-projects（竞品对标与改进批次建议）
 │                       # + implementation-plan-2026-10（存量接线 + 配置双模型收敛实施方案）
@@ -127,7 +126,7 @@
 - 路径别名：`@/* -> src/*`。
 - TS 禁止：`as any`、`@ts-ignore`、`@ts-nocheck`。
 - Rust 约定：命令返回 `Result<T, String>`，模块/函数 snake_case。
-- 跨语言类型：Rust 结构体经 ts-rs 导出到 `src/types/generated/`（唯一事实来源，git 跟踪），不要手改生成文件；`src-tauri/src/types/generated/` 已 gitignore，是本地中间产物。
+- 跨语言类型：Rust 结构体经 ts-rs 导出到 `src/types/generated/`（唯一事实来源，git 跟踪），不要手改生成文件。ts-rs 的 `export_to` 相对基准是 `<包根>/bindings/`：`src-tauri/` 用 `../../`，`crates/<name>/` 用 `../../../`。
 - 格式化：2 空格、`singleQuote: true`、`semi: false`、`printWidth: 100`。
 
 ## ANTI-PATTERNS (THIS PROJECT)
@@ -173,7 +172,7 @@ pnpm tauri build:linux:rpm
 
 ## NOTES
 
-- 测试：后端 393 项（`cargo test`），前端 178 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
+- 测试：后端 402 项（`cargo test --manifest-path src-tauri/Cargo.toml --workspace`，含共享核心的用例），前端 240 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
 - **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内嵌内核版本 1.14.4**（上游 2026-10-24 发布的最新稳定版；仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取。**下载策略是「默认取最新稳定版」而非钉死版本**——钉版本需改 `scripts/fetch-kernel.mjs` 的默认解析或构建参数）。已逐文件 diff 上游 `v1.14.0...v1.14.4`（174 commits）确认：**gRPC API 协议层零变更**（`daemon/*.proto` 与 `service/api/web_bridge.go` 逐字节相同，`APIVersion` 仍为 4），手写 protobuf 与 gRPC-Web 客户端**不需要跟版**；配置 schema 变更均为内部 marshal 细节。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制）而不是只看 changelog。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `singbox/config_rules.rs::build_route_rules`，**只改那里**。
@@ -189,8 +188,8 @@ pnpm tauri build:linux:rpm
 - 事件：统一走 `eventService`，并使用 `on*()` 返回的 unlisten 做**精确**退订；「清空某事件全部监听器」是显式的 `removeAllListenersForEvent()`。已移除 `mitt` 事件总线（事件链从 4 跳缩到 2 跳）。
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
-- 应用更新不走 tauri-plugin-updater，由 `system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
+- 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/desktop/system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
-- 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`src-tauri/src/shared/`、`src-tauri/src/desktop/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
+- 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
-- ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 的原生标题栏在**建窗期**由 `src-tauri/tauri.macos.conf.json` 决定（`decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`）——**不要**在运行时用 `set_decorations(true)` 去切：tao 的 `set_style_mask_async` 走 GCD 主队列延迟生效，而随后的 `set_title_bar_style(Overlay)` 读的是当时的旧 mask，最终会丢掉 `FullSizeContentView`、窗口退化成普通标题栏。后端只**探测**不切换（`app/system/window_chrome.rs`，按 `is_decorated()` 判定，配置缺失时回退自绘按钮）。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 的圆角来自 Wayland 合成器（X11 下 frameless 即直角，与 Electron 同），不要用 CSS 模拟。两份窗口配置靠 `scripts/tauri-window-config.test.mjs` 守护不漂移。详见 `docs/window-chrome-design.md`。
+- ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 的原生标题栏在**建窗期**由 `src-tauri/tauri.macos.conf.json` 决定（`decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`）——**不要**在运行时用 `set_decorations(true)` 去切：tao 的 `set_style_mask_async` 走 GCD 主队列延迟生效，而随后的 `set_title_bar_style(Overlay)` 读的是当时的旧 mask，最终会丢掉 `FullSizeContentView`、窗口退化成普通标题栏。后端只**探测**不切换（`src-tauri/src/desktop/system/window_chrome.rs`，按 `is_decorated()` 判定，配置缺失时回退自绘按钮）。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 的圆角来自 Wayland 合成器（X11 下 frameless 即直角，与 Electron 同），不要用 CSS 模拟。两份窗口配置靠 `scripts/tauri-window-config.test.mjs` 守护不漂移。详见 `docs/window-chrome-design.md`。

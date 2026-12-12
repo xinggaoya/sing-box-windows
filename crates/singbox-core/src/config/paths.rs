@@ -7,7 +7,7 @@
 //!
 //! 共享核心不能自己去读桌面端的全局状态（移动端没有那些目录，
 //! 桌面端的目录也随安装位置而变），因此由调用方把**当前运行时**的路径注入进来：
-//! 桌面端用 app crate 的 `default_gen_paths()`（`app::singbox::gen_paths`）构造，移动端按自己的沙盒路径构造。
+//! 桌面端用 `src-tauri/src/desktop/gen_paths.rs` 的 `default_gen_paths()` 构造，移动端按自己的沙盒路径构造。
 
 use std::path::PathBuf;
 

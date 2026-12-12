@@ -1,5 +1,9 @@
 # 竞品对标与改进建议（2026-10）
 
+> **路径注记**：本文记录的 `src-tauri/src/app/...` 已在共享核心重构中迁移
+> （业务逻辑 → `crates/singbox-core/` 与 `src-tauri/src/shared/`；桌面专属 → `src-tauri/src/desktop/`），
+> 见 `docs/mobile-unification-design.md`。
+
 **结论先行**：本项目的**技术底座已达一线水平**（sing-box 1.14.4 原生 gRPC API、事件驱动运行态、schema 驱动配置、CI 全门禁），**不缺架构，缺产品面**。
 
 对照 4 个成熟开源项目 + sing-box 官方桌面客户端后，差距集中在三类：

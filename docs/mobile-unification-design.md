@@ -229,6 +229,24 @@ flowchart TB
 | `state_model.rs` → `utils/proxy_util::DEFAULT_BYPASS_LIST` | 模型层引用了桌面专属模块（系统代理注册表操作）里的常量 | 常量随迁到核心，桌面侧改为从核心引用 |
 | `utils/app_util.rs` 的 `get_work_dir_sync()` | 按操作系统拼路径；Android 会落到兜底分支（缓存目录或 `/tmp`，不可持久化） | 引入 `AppPaths`（数据根 / 配置目录 / 日志目录 / 内核路径），桌面取现值，安卓取应用私有文件目录；旧应用的数据也在那里，这是一次性迁移可行的前提。这一处在子项目②开始时落地，其余 5 处在①完成 |
 
+#### ① 完成后的遗留：`shared/` → `desktop/` 的 18 处依赖（② 的前置解耦点）
+
+①把两端共用的业务代码搬进了 `src-tauri/src/shared/`，但该层**仍引用 `crate::desktop::*`**
+（18 处 / 9 个文件），分三类：
+
+| 类别 | 引用位置 | 性质 |
+| --- | --- | --- |
+| 路径注入 | `desktop::gen_paths` | 桌面按运行时构造；安卓要换成应用私有目录 |
+| 内核进程状态 | `desktop::kernel_service::*`、`desktop::platform::is_process_running` | 桌面是**外置进程**，安卓是**进程内 libbox**，语义不同 |
+| 应用内更新 | `desktop::system::update_service` | 安卓走应用商店，不适用 |
+
+**② 开工前必须解耦**，否则安卓目标会连带编译 `desktop/`（托盘 / 窗口装饰 / 外置内核 / 提权 /
+Windows 平台扫描），与 D10「依赖按平台拆分」冲突。改造方向：抽成 trait，由各平台壳注入实现。
+
+> 注：真正**平台中立**的部分是 `crates/singbox-core`（纯逻辑）与 `crates/singbox-api`
+> （协议层 + 可替换传输层）——这两个 crate 已由**仓库外的独立 crate** 实测可复用。
+> `src-tauri/src/shared/` 带 `tauri`/`sqlx`，只能在**本仓库内**被安卓层复用。
+
 ### D2. `AppConfig` 保持扁平不变，安卓专属设置另设 `MobileConfig`
 
 55 个字段原样保留，桌面专属字段（托盘、自启、系统代理）在安卓上存在但不生效。安卓独有的设置（按应用放行/排除列表等）放进独立的 `MobileConfig`，存 `generic_config` 表并经 ts-rs 导出。这样数据库行、前端 `appConfigSchema.ts`、黄金样本全都不用动。

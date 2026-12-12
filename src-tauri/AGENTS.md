@@ -13,7 +13,6 @@ src-tauri/
 │   ├── desktop/    # 桌面专属层（kernel_service/tray/platform/process/system/utils）
 │   └── constants/  # 应用常量
 
-├── types/generated/ # ts-rs 本地中间产物（gitignore），勿依赖勿修改
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
 ├── tauri.conf.json # 应用窗口/打包配置（基线 decorations:false；macOS 由 tauri.macos.conf.json 切原生 Overlay，bundle 全平台目标）
 ├── resources/kernel/ # pnpm kernel:fetch 下载的内核二进制（不入库）
@@ -32,10 +31,10 @@ src-tauri/
 | 路由 / DNS 规则语义 | `crates/singbox-core/src/config/config_rules.rs` | 生成路径与补丁路径共用的规则定义与对齐（含 `action: resolve`） |
 | 配置生成 / 补丁 | `crates/singbox-core/src/config/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
 | 应用内更新     | `src/desktop/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
-| 平台差异实现   | `src/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
+| 平台差异实现   | `src/desktop/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
 | 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；后端只探测不切换；`get_window_control_mode` 回读结果给前端 |
-| 日志目录 / 写入器   | `src/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
+| 日志目录 / 写入器   | `src/shared/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
 ## CONVENTIONS
 
@@ -53,6 +52,7 @@ src-tauri/
 ## COMMANDS
 
 ```bash
+cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --workspace
 ```
@@ -63,9 +63,9 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 - `Cargo.toml` 配置了激进的 release profile（LTO/codegen-units=1/strip/panic=abort），排障时注意 release 与 dev 行为差异（panic 直接 abort，不可恢复）。
 - **API 协议**：内核交互使用 sing-box 1.14+ 官方 `type: "api"`（gRPC-Web over HTTP/1.1），由 `crates/singbox-api/` 客户端实现；metacubexd 兼容层（`experimental.clash_api`）已彻底移除。
 - **「已安装」与「运行中」是两件事**：状态接口 `kernel_get_status_enhanced_v2` 里的 `version` 取自**运行中**内核的 gRPC `GetVersion`，内核一停就是 `null`；文件层事实走 `installed` / `installed_version` / `install_state`（由 `installation.rs` 给出）。前端**不得**用 `version` 判断「内核是否已安装」——那会把「内核没在跑」误报成「未安装」。
-- **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `crates/singbox-api/` 无需跟版。内核版本号的兜底值在 `core/kernel_service/download.rs`（现为 1.14.4）。
-- **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`core/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
-- **应用更新**不走 tauri-plugin-updater，由 `system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
+- **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `crates/singbox-api/` 无需跟版。内核版本号的兜底值在 `src/desktop/kernel_service/download.rs`（现为 1.14.4）。
+- **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`src/shared/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
+- **应用更新**不走 tauri-plugin-updater，由 `src/desktop/system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
 - 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口基线配置 `decorations: false` 自绘顶栏，**macOS 例外**：由 `tauri.macos.conf.json` 在**建窗期**就用系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影），Windows / Linux 保持无边框自绘。⚠️ 不要在运行时用 `set_decorations` 切换 macOS 窗口样式（GCD 延迟生效会丢 `FullSizeContentView`）。
 - 新增/修改命令后必须同步：`lib.rs` 注册、前端 service、对应层级 AGENTS.md（见根 AGENTS.md 的 DOC SYNC GATE）。
 - **全局 tracing subscriber 只能设置一次**：`log_util::install_direct_subscriber` 在 `lib.rs::run()` 里调用，全局默认只能设置一次；后续任何需要安装 subscriber 的代码都会失败。

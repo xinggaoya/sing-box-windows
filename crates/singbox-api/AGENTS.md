@@ -15,7 +15,7 @@
 | `lib.rs` | 模块出口与公共类型再导出 |
 
 业务语义**不在这一层**：查询代理组、选择节点、自定义规则、路由规则等由
-`app/core/proxy_service/` 负责翻译成前端可用的语义。
+`src-tauri/src/shared/proxy_service/` 负责翻译成前端可用的语义。
 
 ## 传输层抽象（移动端接入点）
 
@@ -82,7 +82,7 @@ gh api "repos/SagerNet/sing-box/contents/daemon/started_service.proto?ref=v1.14.
 
 上游**没有** `GetServices`。服务状态（Tailscale / USB-IP / OpenConnect / OpenVPN）
 只能从上面四条 `Subscribe*Status` 流里读，由
-`app/core/kernel_service/event.rs::run_services_relay` 聚合成一份列表，
+`src-tauri/src/desktop/kernel_service/event.rs::run_services_relay` 聚合成一份列表，
 再以 `services-data` 事件推给前端。前端**不要**再找「查询服务列表」的命令。
 
 ## 状态解析：body trailer 优先于 HTTP 响应头
