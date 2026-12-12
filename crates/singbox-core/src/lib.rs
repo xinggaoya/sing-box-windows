@@ -5,6 +5,7 @@
 //! - [`model`]：应用配置模型（`AppConfig` / `Subscription` / 自定义规则等）与实体模型。
 //! - [`tun_profile`]：TUN 适配器的参数归一化与 inbound 渲染。
 //! - [`config`]：sing-box 配置的**生成 / 补丁 / 校验前置**逻辑（不含内核进程调用）。
+//! - [`subscription`]：订阅内容解析（sing-box JSON / Clash YAML / URI 列表 / base64）。
 //!
 //! ## 这个 crate 不装什么（硬约束）
 //!
@@ -16,4 +17,5 @@
 
 pub mod config;
 pub mod model;
+pub mod subscription;
 pub mod tun_profile;

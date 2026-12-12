@@ -1,7 +1,13 @@
 pub mod auto_update;
 pub mod helpers;
 pub mod mode;
-mod parser;
+// 解析器已迁入共享核心（`singbox_core::subscription::parser`），这里转出，
+// 使既有调用方 `crate::app::network::subscription_service::parser::…` 无需改动。
+pub use singbox_core::subscription::parser;
+
+#[cfg(test)]
+#[path = "subscription_service/parser_kernel_check.tests.rs"]
+mod parser_kernel_check;
 
 use crate::app::constants::{messages, paths};
 use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
