@@ -1,4 +1,4 @@
-use crate::app::log as log_constants;
+use crate::constants::common::log as log_constants;
 use crate::shared::utils::app_util::get_work_dir_sync;
 use std::io;
 use std::path::{Path, PathBuf};

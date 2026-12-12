@@ -5,20 +5,20 @@ use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
 
-pub mod app;
+// 桌面与安卓共用层（子项目②起安卓端直接引用）
 pub mod shared;
-// 实体模型已迁移到 `singbox-core`；这里只做再导出，
-// 保证既有的 `crate::entity::*` 路径不变，调用方无需修改 import。
-pub use singbox_core::model::entity;
-pub mod platform;
-pub mod process;
-pub mod utils;
+// 桌面专属层
+pub mod desktop;
+// 应用常量（两端共用）
+pub mod constants;
+// sing-box 1.14+ 官方 gRPC API 客户端（独立 crate `singbox-api`）
+pub use singbox_api;
 
 #[derive(Debug, Clone, Copy)]
 struct StartupLaunchContext {
     should_start_hidden: bool,
     should_start_lightweight: bool,
-    close_behavior: crate::app::tray::TrayCloseBehavior,
+    close_behavior: crate::desktop::tray::TrayCloseBehavior,
 }
 
 fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> StartupLaunchContext {
@@ -31,14 +31,14 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> Sta
             app.handle(),
         );
     let close_behavior =
-        crate::app::tray::TrayCloseBehavior::from_raw(&startup_preferences.tray_close_behavior);
+        crate::desktop::tray::TrayCloseBehavior::from_raw(&startup_preferences.tray_close_behavior);
     let should_start_hidden =
         launched_via_autostart && startup_preferences.auto_hide_to_tray_on_autostart;
 
     StartupLaunchContext {
         should_start_hidden,
         should_start_lightweight: should_start_hidden
-            && close_behavior == crate::app::tray::TrayCloseBehavior::Lightweight,
+            && close_behavior == crate::desktop::tray::TrayCloseBehavior::Lightweight,
         close_behavior,
     }
 }
@@ -64,7 +64,7 @@ pub fn run() {
 
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                if let Err(err) = crate::app::tray::close_main_window(window.app_handle()) {
+                if let Err(err) = crate::desktop::tray::close_main_window(window.app_handle()) {
                     tracing::warn!("拦截主窗口关闭事件失败: {}", err);
                 }
             }
@@ -94,10 +94,10 @@ pub fn run() {
             let chrome_mode = app
                 .get_webview_window("main")
                 .map(|window| {
-                    crate::app::system::window_chrome::detect_window_control_mode(&window)
+                    crate::desktop::system::window_chrome::detect_window_control_mode(&window)
                 })
-                .unwrap_or(crate::app::system::window_chrome::WindowControlMode::Custom);
-            app.manage(crate::app::system::window_chrome::WindowChromeState { mode: chrome_mode });
+                .unwrap_or(crate::desktop::system::window_chrome::WindowControlMode::Custom);
+            app.manage(crate::desktop::system::window_chrome::WindowChromeState { mode: chrome_mode });
 
             // 调试桥必须在 setup 钩子里启动：`App<Wry>::invoke_key()`（合成 IPC 消息的必备
             // 参数）只在桌面运行时的 `App` 上公开，且此时窗口/webview 已创建完毕。
@@ -111,7 +111,7 @@ pub fn run() {
             //     )?;
             // }
             let startup_context = resolve_startup_launch_context(app);
-            crate::app::tray::apply_startup_preferences(
+            crate::desktop::tray::apply_startup_preferences(
                 startup_context.close_behavior,
                 !startup_context.should_start_hidden,
             );
@@ -126,7 +126,7 @@ pub fn run() {
                 }
             }
 
-            if let Err(err) = crate::app::tray::init_tray(app.handle()) {
+            if let Err(err) = crate::desktop::tray::init_tray(app.handle()) {
                 tracing::error!("初始化托盘失败: {}", err);
             }
 
@@ -185,7 +185,7 @@ pub fn run() {
                 }
 
                 // 启动时清理可能残留的内核进程，避免复用非本程序启动的内核实例。
-                if let Err(e) = crate::process::manager::ProcessManager::new()
+                if let Err(e) = crate::desktop::process::manager::ProcessManager::new()
                     .kill_existing_processes(Some(&app_handle))
                     .await
                 {
@@ -203,7 +203,7 @@ pub fn run() {
                 .await;
 
                 // 后端启动后立即尝试自动管理内核（尊重 auto_start_kernel 设置）
-                crate::app::core::kernel_auto_manage::auto_manage_with_saved_config(
+                crate::desktop::kernel_auto_manage::auto_manage_with_saved_config(
                     &app_handle,
                     false,
                     "app-start",
@@ -211,7 +211,7 @@ pub fn run() {
                 .await;
 
                 if let Err(err) =
-                    crate::app::tray::refresh_runtime_state_from_backend(&app_handle, true).await
+                    crate::desktop::tray::refresh_runtime_state_from_backend(&app_handle, true).await
                 {
                     tracing::warn!("启动阶段刷新托盘运行态失败: {}", err);
                 }
@@ -226,11 +226,11 @@ pub fn run() {
 
                 if should_start_lightweight {
                     if let Err(err) =
-                        crate::app::tray::enter_startup_background_mode(&app_handle, true)
+                        crate::desktop::tray::enter_startup_background_mode(&app_handle, true)
                     {
                         tracing::warn!("开机自启轻量模式进入失败: {}", err);
                     } else if let Err(err) =
-                        crate::app::tray::refresh_runtime_state_from_backend(&app_handle, true)
+                        crate::desktop::tray::refresh_runtime_state_from_backend(&app_handle, true)
                             .await
                     {
                         tracing::warn!("轻量模式启动后刷新托盘失败: {}", err);
@@ -258,22 +258,22 @@ pub fn run() {
             crate::shared::storage::enhanced_storage_service::db_save_active_subscription_index,
             // Core - Kernel service commands (legacy)
             // Core - Kernel service commands (legacy)
-            crate::app::core::kernel_service::download::download_kernel,
-            crate::app::core::kernel_service::import::pick_kernel_import_file,
-            crate::app::core::kernel_service::import::import_kernel_executable,
-            crate::app::core::kernel_service::versioning::get_latest_kernel_version_cmd,
-            crate::app::core::kernel_service::versioning::get_kernel_releases_cmd,
-            crate::app::core::kernel_service::versioning::check_kernel_version,
-            crate::app::core::kernel_service::installation::get_kernel_installation,
-            crate::app::core::kernel_service::status::is_kernel_running,
-            crate::app::core::kernel_service::status::get_system_uptime,
+            crate::desktop::kernel_service::download::download_kernel,
+            crate::desktop::kernel_service::import::pick_kernel_import_file,
+            crate::desktop::kernel_service::import::import_kernel_executable,
+            crate::desktop::kernel_service::versioning::get_latest_kernel_version_cmd,
+            crate::desktop::kernel_service::versioning::get_kernel_releases_cmd,
+            crate::desktop::kernel_service::versioning::check_kernel_version,
+            crate::desktop::kernel_service::installation::get_kernel_installation,
+            crate::desktop::kernel_service::status::is_kernel_running,
+            crate::desktop::kernel_service::status::get_system_uptime,
             // Core - Kernel service commands (enhanced)
-            crate::app::core::kernel_service::runtime::kernel_start_enhanced,
-            crate::app::core::kernel_service::runtime::kernel_stop_enhanced,
-            crate::app::core::kernel_service::runtime::kernel_restart_fast,
-            crate::app::core::kernel_service::status::kernel_check_health,
-            crate::app::core::kernel_auto_manage::kernel_auto_manage,
-            crate::app::core::kernel_service::runtime::apply_proxy_settings,
+            crate::desktop::kernel_service::runtime::kernel_start_enhanced,
+            crate::desktop::kernel_service::runtime::kernel_stop_enhanced,
+            crate::desktop::kernel_service::runtime::kernel_restart_fast,
+            crate::desktop::kernel_service::status::kernel_check_health,
+            crate::desktop::kernel_auto_manage::kernel_auto_manage,
+            crate::desktop::kernel_service::runtime::apply_proxy_settings,
             // Core - gRPC API 交互（sing-box 1.14+ 官方 type: api）
             crate::shared::proxy_service::grpc_bridge::get_kernel_version,
             crate::shared::proxy_service::status::kernel_get_status_enhanced_v2,
@@ -301,31 +301,31 @@ pub fn run() {
             crate::shared::subscription::subscription_service::toggle_proxy_mode,
             crate::shared::subscription::subscription_service::get_current_proxy_mode,
             // System - System service commands
-            crate::app::system::system_service::check_admin,
-            crate::app::system::window_chrome::get_window_control_mode,
-            crate::app::system::system_service::restart_as_admin,
-            crate::app::system::system_service::check_network_connectivity,
-            crate::app::system::system_service::wait_for_network_ready,
-            crate::app::system::system_service::open_devtools,
+            crate::desktop::system::system_service::check_admin,
+            crate::desktop::system::window_chrome::get_window_control_mode,
+            crate::desktop::system::system_service::restart_as_admin,
+            crate::desktop::system::system_service::check_network_connectivity,
+            crate::desktop::system::system_service::wait_for_network_ready,
+            crate::desktop::system::system_service::open_devtools,
             crate::shared::system::backup_service::backup_export_snapshot,
             crate::shared::system::backup_service::backup_import_snapshot,
             // System - Sudo service commands (Linux/macOS TUN 提权)
-            crate::app::system::sudo_service::sudo_password_status,
-            crate::app::system::sudo_service::sudo_set_password,
-            crate::app::system::sudo_service::sudo_clear_password,
+            crate::desktop::system::sudo_service::sudo_password_status,
+            crate::desktop::system::sudo_service::sudo_set_password,
+            crate::desktop::system::sudo_service::sudo_clear_password,
             // System - Update service commands
-            crate::app::system::update_service::check_update,
-            crate::app::system::update_service::download_update,
-            crate::app::system::update_service::download_and_install_update,
-            crate::app::system::update_service::get_platform_info,
-            crate::app::system::update_service::get_detailed_platform_info,
+            crate::desktop::system::update_service::check_update,
+            crate::desktop::system::update_service::download_update,
+            crate::desktop::system::update_service::download_and_install_update,
+            crate::desktop::system::update_service::get_platform_info,
+            crate::desktop::system::update_service::get_detailed_platform_info,
             // System - Config service commands
             crate::shared::system::config_service::update_singbox_ports,
             // Core - Proxy service commands（inbound 写入 + 自定义规则）
-            crate::app::core::proxy_service::inbound_writer::set_system_proxy,
-            crate::app::core::proxy_service::inbound_writer::set_manual_proxy,
-            crate::app::core::proxy_service::inbound_writer::set_tun_proxy,
-            crate::app::core::proxy_service::inbound_writer::toggle_ip_version,
+            crate::desktop::inbound_writer::set_system_proxy,
+            crate::desktop::inbound_writer::set_manual_proxy,
+            crate::desktop::inbound_writer::set_tun_proxy,
+            crate::desktop::inbound_writer::toggle_ip_version,
             crate::shared::proxy_service::grpc_bridge::get_api_token,
             // 自定义规则 CRUD（issue #62）
             crate::shared::proxy_service::custom_rule_crud::list_custom_rules,
@@ -336,20 +336,20 @@ pub fn run() {
             // 运行时路由规则（读活动配置文件的 route.rules；内核 gRPC 无 GetRules）
             crate::shared::proxy_service::route_rule_reader::get_route_rules,
             // Tray commands
-            crate::app::tray::commands::tray_sync_state,
-            crate::app::tray::commands::tray_set_last_visible_route,
-            crate::app::tray::commands::tray_show_main_window,
-            crate::app::tray::commands::tray_hide_main_window,
-            crate::app::tray::commands::tray_close_main_window,
-            crate::app::tray::commands::tray_consume_pending_restore_route,
-            crate::app::tray::commands::tray_consume_pending_proxy_toggle,
-            crate::app::tray::commands::tray_request_app_exit,
+            crate::desktop::tray::commands::tray_sync_state,
+            crate::desktop::tray::commands::tray_set_last_visible_route,
+            crate::desktop::tray::commands::tray_show_main_window,
+            crate::desktop::tray::commands::tray_hide_main_window,
+            crate::desktop::tray::commands::tray_close_main_window,
+            crate::desktop::tray::commands::tray_consume_pending_restore_route,
+            crate::desktop::tray::commands::tray_consume_pending_proxy_toggle,
+            crate::desktop::tray::commands::tray_request_app_exit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_, event| {
             if let RunEvent::ExitRequested { api, .. } = event {
-                if crate::app::tray::should_prevent_exit() {
+                if crate::desktop::tray::should_prevent_exit() {
                     tracing::info!("主窗口已销毁，保留托盘与后台任务，阻止应用退出");
                     api.prevent_exit();
                 }
@@ -359,7 +359,7 @@ pub fn run() {
 
 #[allow(dead_code)]
 fn show_window(app: &AppHandle) {
-    if let Err(err) = crate::app::tray::show_main_window(app, true) {
+    if let Err(err) = crate::desktop::tray::show_main_window(app, true) {
         tracing::warn!("通过托盘服务恢复窗口失败，回退为旧逻辑: {}", err);
         let windows = app.webview_windows();
         if let Some(window) = windows.values().next() {

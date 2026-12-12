@@ -13,10 +13,10 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
-use crate::app::singbox::config_generator::remote_rule_set_sources;
-use crate::app::singbox::config_intent::ConfigIntent;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::utils::http_client;
+use singbox_core::config::config_generator::remote_rule_set_sources;
+use singbox_core::config::config_intent::ConfigIntent;
 
 static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
 

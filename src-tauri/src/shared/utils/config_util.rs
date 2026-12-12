@@ -1,4 +1,4 @@
-use crate::app::constants::messages;
+use crate::constants::messages;
 use serde::ser::Error;
 use serde::Deserialize;
 use serde_json::{json, Result, Value};

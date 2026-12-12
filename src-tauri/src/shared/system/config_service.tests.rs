@@ -1,6 +1,6 @@
 use super::*;
-use crate::app::singbox::common::ensure_kernel_log_output;
 use serde_json::json;
+use singbox_core::config::common::ensure_kernel_log_output;
 
 fn outside_config_path(file_name: &str) -> String {
     #[cfg(target_os = "windows")]

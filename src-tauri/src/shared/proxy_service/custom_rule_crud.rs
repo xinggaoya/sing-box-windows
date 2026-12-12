@@ -5,13 +5,13 @@
 //! 本程序生成的配置；内核默认规则的启停走 gRPC（运行时、不持久化）。
 //! 两者在 UI 与代码里必须明确区分。
 
-use crate::app::singbox::common::normalize_default_outbound;
-use crate::app::singbox::config_generator::inject_custom_rules;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, get_enhanced_storage, EnhancedStorageService,
 };
 use chrono::Utc;
 use serde_json::Value;
+use singbox_core::config::common::normalize_default_outbound;
+use singbox_core::config::config_generator::inject_custom_rules;
 use singbox_core::model::custom_rule::{
     CustomRule, CustomRuleAction, CustomRuleMatchType, STORAGE_KEY,
 };

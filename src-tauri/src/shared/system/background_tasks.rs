@@ -5,8 +5,8 @@ use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::OnceCell;
 use tracing::{error, info, warn};
 
-use crate::app::core::kernel_service::status::kernel_check_health_ref;
-use crate::app::system::update_service::{check_update, UpdateInfo};
+use crate::desktop::kernel_service::status::kernel_check_health_ref;
+use crate::desktop::system::update_service::{check_update, UpdateInfo};
 use crate::shared::storage::enhanced_storage_service::EnhancedStorageService;
 
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60); // 4h

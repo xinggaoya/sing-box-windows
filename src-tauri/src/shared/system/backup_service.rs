@@ -1,5 +1,5 @@
-use crate::app::constants::paths;
-use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
+use crate::constants::paths;
+use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
 use rfd::FileDialog;

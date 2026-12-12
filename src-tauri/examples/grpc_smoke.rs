@@ -7,9 +7,7 @@
 //! 运行：
 //!   `cargo run --example grpc_smoke`
 
-use app_lib::app::singbox_api::{
-    ApiClientConfig, ApiClientHandle, ClashModeStatus, Groups, LogLevel,
-};
+use app_lib::singbox_api::{ApiClientConfig, ApiClientHandle, ClashModeStatus, Groups, LogLevel};
 use std::time::Duration;
 
 #[tokio::main(flavor = "current_thread")]

@@ -1,13 +1,13 @@
-use crate::app::constants::paths;
-use crate::app::singbox::common::{
-    ensure_kernel_log_output, PRIVATE_IP_CIDRS, RS_GEOIP_PRIVATE, RS_GEOSITE_PRIVATE, TAG_DIRECT,
-};
-use crate::app::singbox::config_generator;
-use crate::app::singbox::gen_paths::default_gen_paths;
+use crate::constants::paths;
+use crate::desktop::gen_paths::default_gen_paths;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use serde_json::json;
 use serde_json::Map;
 use serde_json::Value;
+use singbox_core::config::common::{
+    ensure_kernel_log_output, PRIVATE_IP_CIDRS, RS_GEOIP_PRIVATE, RS_GEOSITE_PRIVATE, TAG_DIRECT,
+};
+use singbox_core::config::config_generator;
 use singbox_core::model::state_model::AppConfig;
 use std::error::Error;
 use std::fs;

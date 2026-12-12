@@ -3,8 +3,8 @@
 //! 把 20 余条前端命令映射到 sing-box 官方 gRPC 方法。所有命令都需要先拿到
 //! [`ApiClientHandle`]（按 db 中的 `api_port` 组装），因此统一经 [`make_handle_async`]。
 
-use crate::app::singbox_api::{ApiClientConfig, ApiClientHandle, Groups};
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::singbox_api::{ApiClientConfig, ApiClientHandle, Groups};
 use tauri::AppHandle;
 
 /// 异步获取 gRPC 客户端句柄
@@ -91,7 +91,7 @@ pub async fn close_connection(app_handle: AppHandle, id: String) -> Result<(), S
 #[tauri::command]
 pub async fn get_clash_mode_status(
     app_handle: AppHandle,
-) -> Result<crate::app::singbox_api::ClashModeStatus, String> {
+) -> Result<crate::singbox_api::ClashModeStatus, String> {
     let (handle, _) = make_handle_async(app_handle).await?;
     handle
         .get_clash_mode_status()
@@ -153,7 +153,7 @@ pub async fn get_started_at(app_handle: AppHandle) -> Result<i64, String> {
 #[tauri::command]
 pub async fn get_outbounds(
     app_handle: AppHandle,
-) -> Result<crate::app::singbox_api::OutboundList, String> {
+) -> Result<crate::singbox_api::OutboundList, String> {
     let (handle, _) = make_handle_async(app_handle).await?;
     handle
         .get_outbounds()
@@ -166,7 +166,7 @@ pub async fn get_outbounds(
 #[tauri::command]
 pub async fn get_deprecated_warnings(
     app_handle: AppHandle,
-) -> Result<crate::app::singbox_api::DeprecatedWarnings, String> {
+) -> Result<crate::singbox_api::DeprecatedWarnings, String> {
     let (handle, _) = make_handle_async(app_handle).await?;
     handle
         .get_deprecated_warnings()
@@ -180,7 +180,7 @@ pub async fn get_deprecated_warnings(
 #[tauri::command]
 pub async fn probe_service_status(
     app_handle: AppHandle,
-) -> Result<crate::app::singbox_api::ServiceStatusSnapshot, String> {
+) -> Result<crate::singbox_api::ServiceStatusSnapshot, String> {
     let (handle, _) = make_handle_async(app_handle).await?;
     handle
         .probe_service_status()

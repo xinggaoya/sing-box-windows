@@ -1,21 +1,14 @@
 pub mod auto_update;
 pub mod helpers;
 pub mod mode;
-// 解析器已迁入共享核心（`singbox_core::subscription::parser`），这里转出，
-// 使既有调用方 `crate::shared::subscription::subscription_service::parser::…` 无需改动。
-pub use singbox_core::subscription::parser;
-
 #[cfg(test)]
 #[path = "subscription_service/parser_kernel_check.tests.rs"]
 mod parser_kernel_check;
 
-use crate::app::constants::{messages, paths};
-use crate::app::core::kernel_auto_manage::auto_manage_with_saved_config;
-use crate::app::core::proxy_service::inbound_writer::apply_proxy_runtime_state;
-use crate::app::singbox::config_generator;
-use crate::app::singbox::gen_paths::default_gen_paths;
-use crate::app::singbox::ownership::{self, Ownership};
-use crate::app::singbox::settings_patch::apply_port_settings_only;
+use crate::constants::{messages, paths};
+use crate::desktop::gen_paths::default_gen_paths;
+use crate::desktop::inbound_writer::apply_proxy_runtime_state;
+use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::shared::config_validator::{self, ValidationOutcome};
 use crate::shared::proxy_service::custom_rule_crud::{
     reapply_custom_rules, reapply_custom_rules_to,
@@ -28,11 +21,16 @@ use crate::shared::utils::file_util::backup_existing_config;
 use crate::shared::utils::http_client;
 use base64::{engine::general_purpose, Engine as _};
 use helpers::{resolve_target_config_path, runtime_state_from_config};
-use parser::{collect_unconvertible_clash_proxy_types, extract_nodes_from_subscription};
 use reqwest::header::{HeaderMap, USER_AGENT};
 use serde::Serialize;
 use serde_json::Value;
+use singbox_core::config::config_generator;
+use singbox_core::config::ownership::{self, Ownership};
+use singbox_core::config::settings_patch::apply_port_settings_only;
 use singbox_core::model::state_model::AppConfig;
+use singbox_core::subscription::parser::{
+    collect_unconvertible_clash_proxy_types, extract_nodes_from_subscription,
+};
 use std::collections::HashSet;
 use std::error::Error;
 use std::path::{Path, PathBuf};

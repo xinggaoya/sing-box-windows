@@ -1,4 +1,4 @@
-use crate::app::constants::messages;
+use crate::constants::messages;
 use crate::shared::utils::http_client;
 use futures::StreamExt;
 use std::fs::File;

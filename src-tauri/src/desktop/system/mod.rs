@@ -1,0 +1,7 @@
+//! 桌面专属的系统服务：提权、系统代理、窗口装饰、应用内更新。
+
+pub mod elevation;
+pub mod sudo_service;
+pub mod system_service;
+pub mod update_service;
+pub mod window_chrome;

@@ -15,7 +15,7 @@
 //!    让订阅写入本身就能校验，不依赖内核启动流程。
 //! 2. 写入流程是：写 `.tmp` → `validate_singbox_config(tmp)` → 原子 rename 到目标。
 
-use crate::app::constants::paths;
+use crate::constants::paths;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -77,7 +77,7 @@ pub fn validate_singbox_config(config_path: &Path) -> Result<ValidationOutcome, 
 
     // Windows 下隐藏黑窗
     #[cfg(target_os = "windows")]
-    crate::platform::configure_std_command(&mut cmd);
+    crate::desktop::platform::configure_std_command(&mut cmd);
 
     let output = match run_with_timeout(cmd, SINGBOX_CHECK_TIMEOUT) {
         Ok(output) => output,

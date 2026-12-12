@@ -1,4 +1,4 @@
-use crate::app::constants::messages;
+use crate::constants::messages;
 use std::path::PathBuf;
 use tracing::error;
 

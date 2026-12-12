@@ -146,7 +146,7 @@ use super::{
     normalize_app_config_for_persistence, read_config_value, resolve_patch_mode_for_subscription,
     resolve_patch_mode_with_hint, sync_settings_to_config_file, ConfigPatchMode,
 };
-use crate::app::singbox::ownership::Ownership;
+use singbox_core::config::ownership::Ownership;
 use singbox_core::model::state_model::Subscription;
 
 fn build_subscription(use_original_config: bool) -> Subscription {
