@@ -6,7 +6,7 @@ authors = ["XingGao"]
 license = "MIT"
 repository = "https://github.com/xinggaoya/sing-box-windows"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
@@ -15,7 +15,7 @@ name = "app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.5", features = [] }
+tauri-build = { version = "2.8", features = [] }
 
 [features]
 default = []
@@ -38,7 +38,7 @@ semver = "1.0"
 serde_yaml = "0.9"
 
 # Tauri 2.0 最新版本
-tauri = { version = "2.10.2", features = ["tray-icon", "unstable", "devtools"] }
+tauri = { version = "2.13", features = ["tray-icon", "unstable", "devtools"] }
 reqwest = { version = "0.12", features = ["json", "stream", "native-tls-vendored"] }
 dirs = "5.0.1"
 tokio = { version = "1.48", features = ["full"] }
@@ -64,7 +64,7 @@ chrono = { version = "0.4.42", features = ["serde"] }
 # 自定义规则的 id 用真正的 UUID v4（随机数），不用时间戳 —— 同毫秒并发新增会撞 id。
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2.0"
-tauri-plugin-os = "2.3"
+tauri-plugin-os = "2.4"
 rfd = "0.15"
 aes-gcm = "0.10"
 rand = "0.8"
@@ -80,11 +80,11 @@ windows = { version = "0.61", features = [
 ] }
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
-tauri-plugin-autostart = "2.3"
-tauri-plugin-opener = "2.5"
-tauri-plugin-single-instance = "2.3"
-tauri-plugin-window-state = "2.3"
-tauri-plugin-websocket = "2.3"
+tauri-plugin-autostart = "2.7"
+tauri-plugin-opener = "2.7"
+tauri-plugin-single-instance = "2.5"
+tauri-plugin-window-state = "2.5"
+tauri-plugin-websocket = "2.5"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["user"] }

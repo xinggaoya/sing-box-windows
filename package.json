@@ -30,12 +30,12 @@
     "test:country-codes": "node scripts/gen-country-codes.mjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.11.1",
-    "@tauri-apps/plugin-autostart": "^2.5.0",
-    "@tauri-apps/plugin-opener": "^2.5.4",
-    "@tauri-apps/plugin-updater": "^2.10.1",
-    "@tauri-apps/plugin-websocket": "~2.4.2",
-    "@tauri-apps/plugin-window-state": "^2.4.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-autostart": "^2.7.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "@tauri-apps/plugin-websocket": "^2.5.1",
+    "@tauri-apps/plugin-window-state": "^2.5.1",
     "@vicons/ionicons5": "^0.13.0",
     "@vueuse/core": "^14.4.0",
     "flag-icons": "^7.5.0",
@@ -46,7 +46,7 @@
     "vue-router": "^5.2.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.11.4",
+    "@tauri-apps/cli": "^2.13.0",
     "@tsconfig/node20": "^20.1.9",
     "@types/node": "^24.0.0",
     "@vitejs/plugin-vue": "^6.0.8",
