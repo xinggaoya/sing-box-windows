@@ -235,11 +235,13 @@ fn generate_base_config_with_paths_writes_log_output_and_initial_path() {
   - `src/lib.rs`：`pub use singbox_core::model::entity;` 替代 `pub mod entity;`
   - `src-tauri/Cargo.toml`：`singbox-core = { path = "../crates/singbox-core" }`
 
-- [ ] **Step 5: 修正 ts-rs 导出路径**：被移动文件里的 `export_to = "../src/types/generated/X.ts"` 全部改为 `"../../src/types/generated/X.ts"`。在 `src/types/generated/grpc-types.test.ts` 里把断言改为：`crates/` 下所有 `.rs` 的 `export_to` 都以 `../../src/types/generated/` 开头。
+- [ ] **Step 5: 修正 ts-rs 导出路径**：被移动文件里的 `export_to = "../src/types/generated/X.ts"` 全部改为 `"../../../src/types/generated/X.ts"`。**注意：ts-rs 的相对基准是 `<包根>/bindings/`，不是包根**——核心 crate 在 `crates/singbox-core/`，到仓库根要退三層（`../../../`）。写成 `../../` 会落到野目录 `crates/src/types/generated/`。在 `src/types/generated/grpc-types.test.ts` 里把断言改为：`crates/` 下所有 `.rs` 的 `export_to` 都以 `../../../src/types/generated/` 开头。
 
 - [ ] **Step 6: 重新生成类型并比对**：`cargo test --manifest-path src-tauri/Cargo.toml --workspace ts_rs`，然后 `git status src/types/generated` 必须为空（生成文件逐字节不变）。
 
-- [ ] **Step 7: 跑全部门禁 + 黄金样本**：`cargo test --manifest-path src-tauri/Cargo.toml --workspace config_golden` → PASS，无 bless。
+- [ ] **Step 7: 跑全部门禁 + 黄金样本**：`cargo test --manifest-path Cargo.toml --workspace config_golden` → PASS，无 bless。
+
+> ⚠️ 假门禁提醒：黄金测试的模块名若不含 `config_golden`（原为 `golden_tests`），`cargo test config_golden` 会匹配到 **0 个测试** 并假性通过。改完必须确认输出里有 `3 passed`，而不是只看退出码。
 
 - [ ] **Step 8: Commit**（两个提交：先 `git mv` + 垫片 + 路径修正，再 `GenPaths` 接缝与测试）`refactor(core): 抽出 singbox-core（模型 / TUN profile / 配置生成）`
 
