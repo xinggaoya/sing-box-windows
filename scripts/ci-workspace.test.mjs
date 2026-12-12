@@ -157,11 +157,20 @@ function assertNoWeakening(command) {
 
 /**
  * 取 cargo 步骤所在的 YAML 片段，检查有没有 `continue-on-error: true`。
+ *
+ * ⚠️ 逐行扫描并跳过注释行——本仓库 ci.yml 的注释密度很高，
+ * 写一句「这里不要加 continue-on-error: true」的说明不应该把 CI 卡红。
  */
 function hasContinueOnError(text) {
   // 大小写不敏感 + 识别 `${{ … }}` 表达式：
   // YAML 的 `True` / `TRUE` 与 GitHub 的 `${{ true }}` 都是合法写法。
-  return /continue-on-error:\s*(\$\{\{.*\}\}?|true)/i.test(text)
+  const pattern = /continue-on-error:\s*(\$\{\{.*\}\}?|true)/i
+  return text.split('\n').some((line) => {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('#')) return false
+    // 剥掉行尾注释后再找（`- name: xxx  # 别加 continue-on-error: true` 不该算）
+    return pattern.test(stripShellComment(trimmed))
+  })
 }
 
 /**
@@ -177,7 +186,9 @@ function hasConditionalSkip(text) {
   return text.split('\n').some((line) => {
     const trimmed = line.trim()
     if (trimmed.startsWith('#')) return false
-    return /(^|\s)if\s*:/.test(trimmed)
+    // 去掉行尾注释后再找 `if:`（`- name: xxx  # 这里不要加 if: 条件` 不该算）
+    const withoutComment = stripShellComment(trimmed)
+    return /(^|\s)if\s*:/.test(withoutComment)
   })
 }
 
@@ -197,7 +208,7 @@ test('cargo 门禁必须作用于整个 workspace', () => {
   for (const raw of clippy) {
     const command = stripShellComment(raw)
     assert.ok(
-      /(^|\s)--workspace(\s|$)/.test(command),
+      /(^|\s)--workspace(\s|$|"|\)|'|")/.test(command),
       `cargo clippy 必须带 --workspace，否则共享核心 crate 的 lint 不会跑：${command}`,
     )
     assert.ok(
@@ -212,7 +223,7 @@ test('cargo 门禁必须作用于整个 workspace', () => {
   for (const raw of tests) {
     const command = stripShellComment(raw)
     assert.ok(
-      /(^|\s)--workspace(\s|$)/.test(command),
+      /(^|\s)--workspace(\s|$|"|\)|'|")/.test(command),
       `cargo test 必须带 --workspace，否则共享核心 crate 的测试（含黄金样本守护）不会跑：${command}`,
     )
     assertNoWeakening(command)
@@ -223,7 +234,7 @@ test('cargo 门禁必须作用于整个 workspace', () => {
   for (const raw of fmt) {
     const command = stripShellComment(raw)
     assert.ok(
-      /(^|\s)--all(\s|$)/.test(command),
+      /(^|\s)--all(\s|$|"|\)|'|")/.test(command),
       `cargo fmt 必须带 --all，否则 workspace 其他成员的格式不检查：${command}`,
     )
     assert.ok(
@@ -240,6 +251,32 @@ test('cargo 门禁必须作用于整个 workspace', () => {
     !hasConditionalSkip(ci),
     'ci.yml 里不应出现 `if:` 条件——`if: false` / job 级 `if: github.event_name == ...` ' +
       '会让 cargo 步骤（或整个 job）不执行，而 CI 仍然全绿',
+  )
+})
+
+/**
+ * 结果验证层本身必须存在。
+ *
+ * `scripts/verify-core-tests.mjs` 是「不看配置、直接验证共享核心的测试真的跑了」
+ * 的最后一道防线。它要是被从 CI 里删掉、或从 npm scripts 里摘掉，
+ * 整个结果验证层就静默消失——而本文件只能看见 CI 的配置，看不见「少了一层」。
+ *
+ * 所以这里显式守住它的两个落点。
+ */
+test('共享核心的结果验证层必须挂上', () => {
+  const ci = readText(CI_FILE)
+  const commands = collectRunCommands(ci)
+  assert.ok(
+    commands.some((command) => command.includes('scripts/verify-core-tests.mjs')),
+    'ci.yml 里必须有一个 step 运行 `node scripts/verify-core-tests.mjs`——' +
+      '它是「共享核心的测试真的跑了」的结果层面守护，删掉后 CI 会在核心测试没跑时仍然全绿',
+  )
+
+  const packageJson = JSON.parse(readText(resolve(ROOT, 'package.json')))
+  const testScripts = packageJson.scripts?.['test:scripts'] || ''
+  assert.ok(
+    testScripts.includes('scripts/verify-core-tests.test.mjs'),
+    `package.json 的 test:scripts 必须包含 scripts/verify-core-tests.test.mjs（当前：${testScripts}）`,
   )
 })
 

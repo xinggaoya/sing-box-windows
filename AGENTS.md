@@ -18,6 +18,7 @@
 │   ├── singbox-core/    # 纯逻辑：模型 / TUN profile / 配置生成 / 订阅解析（禁 tauri、sqlx）
 │   └── singbox-api/     # gRPC 协议层：daemon 协议编解码 + 可替换传输层（GrpcTransport trait）
 ├── scripts/             # 内核下载 fetch-kernel、tauri wrapper、目标矩阵、i18n 校验、国家码生成
+│                       # + 门禁守护（tauri-commands 命令名基线 / ci-workspace CI 配置 / verify-core-tests 共享核心结果）
 ├── src-tauri/           # Rust 后端 + Tauri 打包
 │   └── src/
 │       ├── shared/          # 桌面与安卓共用层（storage/subscription/proxy_service/system/utils）
@@ -153,9 +154,11 @@ pnpm format:check
 pnpm test:i18n
 pnpm test
 pnpm test:kernel-targets
+pnpm test:scripts
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --workspace
+node scripts/verify-core-tests.mjs   # 确认共享核心的测试真的跑了（CI 里的独立 step）
 
 # 构建（全部经 scripts/tauri-wrapper.mjs 包装）
 pnpm tauri build
@@ -173,6 +176,7 @@ pnpm tauri build:linux:rpm
 ## NOTES
 
 - 测试：后端 402 项（`cargo test --manifest-path src-tauri/Cargo.toml --workspace`，含共享核心的用例），前端 240 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
+- ⚠️ **共享核心的测试必须真的跑到**：`src-tauri` 是 workspace 的默认成员，cargo 命令一旦漏了 `--workspace`（或被加了 `--exclude` / `--doc` 等），共享核心的 171 个用例（含 3 个配置黄金样本守护）就一次都不跑，而 CI 仍然是绿的。两道防线：`scripts/ci-workspace.test.mjs` 守 CI **配置**（cargo 命令带 `--workspace`、`pull_request.paths` 覆盖 `crates/**`、不得有 `if:` / `continue-on-error`），`scripts/verify-core-tests.mjs` 守**结果**（独立跑一次 `cargo test -p singbox-core`，断言用例数 ≥ 171、failed = 0、ignored = 0）。改 CI 或 npm scripts 时两个都要同步。
 - **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内嵌内核版本 1.14.4**（上游 2026-10-24 发布的最新稳定版；仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取。**下载策略是「默认取最新稳定版」而非钉死版本**——钉版本需改 `scripts/fetch-kernel.mjs` 的默认解析或构建参数）。已逐文件 diff 上游 `v1.14.0...v1.14.4`（174 commits）确认：**gRPC API 协议层零变更**（`daemon/*.proto` 与 `service/api/web_bridge.go` 逐字节相同，`APIVersion` 仍为 4），手写 protobuf 与 gRPC-Web 客户端**不需要跟版**；配置 schema 变更均为内部 marshal 细节。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制）而不是只看 changelog。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `crates/singbox-core/src/config/config_rules.rs::build_route_rules`，**只改那里**。

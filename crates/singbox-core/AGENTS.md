@@ -43,6 +43,15 @@ SINGBOX_BLESS_GOLDEN=1 cargo test --manifest-path src-tauri/Cargo.toml --workspa
 门禁用的命令是 `cargo test --manifest-path src-tauri/Cargo.toml --workspace config_golden`
 （**必须带 `--workspace`**，否则只测应用 crate，共享核心的用例根本不跑）。
 
+另有一条**结果层面**的门禁：`node scripts/verify-core-tests.mjs`
+（CI 里作为独立 step 跑）。它不看 CI 配置怎么写，直接确认本 crate 的测试
+**真的执行了、用例数 ≥ 171、failed = 0、ignored = 0**——
+所以本 crate 的用例被删、被 `#[ignore]`、或 `[lib] test = false` 都会被抓住。
+
+⚠️ **`SINGBOX_BLESS_GOLDEN` 只能在开发者本机临时设**（确认语义变更是有意的时）。
+它会让黄金样本测试**改写快照而不是断言**，门禁会静默失效；
+`scripts/verify-core-tests.mjs` 检测到它会直接判红。
+
 ## sing-box 1.14 的硬约束（改配置逻辑前必读）
 
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的

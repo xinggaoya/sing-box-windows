@@ -47,10 +47,19 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
  * ⚠️ 改动 `singbox-core` 的测试时，若**故意**减少用例数，必须同步下调这里，
  * 并在提交信息里说明原因——否则守护会红，且红的原因不明显。
  */
-const MIN_EXPECTED_TESTS = 171
+export const MIN_EXPECTED_TESTS = 171
 
 /** 要验证的 crate（package 名，不是目录名）。 */
 const CRATE = 'singbox-core'
+
+/**
+ * 「重新生成黄金样本」的环境变量。
+ *
+ * ⚠️ 它会让黄金样本测试**改写快照而不是断言**——用例照样「通过」，
+ * 但门禁已经空转。这个变量只应在开发者本机**确认语义变更是有意的**时临时设，
+ * 绝不能出现在 CI 或任何自动流程里。
+ */
+const BLESS_ENV = 'SINGBOX_BLESS_GOLDEN'
 
 /**
  * 实际执行 `cargo test -p <crate>` 并解析计数。
@@ -63,6 +72,7 @@ function runTests() {
     cwd: ROOT,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    env: envWithoutBless(),
   })
   const match = output.match(
     /test result:\s*ok\.\s*(\d+)\s+passed;\s*(\d+)\s+failed;\s*(\d+)\s+ignored;/,
@@ -77,6 +87,13 @@ function runTests() {
   }
 }
 
+/** 给子进程准备环境：显式去掉「重新生成黄金样本」的开关。 */
+function envWithoutBless() {
+  const env = { ...process.env }
+  delete env[BLESS_ENV]
+  return env
+}
+
 /**
  * 校验共享核心的测试确实执行了、数量达标、且没有被 ignore。
  *
@@ -85,13 +102,30 @@ function runTests() {
 export function verifyCoreTests() {
   const reasons = []
 
+  // 父环境里存在 bless 开关 → 直接判红。
+  // 带着它跑，黄金样本测试会**改写快照而不是断言**：
+  // 用例数不变、也不失败，但门禁已经空转——结果验证看不出来，只能在这里拦。
+  if (process.env[BLESS_ENV]) {
+    return {
+      ok: false,
+      reasons: [
+        `检测到环境变量 \`${BLESS_ENV}\`：它会让黄金样本测试改写快照而不是断言，` +
+          '门禁会静默失效。请在不带该变量的情况下运行本校验。',
+      ],
+    }
+  }
+
   let counts
   try {
     counts = runTests()
   } catch (error) {
+    // libtest 的断言 diff 走 stdout，失败时一并带出来，否则只看得到「命令失败」
+    const detail = [error.stdout, error.stderr].filter(Boolean).join('\n').slice(-2000)
     return {
       ok: false,
-      reasons: [`无法执行 \`cargo test -p ${CRATE}\`：${error.message}`],
+      reasons: [
+        `无法执行 \`cargo test -p ${CRATE}\`：${error.message}${detail ? `\n${detail}` : ''}`,
+      ],
     }
   }
 
