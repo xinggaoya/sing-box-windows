@@ -64,6 +64,9 @@ export function extractCommandNames(libRs) {
   const end = libRs.indexOf('])', start)
   return libRs
     .slice(start, end)
+    // 先剥掉行注释：handler 列表里注释与命令之间是换行而非逗号，
+    // 不剥注释直接按逗号切分会把紧跟注释的命令粘进注释分段而被丢掉（88 条只剩 74 条）。
+    .replace(/\/\/[^\n]*/g, '')
     .split(',')
     .map((item) => item.trim())
     .filter((item) => item.startsWith('crate::'))
