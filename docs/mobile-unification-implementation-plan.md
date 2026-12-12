@@ -283,7 +283,7 @@ fn generate_base_config_with_paths_writes_log_output_and_initial_path() {
   - `ApiClientHandle::with_transport(config: ApiClientConfig, transport: Arc<dyn GrpcTransport>) -> ApiResult<Self>`；`ApiClientHandle::new(config)` 等价于 `with_transport(config, Arc::new(GrpcWebTransport::new(config.clone())?))`
   - 其余公开项（`unary`、`unary_with_timeout`、各 `subscribe_*`、各 `*Subscription`、`proto`、`types`）名字与签名不变。
 
-- [ ] **Step 1: 纯搬迁提交**：`git mv` 三个文件；`src-tauri/src/app/mod.rs` 改为 `pub use singbox_api as singbox_api;`；`types.rs` 的 `export_to` 改为 `../../src/types/generated/`；`src-tauri/Cargo.toml` 加 `singbox-api = { path = "../crates/singbox-api" }` 并移除只被它使用的依赖（`ts-rs`、`futures` 等若仍有其他使用方则保留）。`git status src/types/generated` 为空。Commit `refactor(api): singbox_api 独立成 crate`。
+- [ ] **Step 1: 纯搬迁提交**：`git mv` 三个文件；`src-tauri/src/app/mod.rs` 改为 `pub use singbox_api as singbox_api;`；`types.rs` 的 `export_to` 改为 `../../../src/types/generated/`；`src-tauri/Cargo.toml` 加 `singbox-api = { path = "../crates/singbox-api" }` 并移除只被它使用的依赖（`ts-rs`、`futures` 等若仍有其他使用方则保留）。`git status src/types/generated` 为空。Commit `refactor(api): singbox_api 独立成 crate`。
 
 - [ ] **Step 2: 写失败的传输无关性测试**（`transport/tests.rs`）：用一个内存 `FakeTransport`（`unary` 返回预置字节；`open_stream` 返回一个按序吐出预置帧的 `FakeStream`）驱动 `ApiClientHandle::with_transport`：
 

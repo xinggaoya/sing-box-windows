@@ -95,7 +95,7 @@ gRPC-Web 的 **trailers-only** 错误形态把 `grpc-status` 放在 **HTTP 响�
 本项目客户端原先只解析 body 末尾的 trailer frame，于是把 `status=12` 误判为「调用成功且返回空数据」，
 `get_rules` 返回 `Ok(空列表)` → 前端 `RulesView.vue` 既不进入 catch 分支（标签仍显示「运行中」），
 又渲染出空表格。**修复**：客户端同时读 HTTP 响应头与 body trailer 的状态（见
-`src-tauri/src/app/singbox_api/client.rs::grpc_status_from_headers`）。
+`crates/singbox-api/src/transport/grpc_web.rs::grpc_status_from_headers`）。
 
 ### 现在的实现
 

@@ -37,7 +37,8 @@ pub mod types;
 
 pub use client::{
     encode_field_tag, encode_request_frame, encode_string, encode_varint, encode_varint_i64,
-    ApiClientConfig, ApiClientHandle, GroupsSubscription, GrpcFrame, ServiceStreamKind,
+    parse_grpc_frames, parse_trailer_headers, read_frame, ApiClientConfig, ApiClientHandle,
+    GroupsSubscription, GrpcFrame, GrpcFrames, GrpcTrailers, ServiceStreamKind,
     ServiceSubscription,
 };
 #[cfg(feature = "grpc-web")]

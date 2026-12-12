@@ -1,16 +1,18 @@
-//! sing-box 1.14+ `type: api` 客户端（HTTP/1.1 gRPC-Web 传输）
+//! sing-box 1.14+ `type: api` 客户端 —— **协议层**
 //!
-//! sing-box 1.14.0 的官方 gRPC API 实际只接受 HTTP/1.1 + gRPC-Web 帧格式
-//! （不支持 WebSocket 子协议 `grpc-websockets`；浏览器端 dashboard 通过
-//!  Connect-RPC 的 fetch 传输访问，浏览器和 Rust 端协议一致）。
+//! 这一层与「怎么建连」无关，只管：
 //!
-//! 帧格式：
-//! - 请求 body：1 字节 flag (0=未压缩) + 4 字节 BE 长度 + protobuf message
-//! - 响应 body：1 字节 flag + 4 字节 BE 长度 + protobuf（可多次连续）
-//! - 响应 trailers：HTTP trailer 头（grpc-status、grpc-message）
+//! - **方法名**（只暴露上游 `daemon.StartedService` 真实存在的方法）
+//! - **gRPC 线格式帧**：`[flag:u8][length:u32 BE][payload]`
+//!   - data frame（flag `0x00`）：payload 是 protobuf message —— **两端共用**
+//!   - trailer frame（flag `0x80`）：payload 是 `key: value\r\n` 文本 ——
+//!     **gRPC-Web 专属约定**（原生 gRPC 的 trailer 由 h2 的 trailer HEADERS 帧提供，
+//!     不在 body 里）；本层保留它是因为 gRPC-Web 传输要用
+//! - **订阅循环**：把流里的帧解成 `Status` / `Groups` / `Log` / `ConnectionEvents`
 //!
-//! server-streaming：HTTP body 多个 data frame 连续 + 末尾 trailer 帧（trailer
-//! 头通过 chunked transfer 编码单独发送）。
+//! 传输（怎么把字节送出去）由 `crate::transport` 的 `GrpcTransport` trait 决定：
+//! 桌面端是 `transport/grpc_web.rs`（HTTP/1.1 + gRPC-Web），
+//! 移动端是进程内 libbox 的原生 gRPC over Unix socket。
 //!
 //! 参考：[gRPC-Web spec](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md)
 
@@ -29,11 +31,14 @@ use super::types::{ClashModeStatus, ConnectionEvents, Groups, Log, Status};
 pub enum ApiError {
     /// 传输层故障（建连失败、IO 错误、超时……）。
     ///
-    /// 与 `Http` 分开是因为移动端的传输不是 HTTP（Unix socket + h2），
-    /// 报错文案写「HTTP error」会误导排障。
+    /// **预留给非 HTTP 传输**（移动端的 Unix socket + h2）；
+    /// 桌面端的 gRPC-Web 传输仍用 `Http`，以保持既有错误文案不变。
     #[error("transport error: {0}")]
     Transport(String),
-    /// HTTP 传输专有的故障（仅 gRPC-Web 传输会产生）。
+    /// HTTP 层与帧级截断故障。
+    ///
+    /// 桌面端的 gRPC-Web 传输产生（建连失败 / IO 错误 / HTTP 非 2xx /
+    /// 响应体帧被截断）——文案与搬迁前保持一致，**不要**改。
     #[error("HTTP error: {0}")]
     Http(String),
     #[error("gRPC status {status}: {message}")]
@@ -436,16 +441,17 @@ impl ApiClientHandle {
 /// 线上传输的一帧。
 ///
 /// gRPC 线格式为 `[flag:u8][length:u32 BE][payload]`：
-/// - `flag = 0x00`：数据帧，payload 是 protobuf message
-/// - `flag = 0x80`：trailer 帧，payload 是 `key: value\r\n` 文本
+/// - `flag = 0x00`：数据帧，payload 是 protobuf message —— **两端共用**
+/// - `flag = 0x80`：trailer 帧，payload 是 `key: value\r\n` 文本 ——
+///   **gRPC-Web 专属约定**（原生 gRPC 的 trailer 由 h2 的 trailer HEADERS 帧提供，
+///   不在 body 里）；保留它是因为 gRPC-Web 传输要用
 ///
-/// **这套帧格式两端共用**——gRPC-Web 只是把它放进 HTTP body，
-/// 原生 gRPC（移动端）用的是同一套，所以帧知识属于协议层而非传输层。
+/// **帧格式知识属于协议层而非传输层**——传输层只负责「怎么把字节送出去」。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrpcFrame<'a> {
-    /// 数据帧：protobuf 载荷
+    /// 数据帧：protobuf 载荷（两端共用）
     Data(&'a [u8]),
-    /// trailer 帧：`key: value\r\n` 文本
+    /// trailer 帧：`key: value\r\n` 文本（gRPC-Web 专属）
     Trailer(&'a [u8]),
 }
 
@@ -463,7 +469,8 @@ pub fn read_frame(buffer: &[u8], pos: usize) -> Option<(GrpcFrame<'_>, usize)> {
         buffer[pos + 3],
         buffer[pos + 4],
     ]) as usize;
-    let frame_end = pos + 5 + len;
+    // 用 checked_add 防 32 位目标（armeabi-v7a）上的溢出
+    let frame_end = pos.checked_add(5)?.checked_add(len)?;
     if buffer.len() < frame_end {
         // 帧不完整，等下一个 chunk
         return None;
@@ -508,8 +515,9 @@ pub fn parse_grpc_frames(buffer: &[u8]) -> ApiResult<GrpcFrames> {
     let mut pos = 0;
     while pos < buffer.len() {
         let Some((frame, next)) = read_frame(buffer, pos) else {
-            return Err(ApiError::Decode(format!(
-                "gRPC 帧被截断: pos={} 剩余={}",
+            // 错误变体沿用 `Http`（与搬迁前一致，避免桌面端错误文案变化）
+            return Err(ApiError::Http(format!(
+                "frame body truncated: pos={} len={}",
                 pos,
                 buffer.len() - pos
             )));
@@ -538,23 +546,27 @@ impl GrpcFrames {
     /// 「没有提供」与「状态为 0」必须区分：trailers-only 错误响应里
     /// body 是空的，状态只存在于 HTTP 响应头；若把「没读到」当成 0，
     /// 错误会被静默抹成成功。
+    ///
+    /// 同一 trailer 里出现多个 `grpc-status` 时取**最后一个**
+    /// （与搬迁前的解析行为一致）。
     pub fn status(&self) -> Option<i32> {
         self.trailers
             .iter()
-            .find(|(k, _)| k == "grpc-status")
+            .rfind(|(k, _)| k == "grpc-status")
             .and_then(|(_, v)| v.parse::<i32>().ok())
     }
 
     /// trailer 里的 gRPC 错误描述（没有则 `None`）。
+    ///
+    /// 同一 trailer 里出现多个 `grpc-message` 时取**最后一个**
+    /// （与搬迁前的解析行为一致）。
     pub fn message(&self) -> Option<String> {
         self.trailers
             .iter()
-            .find(|(k, _)| k == "grpc-message")
+            .rfind(|(k, _)| k == "grpc-message")
             .map(|(_, v)| v.clone())
     }
 }
-
-pub struct HttpStreamHandle;
 
 fn spawn_status_loop<S: GrpcStream + Send + 'static>(
     mut stream: S,

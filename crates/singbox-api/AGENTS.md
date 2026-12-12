@@ -6,10 +6,11 @@
 
 | 文件 | 角色 |
 | ---- | ---- |
-| `client.rs` | 客户端句柄（`ApiClientHandle`）+ **方法名** + gRPC-Web 帧解析；只暴露上游真实存在的方法 |
+| `client.rs` | **协议层**：客户端句柄（`ApiClientHandle`）+ **方法名** + gRPC 线格式帧（`read_frame` / `parse_grpc_frames`）+ 订阅循环；只暴露上游真实存在的方法 |
 | `proto.rs` | 手写 protobuf 解码（varint / length-delimited / 嵌套 message） |
 | `types.rs` | 跨语言类型（`#[derive(TS)]` → `src/types/generated/`） |
 | `transport/mod.rs` | **传输层抽象**：`GrpcTransport` / `GrpcStream` trait |
+| `transport/tests.rs` | 传输抽象的守护测试（内存假传输驱动 `with_transport`） |
 | `transport/grpc_web.rs` | gRPC-Web over HTTP/1.1 传输（桌面端实现） |
 | `lib.rs` | 模块出口与公共类型再导出 |
 
@@ -31,8 +32,9 @@
 - `GrpcStream`：逐条吐载荷的服务端流
 
 **编解码、方法名、订阅循环、响应类型在两层之上完全共用**：
-`ApiClientHandle` 持有 `Arc<dyn GrpcTransport>`，`new()` 等价于用 `GrpcWebTransport`，
-换传输用 `with_transport(config, Arc<dyn GrpcTransport>)`。
+`ApiClientHandle` 持有 `Arc<dyn GrpcTransport>`。
+桌面端用 `new()`（等价于用 `GrpcWebTransport`，**仅在 `grpc-web` feature 开启时存在**）；
+移动端用 `with_transport(config, Arc<dyn GrpcTransport>)` 注入自己的传输。
 `transport` 模块**不解析业务语义**——解码仍在 `proto.rs`，避免两端出现两份编解码实现。
 
 新增传输实现时：只需实现 `GrpcTransport`（以及流类型的 `GrpcStream`），
@@ -85,7 +87,7 @@ gh api "repos/SagerNet/sing-box/contents/daemon/started_service.proto?ref=v1.14.
 
 ## 状态解析：body trailer 优先于 HTTP 响应头
 
-`client.rs::parse_response_headers` 同时读两处状态（gRPC-Web 传输用；
+`transport/grpc_web.rs::parse_response_headers` 同时读两处状态（gRPC-Web 传输用；
 原生 gRPC 传输的 trailer 由 h2 帧自带，不走这段代码）：
 
 1. HTTP 响应头里的 `grpc-status` / `grpc-message`（trailers-only 错误的唯一载体）
@@ -95,8 +97,10 @@ gh api "repos/SagerNet/sing-box/contents/daemon/started_service.proto?ref=v1.14.
 
 ## 约定
 
-- 传输层错误用 `ApiError`（`Http` / `Decode` / `Closed`），错误文案用**英文**
+- 传输层错误用 `ApiError`（`Transport` / `Http` / `Grpc` / `Decode` / `Closed`），错误文案用**英文**
   （这一层是技术诊断层；业务层的用户文案由前端语言包组装）。
+  `Transport` 预留给非 HTTP 传输（移动端）；桌面端 gRPC-Web 传输的建连/IO 故障仍走
+  `Http`，**错误文案不要改**（与搬迁前一致）。
 - 新增/修改跨语言结构体必须走 `#[derive(TS)]` + `export_to`，
   **不要手写前端 interface**；`src/types/generated/grpc-types.test.ts` 守护漂移。
   **本 crate 的 `export_to` 路径基准是 `<包根>/bindings/`**，因此指向仓库的

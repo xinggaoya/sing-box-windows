@@ -31,7 +31,8 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// 服务端流：逐条吐出 protobuf 消息的载荷。
 ///
-/// 载荷是**已剥离 gRPC 帧头**的 protobuf 字节（帧头解析属于传输层的事）。
+/// 载荷是**已剥离 gRPC 帧头**的 protobuf 字节（帧头解析属于**协议层**
+/// `crate::client::read_frame` 的事，传输层只负责喂字节）。
 /// 流结束返回 `Ok(None)`；传输出错返回 `Err`。
 pub trait GrpcStream: Send {
     /// 取下一条消息；`Ok(None)` 表示流正常结束。
