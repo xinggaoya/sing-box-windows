@@ -5,6 +5,10 @@ on:
     paths:
       - 'src/**'
       - 'src-tauri/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - '.cargo/config.toml'
       - 'scripts/**'
       - 'public/**'
       - 'package.json'
