@@ -66,6 +66,11 @@ impl<T: GrpcStream + ?Sized> GrpcStream for Box<T> {
     }
 }
 
+#[cfg(feature = "grpc-web")]
 pub mod grpc_web;
 
+#[cfg(feature = "grpc-web")]
 pub use grpc_web::GrpcWebTransport;
+
+#[cfg(test)]
+mod tests;

@@ -1,19 +1,34 @@
 [package]
 name = "singbox-api"
 version = "0.1.0"
-edition = "2021"
-rust-version = "1.94"
-description = "sing-box 官方 daemon gRPC 客户端（协议编解码 + 可替换传输层）"
+description = "sing-box 官方 daemon gRPC 客户端（协议编解码 + 可替换传输层），桌面端与移动端共用"
 license = "MIT"
+repository = "https://github.com/xinggaoya/sing-box-windows"
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "singbox_api"
+path = "src/lib.rs"
+
+[features]
+# 默认带 gRPC-Web 传输（桌面端用）。
+# 移动端只需要协议层 + 自己的原生 gRPC 传输时，用 `default-features = false` 关掉，
+# 这样 reqwest / openssl 不会进 Android 构建（见 design 文档 D10）。
+default = ["grpc-web"]
+grpc-web = ["dep:reqwest"]
 
 [dependencies]
 # ⚠️ 本 crate 不得引入 tauri / sqlx：它是纯协议层，桌面端与移动端共用。
-# 传输层需要 HTTP 客户端（gRPC-Web over HTTP/1.1），移动端可换成 Unix socket + h2。
-reqwest = { version = "0.12", features = ["json", "stream", "native-tls-vendored"] }
+# ⚠️ reqwest 只允许出现在 transport/ 下（传输层是唯一允许依赖 HTTP 客户端的地方）。
+#    桌面只连 http://127.0.0.1:<api_port>，**不需要 TLS 后端**——
+#    TLS 需求由 src-tauri 自己的 reqwest 声明承担（feature 在 workspace 内取并集）。
+reqwest = { version = "0.12", features = ["json", "stream"], optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.145"
-tokio = { version = "1.48", features = ["full"] }
-futures = "0.3"
 ts-rs = "11.1"
 tracing = "0.1"
 thiserror = "2.0"
+# 只用 tokio 的运行时（spawn）、同步原语（mpsc）、定时器（timeout/Instant）
+# 与 `macros`（`#[tokio::test]`）；不引入 `full`，避免带上 fs/process/signal 等无关子系统
+tokio = { version = "1.48", features = ["rt", "sync", "time", "macros"] }
+futures = "0.3"
