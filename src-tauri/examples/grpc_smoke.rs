@@ -6,13 +6,19 @@
 //!
 //! 运行：
 //!   `cargo run --example grpc_smoke`
+//!   `cargo run --example grpc_smoke -- <api_port>`（默认 29999）
 
 use app_lib::singbox_api::{ApiClientConfig, ApiClientHandle, ClashModeStatus, Groups, LogLevel};
 use std::time::Duration;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let handle = ApiClientHandle::new(ApiClientConfig::localhost(29999))
+    // 端口可由命令行第一个参数覆盖，方便对着已运行的实例做冒烟
+    let port: u16 = std::env::args()
+        .nth(1)
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(29999);
+    let handle = ApiClientHandle::new(ApiClientConfig::localhost(port))
         .map_err(|e| format!("failed to build gRPC client: {}", e))?;
 
     // 1) GetVersion
