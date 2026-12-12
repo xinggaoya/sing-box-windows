@@ -350,9 +350,9 @@ async fn handle_is_transport_agnostic_for_streaming() { /* subscribe_status(1) �
 
 **Interfaces:** 无代码接口。
 
-- [ ] **Step 1: 写失败的守护测试** `scripts/ci-workspace.test.mjs`：读取 `.github/workflows/ci.yml`，断言 `cargo clippy` 与 `cargo test` 两行都包含 `--workspace`，`cargo fmt` 那行包含 `--all`。加进 `test:scripts`。运行 → 失败。
+- [ ] **Step 1: 写守护测试** `scripts/ci-workspace.test.mjs`：读取 `.github/workflows/ci.yml`，断言 `cargo clippy` 与 `cargo test` 两行都包含 `--workspace`，`cargo fmt` 那行包含 `--all`。加进 `test:scripts`。
 
-- [ ] **Step 2: 改 `ci.yml`**：`cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings`、`cargo test --manifest-path src-tauri/Cargo.toml --workspace`。运行测试 → 通过。
+  > 注：`ci.yml` 的 `--workspace` 已由 Task 2 的修复轮提前落地（引入 workspace 后 `--manifest-path src-tauri/Cargo.toml` 只会选中应用 crate，核心 crate 的 102 个测试含 3 个黄金样本守护在 CI 里不再执行）。因此本步的守护测试**写完即为绿**（这是预期的，回归守护价值仍在）；Step 2 变成核对而非改动。**不要把 `--workspace` 删回去。**
 
 - [ ] **Step 3: 文档同步**（对照根 `AGENTS.md` 的 DOC SYNC GATE）
   - 根 `AGENTS.md`：STRUCTURE 加 `crates/`；WHERE TO LOOK 把订阅解析、配置生成、gRPC 客户端的路径改到 `crates/`；COMMANDS 的 cargo 三条改为 `--workspace`；NOTES 补一句「`cd src-tauri && cargo test` 只测应用 crate」。
