@@ -125,7 +125,7 @@ pub fn validate_singbox_config_inline(
     }
 
     // 备份现有配置（即使目标文件不存在也允许）
-    let _ = crate::app::network::subscription_service::helpers::backup_existing_config(target_path);
+    let _ = crate::utils::file_util::backup_existing_config(target_path);
 
     let tmp_path = target_path.with_extension("tmp");
     {

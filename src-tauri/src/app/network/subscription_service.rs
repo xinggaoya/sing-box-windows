@@ -25,9 +25,10 @@ use crate::app::storage::enhanced_storage_service::{
     db_save_app_config_internal, db_save_subscriptions, get_enhanced_storage,
 };
 use crate::app::storage::state_model::AppConfig;
+use crate::utils::file_util::backup_existing_config;
 use crate::utils::http_client;
 use base64::{engine::general_purpose, Engine as _};
-use helpers::{backup_existing_config, resolve_target_config_path, runtime_state_from_config};
+use helpers::{resolve_target_config_path, runtime_state_from_config};
 use parser::{collect_unconvertible_clash_proxy_types, extract_nodes_from_subscription};
 use reqwest::header::{HeaderMap, USER_AGENT};
 use serde::Serialize;

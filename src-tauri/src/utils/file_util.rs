@@ -4,7 +4,7 @@ use futures::StreamExt;
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use zip::ZipArchive;
 
 // 根据url下载文件到指定位置
@@ -192,5 +192,24 @@ where
             // 代理下载失败，尝试直接下载
             download_file(original_url.to_string(), path, progress_callback).await
         }
+    }
+}
+
+/// 备份已存在的配置文件（`config.json` → `config.bak`）。
+///
+/// **放在文件工具而不是订阅层**：配置校验器（`config_validator`）在写入
+/// 校验后的配置前也要备份同一份文件，若它反向依赖订阅层，
+/// 共享层里就会形成 `config_validator → subscription` 的循环依赖。
+pub fn backup_existing_config(target: &Path) -> Option<std::path::PathBuf> {
+    if target.exists() {
+        let backup = target.with_extension("bak");
+        if let Err(e) = std::fs::copy(target, &backup) {
+            warn!("备份配置失败: {}", e);
+            None
+        } else {
+            Some(backup)
+        }
+    } else {
+        None
     }
 }
