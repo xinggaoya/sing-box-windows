@@ -69,7 +69,7 @@
 | gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
-| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 87 个命令；setup 同步+异步初始化链       |
+| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
 | 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive/health |
 | 内核存活判定         | `src-tauri/src/desktop/kernel_service/health.rs` | 唯一判定入口：端口 > 托管句柄 > 平台扫描 |
 | 内核安装态判定       | `src-tauri/src/desktop/kernel_service/installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |

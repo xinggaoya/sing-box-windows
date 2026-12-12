@@ -153,6 +153,13 @@ function assertNoWeakening(command) {
     !/\$\{\{/.test(command),
     `cargo 门禁不允许用 GitHub Actions 表达式传参（值静态不可见）：${command}`,
   )
+  // 串联：&& / ; 会把多条命令拼成一条被整体判定——
+  // `echo "cargo test --workspace" && cargo test <不带 --workspace>` 就能骗过开关检查。
+  // CI 里的 cargo 命令不需要串联，需要就直接写出来。
+  assert.ok(
+    !command.includes('&&') && !command.includes(';'),
+    `cargo 门禁不允许串联多条命令（会被当成一条整体判定）：${command}`,
+  )
 }
 
 /**
@@ -249,8 +256,9 @@ test('cargo 门禁必须作用于整个 workspace', () => {
   )
   assert.ok(
     !hasConditionalSkip(ci),
-    'ci.yml 里不应出现 `if:` 条件——`if: false` / job 级 `if: github.event_name == ...` ' +
-      '会让 cargo 步骤（或整个 job）不执行，而 CI 仍然全绿',
+    'ci.yml 里不应出现 `if:` 条件——本仓库的 CI 目前是全无条件分支。' +
+      '新增 `if:` 会让 cargo 步骤（或整个 job）不执行，而 CI 仍然全绿；' +
+      '确实需要条件分支时，请先删掉本条断言并在此处说明理由。',
   )
 })
 
