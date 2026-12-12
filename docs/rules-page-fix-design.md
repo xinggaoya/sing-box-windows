@@ -37,7 +37,7 @@ views/RulesView.vue     规则页：路由规则（只读）+ 自定义规则（
 ```
 
 **硬约束**：`client.rs` 里出现的方法名 **必须**能在上游 `daemon/started_service.proto` 找到，
-否则视为协议层缺陷（由 `src-tauri/src/app/singbox_api/AGENTS.md` 守护）。
+否则视为协议层缺陷（由 `crates/singbox-api/AGENTS.md` 守护）。
 
 ## 2. 修复项
 

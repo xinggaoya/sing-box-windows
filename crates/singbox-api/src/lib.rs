@@ -1,4 +1,4 @@
-//! sing-box 1.14+ 官方 gRPC API 客户端
+//! `singbox-api`：sing-box 1.14+ 官方 gRPC API 客户端
 //!
 //! 通过 **HTTP/1.1 + gRPC-Web 帧格式** 与内核通信，
 //! 完全替代 `experimental.clash_api` 的 HTTP RESTful 调用。
@@ -21,6 +21,7 @@
 
 pub mod client;
 pub mod proto;
+pub mod transport;
 pub mod types;
 
 pub use client::{

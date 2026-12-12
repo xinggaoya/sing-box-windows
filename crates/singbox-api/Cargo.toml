@@ -1,0 +1,19 @@
+[package]
+name = "singbox-api"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.94"
+description = "sing-box 官方 daemon gRPC 客户端（协议编解码 + 可替换传输层）"
+license = "MIT"
+
+[dependencies]
+# ⚠️ 本 crate 不得引入 tauri / sqlx：它是纯协议层，桌面端与移动端共用。
+# 传输层需要 HTTP 客户端（gRPC-Web over HTTP/1.1），移动端可换成 Unix socket + h2。
+reqwest = { version = "0.12", features = ["json", "stream", "native-tls-vendored"] }
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.145"
+tokio = { version = "1.48", features = ["full"] }
+futures = "0.3"
+ts-rs = "11.1"
+tracing = "0.1"
+thiserror = "2.0"

@@ -64,7 +64,7 @@
 > ✅ **已完成（2026-10-19）**：新增「出站总览」页（`src/views/OutboundsView.vue` + `src/composables/useOutboundList.ts`，按延迟排序），经 `src/services/proxy-service.ts` 的 `getOutbounds()` 消费。
 > ⚠️ **2026-10-20 修正形态**：最初实现为代理页底部的卡片，与代理区争抢高度导致代理页主体被压扁；中间态改成抽屉仍占用代理页工具栏。现改为**独立页面**（侧边栏「出站」入口，路由 `/outbounds`），代理页零占用。
 
-- 证据：`src-tauri/src/app/singbox_api/client.rs:245` 已实现；`src/` 下 **0 处**引用
+- 证据：`crates/singbox-api/src/client.rs`（原 `src-tauri/src/app/singbox_api/client.rs:245`） 已实现；`src/` 下 **0 处**引用
 - 价值：`GetOutbounds` 返回全部出站（含延迟），是"全节点按延迟排序"、"出站总览"、"服务列表"的数据源
 - 建议：主页节点选择器支持"全部节点按延迟排序"；出站总览独立成页面（已实现，路由 `/outbounds`）
 
@@ -111,7 +111,7 @@
 > 前端手写的 `GroupItem`/`ProxyGroup`/`GroupsData`/`ClashModeStatus` 已删除；
 > 新增 `src/types/generated/grpc-types.test.ts` 守护漂移。详见实施方案「阶段 0」。
 
-- 现状：`src-tauri/src/app/singbox_api/types.rs` 的 `Groups` / `Group` / `GroupItem` / `OutboundList` / `Rule` / `RuleList` / `Service` / `ServiceList` / `NetworkQualityResult` / `DeprecatedWarnings` / `ClashModeStatus` 等 **全部未加 `TS` derive**；前端在 `src/services/proxy-service.ts:6-32` **手写**了 `GroupItem` / `ProxyGroup` / `GroupsData` / `ClashModeStatus`
+- 现状：`crates/singbox-api/src/types.rs` 的 `Groups` / `Group` / `GroupItem` / `OutboundList` / `Rule` / `RuleList` / `Service` / `ServiceList` / `NetworkQualityResult` / `DeprecatedWarnings` / `ClashModeStatus` 等 **全部未加 `TS` derive**；前端在 `src/services/proxy-service.ts:6-32` **手写**了 `GroupItem` / `ProxyGroup` / `GroupsData` / `ClashModeStatus`
 - 风险：Rust 改字段名 → 前端**编译不报错**，运行时静默拿到 `undefined`。这与仓库自身约定"跨语言类型经 ts-rs 导出，不手写"相悖
 - 附带发现：`src-tauri/src/types/generated/` 已被 `.gitignore:33` 忽略（`git ls-files` 返回 0 个跟踪文件），磁盘上残留的是 **ts-rs v7 时代**（`AlexanderD-r/ts-rs` 头注释）的本地遗留物；`CLAUDE.md:23` 仍写着"落在 `src/types/generated/` 与 `src-tauri/src/types/generated/`，两侧都不手改"——**该表述与实际不符**
 - 建议：见实施方案「阶段 0」
@@ -224,7 +224,7 @@
 
 ### D3. 手写 protobuf 的长期成本
 
-- 现状：`singbox_api/proto.rs`（22KB）手写 wire-format 解码，无 prost 依赖（这是刻意的设计决策，好处是零构建期依赖）
+- 现状：`crates/singbox-api/src/proto.rs`（22KB）手写 wire-format 解码，无 prost 依赖（这是刻意的设计决策，好处是零构建期依赖）
 - 代价：新增 1.14 接口要手写字段；`proto.rs` 内有 10 处 `unwrap`（同类文件里最高的非测试值）
 - 建议：**不改架构**。改为在 `scripts/` 加一个 `sing-box schema`/proto 拉取脚本，生成字段清单并**用测试断言手写解码器与 proto 定义一致**（类似现有 `gen-country-codes.mjs` + `countries.generated.test.ts` 的守护模式）
 - 备注：官方 proto 用 `buf.gen.yaml` 管理，成熟项目普遍如此；本项目不必引入 buf，但要有"漂移检测"
@@ -320,9 +320,9 @@
 | 内核 1.14.4 | `src-tauri/resources/kernel/windows/amd64/version.txt` |
 | 1.14 特性已接入 | `src-tauri/src/app/singbox/config_generator.rs:217,241,285,289` |
 | deprecated 清理 | `src-tauri/src/app/singbox/settings_patch.rs:39,62,75,291` |
-| `get_outbounds` 未接线 | `src-tauri/src/app/singbox_api/client.rs:245`；`src/` 0 引用 |
-| `network_quality_test` 未接线 | `src-tauri/src/app/singbox_api/client.rs:265`；`src/` 0 引用 |
-| `get_services` 未接线 | `src-tauri/src/app/singbox_api/client.rs:235`；`src/` 0 引用 |
+| `get_outbounds` 未接线 | `crates/singbox-api/src/client.rs`（原 `src-tauri/src/app/singbox_api/client.rs:245`）；`src/` 0 引用 |
+| `network_quality_test` 未接线 | `crates/singbox-api/src/client.rs`（原 `src-tauri/src/app/singbox_api/client.rs:265`）；`src/` 0 引用 |
+| `get_services` 未接线 | `crates/singbox-api/src/client.rs`（原 `src-tauri/src/app/singbox_api/client.rs:235`）；`src/` 0 引用 |
 | 自定义规则前端未接线 | `src/types/generated/CustomRule.ts`（仅类型）；`src/AGENTS.md:68` |
 | 规则表只读 | `src/views/RulesView.vue:23-31` |
 | 无 WebDAV | 全仓库 `webdav` 0 匹配；`backup_service.rs:610,631` 仅本地快照 |

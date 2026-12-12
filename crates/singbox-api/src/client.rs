@@ -14,8 +14,8 @@
 //!
 //! 参考：[gRPC-Web spec](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-WEB.md)
 
+use crate::transport::{BoxFuture, GrpcStream, GrpcTransport, GrpcWebTransport};
 use futures::StreamExt;
-use reqwest::Client;
 use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,7 +55,7 @@ impl ApiClientConfig {
         }
     }
 
-    fn base_url(&self) -> String {
+    pub(crate) fn base_url(&self) -> String {
         format!("http://{}:{}", self.host, self.port)
     }
 }
@@ -64,125 +64,34 @@ impl ApiClientConfig {
 #[derive(Clone)]
 pub struct ApiClientHandle {
     config: Arc<ApiClientConfig>,
-    /// 普通 RPC(unary + 短连接)用：keep-alive 提升高频调用的吞吐
-    http: Client,
+    /// 传输层：桌面端是 gRPC-Web over HTTP/1.1；移动端（进程内 libbox）可换成
+    /// 原生 gRPC / HTTP/2 over Unix socket。协议编解码与订阅逻辑在两层之上共用。
+    transport: Arc<dyn GrpcTransport>,
 }
 
 impl ApiClientHandle {
-    /// 构建一个 gRPC-Web 用的 reqwest 客户端。
-    ///
-    /// 返回 `Result` 而非内部 `expect`：原先的 `expect("reqwest client")` 会在构建失败时
-    /// 直接 panic，把一个网络层错误升级为进程级崩溃；且因为 `new()` 被每条命令调用，
-    /// panic 会持续发生在任意前端请求上。
-    ///
-    /// 参数均来自常量，实际不可构建；保留 `Result` 只是为了让失败可被上层观测并降级。
-    fn build_http(timeout: Option<Duration>, idle_per_host: usize) -> ApiResult<Client> {
-        let mut builder = Client::builder()
-            // 关键：禁用系统代理。Windows 上 TUN 客户端可能留下 127.0.0.1:12080
-            // 之类的代理配置，会让 reqwest 走代理而不是直连内核。
-            .no_proxy();
-
-        // ⚠️ reqwest 0.12 的 footgun：`Duration::from_secs(0)` 在 `timeout` 里表示
-        // “立即超时”而不是“无超时”，因此只有 `Some` 时才设置。
-        if let Some(timeout) = timeout {
-            builder = builder.timeout(timeout);
-        }
-
-        if idle_per_host == 0 {
-            // 关键：禁用 keep-alive 池，杜绝 hyper 把长 streaming 连接错误放回 idle 池
-            // 导致 EOF 误判。
-            builder = builder.pool_max_idle_per_host(0);
-        }
-
-        builder
-            .build()
-            .map_err(|error| ApiError::Http(format!("构建 gRPC-Web HTTP 客户端失败: {}", error)))
+    /// 用默认的 gRPC-Web 传输构造句柄（桌面端）。
+    pub fn new(config: ApiClientConfig) -> ApiResult<Self> {
+        let transport = GrpcWebTransport::new(config.clone())?;
+        Self::with_transport(config, Arc::new(transport))
     }
 
-    pub fn new(config: ApiClientConfig) -> ApiResult<Self> {
-        let http = Self::build_http(Some(Duration::from_secs(15)), 4)?;
+    /// 用指定传输构造句柄。
+    ///
+    /// 传输的差异只在“怎么建连”——方法名、protobuf 编解码、订阅循环与响应类型
+    /// 在两端完全共用，因此换传输不影响上层语义。
+    pub fn with_transport(
+        config: ApiClientConfig,
+        transport: Arc<dyn GrpcTransport>,
+    ) -> ApiResult<Self> {
         Ok(Self {
             config: Arc::new(config),
-            http,
+            transport,
         })
     }
 
     pub fn config(&self) -> &ApiClientConfig {
         &self.config
-    }
-
-    fn method_url(&self, method: &str) -> String {
-        format!(
-            "{}/daemon.StartedService/{}",
-            self.config.base_url(),
-            method
-        )
-    }
-
-    fn build_request(&self, method: &str, body: Vec<u8>) -> reqwest::RequestBuilder {
-        let mut req = self
-            .http
-            .post(self.method_url(method))
-            .header("Content-Type", "application/grpc-web+proto")
-            .header("X-Grpc-Web", "1")
-            .header("Accept", "application/grpc-web+proto")
-            .header("TE", "trailers")
-            .body(encode_request_frame(&body));
-        if !self.config.secret.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.config.secret));
-        }
-        req
-    }
-
-    /// server-streaming 专用:为每个长 streaming 调用**新建一个独立 reqwest::Client**,
-    /// 不复用 `self.http`,不与 unary 调用共享任何内部状态(hyper pool / 连接句柄 /
-    /// DNS cache / TLS state 等)。
-    ///
-    /// 根因(2026-09-01 实机诊断):Tauri runtime 下,3 个并发 streaming 共享同一 reqwest
-    /// client 时,sing-box 1.14 gRPC server 会在某个 streaming 首次 send 后立即关闭连接
-    /// (body EOF with 0 bytes)。隔离测试(1 个 client + 1 个 stream)无法复现。
-    /// 改为独立 client 后,3 个 stream 互不干扰,每个走自己的连接池/资源。
-    /// `pool_max_idle_per_host(0)` + 短 timeout 是更彻底的防御:hyper 不会把长 streaming
-    /// 连接放回 idle 池导致 EOF 误判(虽然本场景下 server 端问题是主因)。
-    fn build_streaming_request(
-        &self,
-        method: &str,
-        body: Vec<u8>,
-    ) -> ApiResult<reqwest::RequestBuilder> {
-        // ⚠️ reqwest 0.12 的 footgun:`Duration::from_secs(0)` 在 ClientBuilder::timeout
-        // 里表示"立即超时"(is_timeout=true),不是"无限超时"。streaming 必须不传 timeout。
-        // 同样:`Duration::from_secs(0)` 用在 `connect_timeout` 等其他 timeout 也会触发同样问题。
-        // 这里**只**配置 `pool_max_idle_per_host(0)`,其他全部用 reqwest 默认,行为稳定。
-        // streaming 不设 `timeout`(reqwest 0.12 中 `Duration::ZERO` 表示“立即超时”)，
-        // 且 `pool_max_idle_per_host(0)` 禁用 keep-alive 池。
-        let streaming_http = Self::build_http(None, 0)?;
-        // 排障时临时打开:打印请求全貌(method+url+headers+body hex),用于对比
-        // Tauri runtime 下 reqwest 实际发出的 wire 字节与隔离测试的差异。
-        let url = self.method_url(method);
-        let body_hex: String = body
-            .iter()
-            .take(40)
-            .map(|b| format!("{:02x}", b))
-            .collect::<Vec<_>>()
-            .join(" ");
-        tracing::debug!(
-            "REQ method={} url={} body={}B head=[{}]",
-            method,
-            url,
-            body.len(),
-            body_hex
-        );
-        let mut req = streaming_http
-            .post(url)
-            .header("Content-Type", "application/grpc-web+proto")
-            .header("X-Grpc-Web", "1")
-            .header("Accept", "application/grpc-web+proto")
-            .header("TE", "trailers")
-            .body(encode_request_frame(&body));
-        if !self.config.secret.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.config.secret));
-        }
-        Ok(req)
     }
 
     /// 发起一次 unary RPC
@@ -198,21 +107,7 @@ impl ApiClientHandle {
         body: &[u8],
         timeout: Option<Duration>,
     ) -> ApiResult<Vec<u8>> {
-        let mut req = self.build_request(method, body.to_vec());
-        if let Some(t) = timeout {
-            req = req.timeout(t);
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| ApiError::Http(format!("send: {}", e)))?;
-        let resp = parse_response_headers(resp).await?;
-        let status = resp.grpc_status;
-        let message = resp.grpc_message;
-        if status != 0 {
-            return Err(ApiError::Grpc { status, message });
-        }
-        Ok(resp.body)
+        self.transport.unary(method, body.to_vec(), timeout).await
     }
 
     /// 一次性获取 Groups 快照
@@ -227,10 +122,13 @@ impl ApiClientHandle {
     /// 与 `get_groups_snapshot` 同样取首个 data frame 作为快照。
     /// 用于恢复代理提供者/全量出站列表 UI。
     pub async fn get_outbounds(&self) -> ApiResult<super::types::OutboundList> {
-        let mut stream =
-            HttpStream::new(self.build_streaming_request("SubscribeOutbounds", Vec::new())?)
-                .await?;
-        let frame = stream.next().await?.ok_or(ApiError::Closed)?;
+        let mut stream = self
+            .transport
+            .open_stream("SubscribeOutbounds", Vec::new())
+            .await?;
+        let frame = GrpcStream::next(&mut stream)
+            .await?
+            .ok_or(ApiError::Closed)?;
         super::proto::decode_outbound_list(&frame)
             .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
     }
@@ -361,8 +259,10 @@ impl ApiClientHandle {
     /// SubscribeGroups（server-streaming）
     /// 返回的每帧是 proto Groups(含每个 group 当前 selected / 每个 item 的 url_test_delay)
     pub async fn subscribe_groups(&self) -> ApiResult<GroupsSubscription> {
-        let stream =
-            HttpStream::new(self.build_streaming_request("SubscribeGroups", Vec::new())?).await?;
+        let stream = self
+            .transport
+            .open_stream("SubscribeGroups", Vec::new())
+            .await?;
         let (tx, rx) = mpsc::channel::<Groups>(16);
         let task = tokio::spawn(spawn_groups_loop(stream, tx));
         Ok(GroupsSubscription { rx, _task: task })
@@ -373,8 +273,7 @@ impl ApiClientHandle {
         let mut body = Vec::new();
         body.extend_from_slice(&encode_field_tag(1, 0));
         body.extend_from_slice(&encode_varint_i64(interval_nanos));
-        let stream =
-            HttpStream::new(self.build_streaming_request("SubscribeStatus", body)?).await?;
+        let stream = self.transport.open_stream("SubscribeStatus", body).await?;
         let (tx, rx) = mpsc::channel::<Status>(32);
         let task = tokio::spawn(spawn_status_loop(stream, tx));
         Ok(StatusSubscription { rx, _task: task })
@@ -384,9 +283,10 @@ impl ApiClientHandle {
     /// 返回 ServiceStatus{status: IDLE/STARTING/STARTED/STOPPING/FATAL, errorMessage}
     /// 用于探测内核运行状态(替代 1.13 的 experimental.clash_api HTTP /version)。
     pub async fn subscribe_service_status(&self) -> ApiResult<ServiceStatusSubscription> {
-        let stream =
-            HttpStream::new(self.build_streaming_request("SubscribeServiceStatus", Vec::new())?)
-                .await?;
+        let stream = self
+            .transport
+            .open_stream("SubscribeServiceStatus", Vec::new())
+            .await?;
         let (tx, rx) = mpsc::channel::<super::types::ServiceStatusSnapshot>(8);
         let task = tokio::spawn(spawn_service_status_loop(stream, tx));
         Ok(ServiceStatusSubscription { rx, _task: task })
@@ -394,8 +294,10 @@ impl ApiClientHandle {
 
     /// SubscribeLog（server-streaming）
     pub async fn subscribe_log(&self) -> ApiResult<LogSubscription> {
-        let stream =
-            HttpStream::new(self.build_streaming_request("SubscribeLog", Vec::new())?).await?;
+        let stream = self
+            .transport
+            .open_stream("SubscribeLog", Vec::new())
+            .await?;
         let (tx, rx) = mpsc::channel::<Log>(64);
         let task = tokio::spawn(spawn_log_loop(stream, tx));
         Ok(LogSubscription { rx, _task: task })
@@ -410,8 +312,10 @@ impl ApiClientHandle {
         &self,
         kind: ServiceStreamKind,
     ) -> ApiResult<ServiceSubscription> {
-        let stream =
-            HttpStream::new(self.build_streaming_request(kind.method(), Vec::new())?).await?;
+        let stream = self
+            .transport
+            .open_stream(kind.method(), Vec::new())
+            .await?;
         let (tx, rx) = mpsc::channel::<Vec<super::types::Service>>(16);
         let task = tokio::spawn(spawn_service_loop(stream, tx, kind));
         Ok(ServiceSubscription { rx, _task: task })
@@ -422,9 +326,10 @@ impl ApiClientHandle {
     /// ⚠️ 上游没有 `NetworkQualityTest` unary 方法，只有 server-streaming 版本。
     pub async fn network_quality_test(&self) -> ApiResult<super::types::NetworkQualityResult> {
         const TIMEOUT: Duration = Duration::from_secs(90);
-        let mut stream =
-            HttpStream::new(self.build_streaming_request("StartNetworkQualityTest", Vec::new())?)
-                .await?;
+        let mut stream = self
+            .transport
+            .open_stream("StartNetworkQualityTest", Vec::new())
+            .await?;
         let deadline = tokio::time::Instant::now() + TIMEOUT;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -433,7 +338,7 @@ impl ApiClientHandle {
                     "network quality test timed out (90s)".to_string(),
                 ));
             }
-            let next = tokio::time::timeout(remaining, stream.next()).await;
+            let next = tokio::time::timeout(remaining, GrpcStream::next(&mut stream)).await;
             let frame = match next {
                 Ok(Ok(Some(buf))) => buf,
                 Ok(Ok(None)) => {
@@ -467,8 +372,10 @@ impl ApiClientHandle {
         let mut body = Vec::new();
         body.extend_from_slice(&encode_field_tag(1, 0));
         body.extend_from_slice(&encode_varint_i64(interval_nanos));
-        let stream =
-            HttpStream::new(self.build_streaming_request("SubscribeConnections", body)?).await?;
+        let stream = self
+            .transport
+            .open_stream("SubscribeConnections", body)
+            .await?;
         let (tx, rx) = mpsc::channel::<ConnectionEvents>(128);
         let task = tokio::spawn(spawn_connections_loop(stream, tx));
         Ok(ConnectionsSubscription { rx, _task: task })
@@ -507,13 +414,13 @@ impl ApiClientHandle {
 
 /// 解析好的 HTTP/1.1 gRPC-Web 响应
 #[derive(Debug, Default, Clone)]
-struct ParsedResponse {
+pub(crate) struct ParsedResponse {
     /// protobuf body（unary 调用的返回数据，多个 data frame 拼接）
-    body: Vec<u8>,
+    pub(crate) body: Vec<u8>,
     /// gRPC 状态码（0 表示 OK）
-    grpc_status: i32,
+    pub(crate) grpc_status: i32,
     /// gRPC 错误描述
-    grpc_message: String,
+    pub(crate) grpc_message: String,
 }
 
 /// 从 **HTTP 响应头** 提取 gRPC 状态与描述。
@@ -546,7 +453,7 @@ fn grpc_status_from_headers(headers: &reqwest::header::HeaderMap) -> (i32, Strin
     (status, message)
 }
 
-async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResponse> {
+pub(crate) async fn parse_response_headers(resp: reqwest::Response) -> ApiResult<ParsedResponse> {
     let status = resp.status();
     if !status.is_success() {
         let text = resp.text().await.unwrap_or_default();
@@ -709,7 +616,7 @@ pub struct HttpStream {
 }
 
 impl HttpStream {
-    async fn new(req: reqwest::RequestBuilder) -> ApiResult<Self> {
+    pub(crate) async fn new(req: reqwest::RequestBuilder) -> ApiResult<Self> {
         let resp = req.send().await.map_err(|e| {
             // 完整诊断:输出 reqwest 错误的所有结构化信息,定位 send 阶段失败根因
             ApiError::Http(format!(
@@ -855,15 +762,23 @@ impl HttpStream {
     }
 }
 
+/// 让 gRPC-Web 的 HTTP 流满足通用传输抽象：上层订阅循环只认 `GrpcStream`，
+/// 不关心底层是 HTTP/1.1 chunked 还是 HTTP/2 + Unix socket。
+impl GrpcStream for HttpStream {
+    fn next(&mut self) -> BoxFuture<'_, ApiResult<Option<Vec<u8>>>> {
+        Box::pin(async move { HttpStream::next(self).await })
+    }
+}
+
 /// 占位句柄（保持 API 兼容；任务已 spawn，不需要用户保留）
 pub struct HttpStreamHandle;
 
-fn spawn_status_loop(
-    mut stream: HttpStream,
+fn spawn_status_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
     tx: mpsc::Sender<Status>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match super::proto::decode_status(&buf) {
                 Ok(v) => {
                     if tx.send(v).await.is_err() {
@@ -876,12 +791,12 @@ fn spawn_status_loop(
     })
 }
 
-fn spawn_groups_loop(
-    mut stream: HttpStream,
+fn spawn_groups_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
     tx: mpsc::Sender<Groups>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match super::proto::decode_groups(&buf) {
                 Ok(v) => {
                     if tx.send(v).await.is_err() {
@@ -894,12 +809,12 @@ fn spawn_groups_loop(
     })
 }
 
-fn spawn_service_status_loop(
-    mut stream: HttpStream,
+fn spawn_service_status_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
     tx: mpsc::Sender<super::types::ServiceStatusSnapshot>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match super::proto::decode_service_status(&buf) {
                 Ok(v) => {
                     if tx.send(v).await.is_err() {
@@ -912,13 +827,13 @@ fn spawn_service_status_loop(
     })
 }
 
-fn spawn_service_loop(
-    mut stream: HttpStream,
+fn spawn_service_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
     tx: mpsc::Sender<Vec<super::types::Service>>,
     kind: ServiceStreamKind,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match kind.decode(&buf) {
                 Ok(services) => {
                     if tx.send(services).await.is_err() {
@@ -931,9 +846,12 @@ fn spawn_service_loop(
     })
 }
 
-fn spawn_log_loop(mut stream: HttpStream, tx: mpsc::Sender<Log>) -> tokio::task::JoinHandle<()> {
+fn spawn_log_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
+    tx: mpsc::Sender<Log>,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match super::proto::decode_log(&buf) {
                 Ok(v) => {
                     if tx.send(v).await.is_err() {
@@ -946,12 +864,12 @@ fn spawn_log_loop(mut stream: HttpStream, tx: mpsc::Sender<Log>) -> tokio::task:
     })
 }
 
-fn spawn_connections_loop(
-    mut stream: HttpStream,
+fn spawn_connections_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
     tx: mpsc::Sender<ConnectionEvents>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        while let Ok(Some(buf)) = stream.next().await {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
             match super::proto::decode_connection_events(&buf) {
                 Ok(v) => {
                     if tx.send(v).await.is_err() {
@@ -1160,7 +1078,7 @@ pub fn encode_varint_i64(v: i64) -> Vec<u8> {
 }
 
 /// 构造 gRPC-Web 请求 body：`[flag:1=0][len:4 BE][protobuf]`
-pub fn encode_request_frame(protobuf_body: &[u8]) -> Vec<u8> {
+pub(crate) fn encode_request_frame(protobuf_body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(5 + protobuf_body.len());
     out.push(0x00); // 1 = compressed flag; 0 means uncompressed
     let len = protobuf_body.len() as u32;

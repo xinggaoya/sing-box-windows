@@ -9,7 +9,7 @@ Rust + Tauri 后端根目录，聚合命令注册、插件配置、平台打包�
 ```
 src-tauri/
 ├── src/            # 业务代码（app/entity/platform/process/types/utils + lib.rs/main.rs/error.rs）
-│   └── app/singbox_api/  # sing-box 1.14+ 官方 gRPC API 客户端（gRPC-Web over HTTP/1.1）
+
 ├── types/generated/ # ts-rs 本地中间产物（gitignore），勿依赖勿修改
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
 ├── tauri.conf.json # 应用窗口/打包配置（基线 decorations:false；macOS 由 tauri.macos.conf.json 切原生 Overlay，bundle 全平台目标）
@@ -23,8 +23,8 @@ src-tauri/
 | -------------- | ----------------- | ----------------------------------- |
 | 命令注册总入口 | `src/lib.rs`      | `invoke_handler`（88 个命令）暴露边界 |
 | 进程主入口     | `src/main.rs`     | 仅启动入口，逻辑薄                  |
-| 后端分层实现   | `src/app/`        | core/network/singbox/singbox_api/storage/system/tray |
-| gRPC API 客户端 | `src/app/singbox_api/` | 替代 experimental.clash_api    |
+| 后端分层实现   | `src/app/`        | core/network/singbox/storage/system/tray |
+| gRPC API 客户端 | `crates/singbox-api/` | 替代 experimental.clash_api；桌面端经 `app/mod.rs` 的 `pub use singbox_api;` 保持旧路径兼容 |
 | 内核安装态判定 | `src/app/core/kernel_service/installation.rs` | 文件层事实：已安装 / 文件丢失（疑似被杀软隔离）/ 未安装 / 文件存在但不可读；`check_kernel_version` 与 `get_kernel_installation` 共用同一判定 |
 | 路由 / DNS 规则语义 | `src/app/singbox/config_rules.rs` | 生成路径与补丁路径共用的规则定义与对齐（含 `action: resolve`） |
 | 配置生成 / 补丁 | `src/app/singbox/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
@@ -58,9 +58,9 @@ cd src-tauri && cargo test
 
 - `tauri_plugin_websocket` 仅在 `lib.rs` 注册一次，无重复注册；但运行态数据已改走 gRPC 订阅 → Tauri event，该插件属遗留。
 - `Cargo.toml` 配置了激进的 release profile（LTO/codegen-units=1/strip/panic=abort），排障时注意 release 与 dev 行为差异（panic 直接 abort，不可恢复）。
-- **API 协议**：内核交互使用 sing-box 1.14+ 官方 `type: "api"`（gRPC-Web over HTTP/1.1），由 `src/app/singbox_api/` 客户端实现；metacubexd 兼容层（`experimental.clash_api`）已彻底移除。
+- **API 协议**：内核交互使用 sing-box 1.14+ 官方 `type: "api"`（gRPC-Web over HTTP/1.1），由 `crates/singbox-api/` 客户端实现；metacubexd 兼容层（`experimental.clash_api`）已彻底移除。
 - **「已安装」与「运行中」是两件事**：状态接口 `kernel_get_status_enhanced_v2` 里的 `version` 取自**运行中**内核的 gRPC `GetVersion`，内核一停就是 `null`；文件层事实走 `installed` / `installed_version` / `install_state`（由 `installation.rs` 给出）。前端**不得**用 `version` 判断「内核是否已安装」——那会把「内核没在跑」误报成「未安装」。
-- **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `singbox_api/` 无需跟版。内核版本号的兜底值在 `core/kernel_service/download.rs`（现为 1.14.4）。
+- **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `crates/singbox-api/` 无需跟版。内核版本号的兜底值在 `core/kernel_service/download.rs`（现为 1.14.4）。
 - **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`core/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
 - **应用更新**不走 tauri-plugin-updater，由 `system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
 - 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口基线配置 `decorations: false` 自绘顶栏，**macOS 例外**：由 `tauri.macos.conf.json` 在**建窗期**就用系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影），Windows / Linux 保持无边框自绘。⚠️ 不要在运行时用 `set_decorations` 切换 macOS 窗口样式（GCD 延迟生效会丢 `FullSizeContentView`）。

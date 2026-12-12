@@ -3,6 +3,8 @@
 **编写日期**：2026-10-19
 **对应文档**：`docs/gap-analysis-vs-mature-projects.md`（差距分析）
 **范围**：仅覆盖差距分析中的 ①（存量能力接线）与 ③（配置生成双模型收敛），不含 WebDAV / 覆写 / 快捷键 / PAC 等竞品标配补齐项。
+> **路径注记**：本文记录的 `src-tauri/src/app/singbox_api/` 已在共享核心重构中迁移至 `crates/singbox-api/`（见 `docs/mobile-unification-design.md`）。
+
 
 > **实施状态（2026-10-19）：阶段 0 / 阶段 1 / 阶段 2 已全部实施完毕并通过全部门禁。**
 >

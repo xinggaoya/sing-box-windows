@@ -3,7 +3,8 @@ pub mod constants;
 pub mod storage; // 重新启用存储模块
 
 // sing-box 1.14+ 官方 gRPC API 客户端（替代 experimental.clash_api）
-pub mod singbox_api;
+// gRPC 客户端已独立成 crate（`singbox-api`），这里转出以保持既有路径可用。
+pub use singbox_api;
 
 // sing-box 配置生成与设置同步
 pub mod singbox;

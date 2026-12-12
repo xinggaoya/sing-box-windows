@@ -14,10 +14,13 @@
 
 ```
 ./
+├── crates/              # Cargo workspace 成员（与桌面/移动端共用的共享核心）
+│   ├── singbox-core/    # 纯逻辑：模型 / TUN profile / 配置生成 / 订阅解析（禁 tauri、sqlx）
+│   └── singbox-api/     # gRPC 协议层：daemon 协议编解码 + 可替换传输层（GrpcTransport trait）
 ├── scripts/             # 内核下载 fetch-kernel、tauri wrapper、目标矩阵、i18n 校验、国家码生成
 ├── src-tauri/           # Rust 后端 + Tauri 打包
 │   └── src/
-│       ├── app/             # 业务分层（core/network/singbox/singbox_api/storage/system/tray/constants）
+│       ├── app/             # 业务分层（core/network/singbox/storage/system/tray/constants）
 │       ├── entity/          # 数据模型（config/github）
 │       ├── platform/        # 平台特定实现（windows/linux/macos）
 │       ├── process/         # 内核进程管理 ProcessManager
@@ -63,7 +66,9 @@
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
 | 路由与托盘空白页     | `src/router/index.ts`, `src/views/BlankView.vue`  | `/blank` 是非标准但关键路径              |
 | 语言切换生效链路     | `src/stores/app/LocaleStore.ts`                    | `currentLocale` 必须同步到 `i18n.global.locale`，否则 store/service 层的 `i18n.global.t` 停在初始语言 |
-| gRPC API 客户端      | `src-tauri/src/app/singbox_api/`                  | 替代 experimental.clash_api              |
+| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象 |
+| 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
+| gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
 | 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 87 个命令；setup 同步+异步初始化链       |
 | 内核生命周期         | `src-tauri/src/app/core/kernel_service/`          | orchestrator/runtime/guard/state/event/archive/health |
 | 内核存活判定         | `src-tauri/src/app/core/kernel_service/health.rs` | 唯一判定入口：端口 > 托管句柄 > 平台扫描 |

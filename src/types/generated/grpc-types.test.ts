@@ -27,7 +27,7 @@ import { resolve } from 'node:path'
 
 const ROOT = resolve(process.cwd())
 const GENERATED_DIR = resolve(ROOT, 'src/types/generated')
-const RUST_TYPES = resolve(ROOT, 'src-tauri/src/app/singbox_api/types.rs')
+const RUST_TYPES = resolve(ROOT, 'crates/singbox-api/src/types.rs')
 const RUST_DESKTOP_DIR = resolve(ROOT, 'src-tauri/src')
 const RUST_CRATES_DIR = resolve(ROOT, 'crates')
 
@@ -40,6 +40,8 @@ const readRust = (file: string) => readFileSync(file, 'utf8')
  * （ts-rs 的默认导出目录），因此不同深度的 crate 前缀不同：
  * - `src-tauri/`（深度 1）→ `../../src/types/generated/`
  * - `crates/<name>/`（深度 2）→ `../../../src/types/generated/`
+ *
+ * 共享核心重构后跨语言类型集中在 `crates/singbox-api/src/types.rs`。
  *
  * 两者最终都落在仓库根的 `src/types/generated/`（git 跟踪目录）。
  */

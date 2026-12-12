@@ -4304,6 +4304,7 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2 0.10.9",
+ "singbox-api",
  "singbox-core",
  "sqlx",
  "tar",
@@ -4331,6 +4332,20 @@ dependencies = [
  "windows 0.61.3",
  "winreg 0.52.0",
  "zip",
+]
+
+[[package]]
+name = "singbox-api"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "tracing",
+ "ts-rs",
 ]
 
 [[package]]

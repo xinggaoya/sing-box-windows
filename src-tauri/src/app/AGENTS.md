@@ -13,7 +13,6 @@ src-tauri/src/app/
 ├── system/        # 更新（自研）、权限、系统状态、后台任务、启动恢复、窗口原生外观
 ├── storage/       # SQLite 服务与状态模型（含 custom_rule）
 ├── singbox/       # 配置语义与渲染（config_intent / config_render / config_generator / settings_patch / ownership）
-├── singbox_api/   # sing-box 1.14+ 官方 gRPC API 客户端
 ├── tray/          # 托盘初始化、状态刷新、动作分发
 └── constants/     # 领域常量
 ```
@@ -31,7 +30,7 @@ src-tauri/src/app/
 | 配置渲染共享层     | `singbox/config_render.rs`              | 入口 / 假 DNS server / 规则等两条路径共用的纯函数 |
 | 配置补丁（按归属） | `singbox/settings_patch.rs`             | 在已有配置上按 tag 打补丁；外来配置只改端口 |
 | 配置归属判定       | `singbox/ownership.rs`                  | 记录本程序创建的 tag；落库 `managed_config_tags:<路径>` |
-| gRPC API 交互     | `singbox_api/` + `core/proxy_service/` | 替代 experimental.clash_api |
+| gRPC API 交互     | `crates/singbox-api/` + `core/proxy_service/` | 替代 experimental.clash_api |
 | 自定义规则 CRUD   | `core/proxy_service/custom_rule_crud.rs` + `storage/custom_rule.rs` | 5 个命令，存 `generic_config` 表 key=`custom_rules`；所有写活动配置的出口都要重注入 |
 | 运行时路由规则（只读） | `core/proxy_service/route_rule_reader.rs` | 读活动配置文件 `route.rules`（上游无 `GetRules`） |
 | 提权状态判定      | `system/elevation/`                     | `state.rs` 为平台无关合并规则（可跨平台单测），`windows.rs` 读进程 token |
@@ -78,7 +77,7 @@ cd src-tauri && cargo clippy
 - ⚠️ **机场下发的 sing-box JSON 也是「透传」路径**：`extract_nodes_from_subscription` 对 JSON 出站不做字段转换，因此 `server_ports` 单端口、`up` 用内核不认的单位、`shadowsocksr`/`tailscale` 这类内核已不支持的类型都会让内核拒绝**整份**配置。`sanitize_singbox_outbound` 负责兜底规范化，出站类型白名单见 `is_supported_outbound_type`。
 - ⚠️ **sing-box 的出站字段约束会毒化整份配置**：一个字段不合法的出站会让内核拒绝**整份**配置（同订阅其它正常节点一起失效）。典型雷区：`hysteria` 出站的 `up`/`down` 缺失 → `missing upload speed`；REALITY 客户端缺 `tls.utls` → `uTLS is required by reality client`；`server_ports` 写成单端口 → `bad port range`；uTLS 指纹 / VMess `security` / SS `plugin` 写了内核不认的值 → `unknown ...`。改 `subscription_service/parser.rs` 的转换逻辑后，**必须用真实内核跑一遍 `sing-box check`**——`parser.tests.rs` 里的 `converted_clash_outbounds_should_pass_sing_box_check` 就是这道门禁（找不到随包内核时自动跳过）。
 - `system/background_tasks` 在启动自动运行，新增任务需评估启动时序与资源占用；`lib.rs` setup 后是单任务顺序初始化链（存储 → 启动恢复 → 残留进程清理 → 订阅升级刷新 → 内核自动管理 → 托盘刷新 → 后台任务 → 订阅自动更新），勿乱序。
-- `singbox_api/` 客户端实现 gRPC-Web over HTTP/1.1 协议（参照 sing-box-dashboard `src/api/websocket.ts` 的帧格式）；无 prost 依赖，所有 protobuf 解码手写在 `singbox_api/proto.rs`，reqwest client 需 `.no_proxy()`。
+- `crates/singbox-api/` 客户端实现 gRPC-Web over HTTP/1.1 协议（参照 sing-box-dashboard `src/api/websocket.ts` 的帧格式）；无 prost 依赖，所有 protobuf 解码手写在 `crates/singbox-api/src/proto.rs`，reqwest client 需 `.no_proxy()`。传输层已抽成 `GrpcTransport`/`GrpcStream` trait（`crates/singbox-api/src/transport/`），移动端接入原生 gRPC 时只需另实现一个传输。
 - metacubexd 预下载（`core/kernel_service/embedded.rs::ensure_external_ui`）已删除；启动时不再下载 metacubexd UI。
 - DNS 1.14：mDNS server 在 `singbox/config_render.rs` 渲染；假 DNS 规则采用官方标准写法（把 A/AAAA 查询**路由**到 `dns_fakeip` server），**不用** `action: evaluate` + `tag`——后者只打标记不做路由，没有配套 `match_response` 规则时不会生效。
 - ⚠️ **`http_clients` 的直连客户端不能写 `detour`**：sing-box 1.14+ 的 `common/dialer/detour.go` 对「detour 指向空 direct 出站」直接判定为无意义并让内核**启动失败**（`detour to an empty direct outbound makes no sense`）。直连必须表达成**不写 `detour`**（`http_client` 不写 detour 时走系统 dialer，语义同样是直连）。统一由 `singbox/config_render.rs::build_http_clients` 渲染，生成路径与补丁路径共用；补丁路径还会纠正存量配置里写错的 `detour: "direct"`。改下载出站相关逻辑时务必守住这条。

@@ -21,13 +21,13 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Groups.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Groups.ts")]
 pub struct Groups {
     pub group: Vec<Group>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Group.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Group.ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct Group {
@@ -42,7 +42,7 @@ pub struct Group {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/GroupItem.ts")]
+#[ts(export, export_to = "../../../src/types/generated/GroupItem.ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct GroupItem {
@@ -58,7 +58,7 @@ pub struct GroupItem {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/OutboundList.ts")]
+#[ts(export, export_to = "../../../src/types/generated/OutboundList.ts")]
 pub struct OutboundList {
     pub outbounds: Vec<GroupItem>,
 }
@@ -72,7 +72,7 @@ pub struct OutboundList {
 /// `SubscribeOpenConnectStatus` / `SubscribeOpenVPNStatus` 四条流里读，
 /// 由后端聚合后通过 Tauri event 推给前端（见 `kernel_service/event.rs`）。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Service.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Service.ts")]
 pub struct Service {
     /// 端点 / 服务器 tag
     pub name: String,
@@ -91,7 +91,7 @@ pub struct Service {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/ServiceList.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ServiceList.ts")]
 pub struct ServiceList {
     pub services: Vec<Service>,
 }
@@ -104,7 +104,7 @@ pub struct ServiceList {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(
     export,
-    export_to = "../../src/types/generated/NetworkQualityResult.ts"
+    export_to = "../../../src/types/generated/NetworkQualityResult.ts"
 )]
 pub struct NetworkQualityResult {
     pub tcp_rtt_ms: i32,
@@ -133,7 +133,10 @@ pub struct NetworkQualityFrame {
 /// sing-box 1.14 新增：已弃用字段告警（GetDeprecatedWarnings）
 /// 用于启动后提示用户哪些配置字段将在后续版本（1.16）被移除。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/DeprecatedWarning.ts")]
+#[ts(
+    export,
+    export_to = "../../../src/types/generated/DeprecatedWarning.ts"
+)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct DeprecatedWarning {
@@ -146,13 +149,16 @@ pub struct DeprecatedWarning {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/DeprecatedWarnings.ts")]
+#[ts(
+    export,
+    export_to = "../../../src/types/generated/DeprecatedWarnings.ts"
+)]
 pub struct DeprecatedWarnings {
     pub warnings: Vec<DeprecatedWarning>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, TS)]
-#[ts(export, export_to = "../../src/types/generated/ServiceStatus.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ServiceStatus.ts")]
 #[serde(rename_all = "lowercase")]
 #[ts(rename_all = "lowercase")]
 pub enum ServiceStatus {
@@ -165,7 +171,7 @@ pub enum ServiceStatus {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Status.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Status.ts")]
 pub struct Status {
     /// i64/u64 在 JSON 里是普通数字，统一覆写成 `number`（见 GroupItem::url_test_time）。
     #[ts(type = "number")]
@@ -185,7 +191,7 @@ pub struct Status {
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, TS)]
-#[ts(export, export_to = "../../src/types/generated/LogLevel.ts")]
+#[ts(export, export_to = "../../../src/types/generated/LogLevel.ts")]
 #[serde(rename_all = "lowercase")]
 #[ts(rename_all = "lowercase")]
 pub enum LogLevel {
@@ -200,21 +206,24 @@ pub enum LogLevel {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/LogEntry.ts")]
+#[ts(export, export_to = "../../../src/types/generated/LogEntry.ts")]
 pub struct LogEntry {
     pub level: LogLevel,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Log.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Log.ts")]
 pub struct Log {
     pub messages: Vec<LogEntry>,
     pub reset: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, TS)]
-#[ts(export, export_to = "../../src/types/generated/ConnectionEventType.ts")]
+#[ts(
+    export,
+    export_to = "../../../src/types/generated/ConnectionEventType.ts"
+)]
 pub enum ConnectionEventType {
     #[default]
     New = 0,
@@ -223,7 +232,7 @@ pub enum ConnectionEventType {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/ConnectionEvent.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ConnectionEvent.ts")]
 pub struct ConnectionEvent {
     #[serde(rename = "type")]
     #[ts(rename = "type")]
@@ -239,14 +248,14 @@ pub struct ConnectionEvent {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/ConnectionEvents.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ConnectionEvents.ts")]
 pub struct ConnectionEvents {
     pub events: Vec<ConnectionEvent>,
     pub reset: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/Connection.ts")]
+#[ts(export, export_to = "../../../src/types/generated/Connection.ts")]
 pub struct Connection {
     pub id: String,
     pub inbound: String,
@@ -283,7 +292,7 @@ pub struct Connection {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
-#[ts(export, export_to = "../../src/types/generated/ClashModeStatus.ts")]
+#[ts(export, export_to = "../../../src/types/generated/ClashModeStatus.ts")]
 #[serde(rename_all = "camelCase")]
 #[ts(rename_all = "camelCase")]
 pub struct ClashModeStatus {
@@ -294,7 +303,7 @@ pub struct ClashModeStatus {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
 #[ts(
     export,
-    export_to = "../../src/types/generated/ServiceStatusSnapshot.ts"
+    export_to = "../../../src/types/generated/ServiceStatusSnapshot.ts"
 )]
 pub struct ServiceStatusSnapshot {
     pub status: ServiceStatus,
