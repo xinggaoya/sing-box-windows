@@ -94,7 +94,10 @@ jobs:
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
       - name: Rust clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        # 必须带 --workspace：src-tauri 只是 workspace 的一个成员，
+        # 不加的话只会选中 sing-box-windows 这一个包，
+        # singbox-core（核心 crate，含黄金样本守护测试）拿不到 clippy。
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 
       - name: Fetch kernel for sing-box check gate
         # subscription_service 的转换逻辑有"真实内核校验"门禁
@@ -105,4 +108,5 @@ jobs:
         run: node scripts/fetch-kernel.mjs --platform linux --arch amd64 --version 1.14.4
 
       - name: Rust test
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        # 必须带 --workspace：否则 singbox-core 的 102 个测试（含 3 个黄金样本守护）不会执行
+        run: cargo test --manifest-path src-tauri/Cargo.toml --workspace

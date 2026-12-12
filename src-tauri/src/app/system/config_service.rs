@@ -293,7 +293,7 @@ async fn update_singbox_config_ports(
     // 修改API端口和代理端口
     if let Some(config_obj) = config.as_object_mut() {
         sanitize_geoip_private_rule_sets(config_obj);
-        ensure_kernel_log_output(config_obj, default_gen_paths().kernel_work_dir.as_deref());
+        ensure_kernel_log_output(config_obj, Some(&paths::get_kernel_work_dir()));
 
         // 更新 sing-box 1.14+ 官方 gRPC API 服务（type=api）的监听端口。
         // 兼容两种结构：顶层 services 数组或实验性 experimental.api 兜底。

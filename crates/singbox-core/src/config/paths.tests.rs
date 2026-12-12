@@ -17,14 +17,23 @@ use std::path::PathBuf;
 fn generate_base_config_without_paths_omits_log_output_and_initial_path() {
     let config = generate_base_config(&AppConfig::default(), &GenPaths::default());
 
-    let log = config.get("log").and_then(Value::as_object);
+    // log 段必须存在：若整段被丢掉，下面的断言会退化成恒真而抓不到回归
+    let log = config
+        .get("log")
+        .and_then(Value::as_object)
+        .expect("log 段应存在");
     assert!(
-        log.map(|o| !o.contains_key("output")).unwrap_or(true),
+        !log.contains_key("output"),
         "路径缺失时不应写 log.output，实际: {:?}",
-        config.get("log")
+        log
     );
 
-    for rs in config["route"]["rule_set"].as_array().unwrap() {
+    let rule_sets = config["route"]["rule_set"]
+        .as_array()
+        .expect("route.rule_set 应为数组");
+    // rule_set 不能为空：否则循环体不执行，断言同样会退化成恒真
+    assert!(!rule_sets.is_empty(), "route.rule_set 不应为空");
+    for rs in rule_sets {
         assert!(
             rs.get("initial_path").is_none(),
             "rule-set 缓存目录缺失时不应写 initial_path，实际: {}",
