@@ -25,3 +25,7 @@ pub struct GenPaths {
     /// rule-set 本地缓存目录：每个远程 rule-set 的初始副本写在其下（`<dir>/<tag>.srs`）。
     pub rule_set_cache_dir: Option<PathBuf>,
 }
+
+#[cfg(test)]
+#[path = "paths.tests.rs"]
+mod tests;
