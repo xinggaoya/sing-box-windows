@@ -114,3 +114,9 @@ jobs:
       - name: Rust test
         # 必须带 --workspace：否则 singbox-core 的 171 个测试（含 3 个黄金样本守护）不会执行
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
+
+      - name: Verify shared-core tests actually ran
+        # 结果层面的守护：不看 CI 配置怎么写，直接确认 singbox-core 的测试
+        # 真的执行了、数量达标、且没有被 #[ignore] 掉。
+        # 任何配置层面的绕过（--doc / --exclude / [lib] test = false …）都逃不过它。
+        run: node scripts/verify-core-tests.mjs

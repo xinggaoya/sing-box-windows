@@ -48,6 +48,32 @@ const REQUIRED_PACKAGES = ['singbox-core', 'singbox-api', 'sing-box-windows']
  * 块标量里的多行会被拼成一条命令（按行连接），
  * 这样「把命令拆成多行」不会让命令从守护的视野里消失。
  */
+/**
+ * 剥掉 shell 行尾注释（`# …`）。
+ *
+ * 必须处理引号：`echo "a # b"` 里的 `#` 不是注释。
+ * 不剥注释的话，`cargo test … # --workspace` 这种「把开关写进注释」
+ * 的写法会骗过 `includes('--workspace')` 断言。
+ */
+function stripShellComment(line) {
+  let quote = null
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i]
+    if (quote) {
+      if (char === quote && line[i - 1] !== '\\') quote = null
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === '#' && (i === 0 || /\s/.test(line[i - 1]))) {
+      return line.slice(0, i)
+    }
+  }
+  return line
+}
+
 function collectRunCommands(text) {
   const lines = text.split('\n')
   const commands = []
@@ -59,8 +85,8 @@ function collectRunCommands(text) {
 
     const afterRun = trimmed.slice('run:'.length).trim()
 
-    // 块标量：run: |  /  run: |-  /  run: >  /  run: >-
-    if (afterRun === '|' || afterRun === '|-' || afterRun === '>' || afterRun === '>-') {
+    // 块标量：run: |  /  |-  /  >  /  >-  以及带显式缩进指示符的 |2 / |+ / >2- 等
+    if (/^[|>][0-9]*[-+]?$/.test(afterRun)) {
       const indent = line.length - line.trimStart().length
       const block = []
       let j = i + 1
@@ -96,23 +122,36 @@ function collectRunCommands(text) {
  */
 function assertNoWeakening(command) {
   // 词边界匹配：避免将来出现 `--skipped` 之类合法参数时被误伤
-  const forbidden = ['--exclude', '--no-run', '--skip', '--ignored']
+  // `--doc` / `--examples` 是 **target 过滤器**：加上它们 cargo 只跑 doctest / 示例目标，
+  // 单元测试一个不跑而退出码仍是 0。
+  const forbidden = ['--exclude', '--no-run', '--skip', '--ignored', '--doc', '--examples']
   for (const flag of forbidden) {
     const pattern = new RegExp(`(^|\\s)${flag}(\\s|=|$)`)
     assert.ok(
       !pattern.test(command),
-      `cargo 门禁不允许削弱参数 \`${flag}\`（会让命令退出码为 0 却跳过真实用例）：${command}`
+      `cargo 门禁不允许削弱参数 \`${flag}\`（会让命令退出码为 0 却跳过真实用例）：${command}`,
     )
   }
   // `-- --skip` / `-- --ignored` 是传给测试二进制的那一段
   assert.ok(
     !/\s--\s+--(skip|ignored)\b/.test(command),
-    `cargo 门禁不允许把 --skip / --ignored 透传给测试二进制：${command}`
+    `cargo 门禁不允许把 --skip / --ignored 透传给测试二进制：${command}`,
   )
   // 管道：退出码会变成管道末端的状态，测试挂了 CI 仍然绿
   assert.ok(
     !command.includes('|'),
-    `cargo 门禁不允许用管道（退出码会变成管道末端的状态）：${command}`
+    `cargo 门禁不允许用管道（退出码会变成管道末端的状态）：${command}`,
+  )
+  // shell 变量：$CARGO_ARGS 可以在运行时塞进 --exclude，静态看不到值。
+  // CI 里的 cargo 命令不需要变量传参——需要就直接写出来。
+  assert.ok(
+    !/\$\{?[A-Za-z_]/.test(command),
+    `cargo 门禁不允许用 shell 变量传参（变量值静态不可见，可能藏 --exclude）：${command}`,
+  )
+  // GitHub Actions 表达式：${{ env.X }} 同理
+  assert.ok(
+    !/\$\{\{/.test(command),
+    `cargo 门禁不允许用 GitHub Actions 表达式传参（值静态不可见）：${command}`,
   )
 }
 
@@ -120,58 +159,87 @@ function assertNoWeakening(command) {
  * 取 cargo 步骤所在的 YAML 片段，检查有没有 `continue-on-error: true`。
  */
 function hasContinueOnError(text) {
-  return /continue-on-error:\s*true/.test(text)
+  // 大小写不敏感 + 识别 `${{ … }}` 表达式：
+  // YAML 的 `True` / `TRUE` 与 GitHub 的 `${{ true }}` 都是合法写法。
+  return /continue-on-error:\s*(\$\{\{.*\}\}?|true)/i.test(text)
+}
+
+/**
+ * 检测 workflow 里有没有条件跳过（`if:`）。
+ *
+ * `if: false` / `if: ${{ false }}` / job 级的 `if: github.event_name == 'push'`
+ * 都能让 cargo 步骤（或整个 job）不执行，而 CI 仍然是绿的。
+ *
+ * 本仓库的 CI 目前没有任何条件分支（所有 step 都无条件跑），
+ * 因此「出现 `if:`」本身就值得拦一下——真需要条件时再显式放宽。
+ */
+function hasConditionalSkip(text) {
+  return text.split('\n').some((line) => {
+    const trimmed = line.trim()
+    if (trimmed.startsWith('#')) return false
+    return /(^|\s)if\s*:/.test(trimmed)
+  })
 }
 
 test('cargo 门禁必须作用于整个 workspace', () => {
   const ci = readText(CI_FILE)
   const commands = collectRunCommands(ci)
 
-  const cargoCommands = commands.filter((command) => command.startsWith('cargo '))
+  // ⚠️ 不能只看行首：`sh -c "cargo test …"`、`$CARGO_ARGS`、alias 等会让命令不以
+  //    `cargo ` 开头而整条隐身。只要文本里出现 `cargo` 就当候选，逐条判定。
+  const cargoCommands = commands.filter((command) => /(^|\s|["'`])cargo\s/.test(command))
   assert.ok(cargoCommands.length > 0, 'ci.yml 里应至少有一条 cargo 命令')
 
   // ⚠️ 逐条检查**所有**匹配的 cargo 命令，而不是只看第一条——
   //    否则第二条 cargo test 就可以悄悄去掉 --workspace。
-  const clippy = cargoCommands.filter((command) => command.startsWith('cargo clippy'))
+  const clippy = cargoCommands.filter((command) => /(^|\s|["'`])cargo\s+clippy(\s|$)/.test(command))
   assert.ok(clippy.length >= 1, 'ci.yml 应至少有一条 cargo clippy 命令')
-  for (const command of clippy) {
+  for (const raw of clippy) {
+    const command = stripShellComment(raw)
     assert.ok(
-      command.includes('--workspace'),
-      `cargo clippy 必须带 --workspace，否则共享核心 crate 的 lint 不会跑：${command}`
+      /(^|\s)--workspace(\s|$)/.test(command),
+      `cargo clippy 必须带 --workspace，否则共享核心 crate 的 lint 不会跑：${command}`,
     )
     assert.ok(
-      /-D\s+warnings/.test(command),
-      `cargo clippy 必须带 \`-D warnings\`，否则 lint 警告不再让 CI 失败：${command}`
+      /-D\s*warnings\b/.test(command),
+      `cargo clippy 必须带 \`-D warnings\`，否则 lint 警告不再让 CI 失败：${command}`,
     )
     assertNoWeakening(command)
   }
 
-  const tests = cargoCommands.filter((command) => command.startsWith('cargo test'))
+  const tests = cargoCommands.filter((command) => /(^|\s|["'`])cargo\s+test(\s|$)/.test(command))
   assert.ok(tests.length >= 1, 'ci.yml 应至少有一条 cargo test 命令')
-  for (const command of tests) {
+  for (const raw of tests) {
+    const command = stripShellComment(raw)
     assert.ok(
-      command.includes('--workspace'),
-      `cargo test 必须带 --workspace，否则共享核心 crate 的测试（含黄金样本守护）不会跑：${command}`
+      /(^|\s)--workspace(\s|$)/.test(command),
+      `cargo test 必须带 --workspace，否则共享核心 crate 的测试（含黄金样本守护）不会跑：${command}`,
     )
     assertNoWeakening(command)
   }
 
-  const fmt = cargoCommands.filter((command) => command.startsWith('cargo fmt'))
+  const fmt = cargoCommands.filter((command) => /(^|\s|["'`])cargo\s+fmt(\s|$)/.test(command))
   assert.ok(fmt.length >= 1, 'ci.yml 应至少有一条 cargo fmt 命令')
-  for (const command of fmt) {
+  for (const raw of fmt) {
+    const command = stripShellComment(raw)
     assert.ok(
-      command.includes('--all'),
-      `cargo fmt 必须带 --all，否则 workspace 其他成员的格式不检查：${command}`
+      /(^|\s)--all(\s|$)/.test(command),
+      `cargo fmt 必须带 --all，否则 workspace 其他成员的格式不检查：${command}`,
     )
     assert.ok(
       command.includes('--check'),
-      `cargo fmt 必须带 \`-- --check\`，否则它会重写文件并永远退出 0：${command}`
+      `cargo fmt 必须带 \`-- --check\`，否则它会重写文件并永远退出 0：${command}`,
     )
   }
 
   assert.ok(
     !hasContinueOnError(ci),
-    'ci.yml 里不应出现 `continue-on-error: true`——它会让失败的门禁不 fail job'
+    'ci.yml 里不应出现 `continue-on-error: true`——它会让失败的门禁不 fail job',
+  )
+  assert.ok(
+    !hasConditionalSkip(ci),
+    'ci.yml 里不应出现 `if:` 条件——`if: false` / job 级 `if: github.event_name == ...` ' +
+      '会让 cargo 步骤（或整个 job）不执行，而 CI 仍然全绿',
   )
 })
 
@@ -180,11 +248,11 @@ test('workspace 成员必须覆盖共享核心与应用 crate', (t) => {
   let metadata
   try {
     metadata = JSON.parse(
-      execFileSync(
-        'cargo',
-        ['metadata', '--format-version', '1', '--no-deps'],
-        { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
-      )
+      execFileSync('cargo', ['metadata', '--format-version', '1', '--no-deps'], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }),
     )
   } catch (error) {
     t.skip(`cargo metadata 不可用，跳过成员集合校验：${error.message}`)
@@ -200,14 +268,14 @@ test('workspace 成员必须覆盖共享核心与应用 crate', (t) => {
   }
   assert.ok(
     memberNames.size > 0,
-    `无法从 cargo metadata 解析 workspace 成员（workspace_members=${[...memberIds].join(', ')}）`
+    `无法从 cargo metadata 解析 workspace 成员（workspace_members=${[...memberIds].join(', ')}）`,
   )
 
   for (const name of REQUIRED_PACKAGES) {
     assert.ok(
       memberNames.has(name),
       `workspace 实际成员必须包含 \`${name}\`（当前：${[...memberNames].join(', ')}）——` +
-        '否则 cargo test --workspace 只跑部分 crate，共享核心的测试与黄金样本守护不会执行'
+        '否则 cargo test --workspace 只跑部分 crate，共享核心的测试与黄金样本守护不会执行',
     )
   }
 
@@ -223,7 +291,7 @@ test('workspace 成员必须覆盖共享核心与应用 crate', (t) => {
     for (const name of REQUIRED_PACKAGES) {
       assert.ok(
         !excluded.includes(name) && !excluded.includes('crates/*'),
-        `[workspace].exclude 不能排除 \`${name}\`（当前：${excluded.join(', ')}）`
+        `[workspace].exclude 不能排除 \`${name}\`（当前：${excluded.join(', ')}）`,
       )
     }
   }
@@ -244,13 +312,18 @@ test('pull_request 触发路径必须覆盖 workspace 相关文件', () => {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2).trim().replace(/^['"]|['"]$/g, ''))
+    .map((line) =>
+      line
+        .slice(2)
+        .trim()
+        .replace(/^['"]|['"]$/g, ''),
+    )
 
   const required = ['crates/**', 'Cargo.toml', 'Cargo.lock', '.cargo/config.toml']
   for (const pattern of required) {
     assert.ok(
       pathEntries.includes(pattern),
-      `pull_request.paths 必须包含 ${pattern}，否则只改这些文件的 PR 不会触发 CI（当前：${pathEntries.join(', ')}）`
+      `pull_request.paths 必须包含 ${pattern}，否则只改这些文件的 PR 不会触发 CI（当前：${pathEntries.join(', ')}）`,
     )
   }
 })
@@ -262,7 +335,12 @@ test('其它 workflow 的 paths 过滤不得比 ci.yml 更窄', () => {
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.startsWith('- '))
-    .map((line) => line.slice(2).trim().replace(/^['"]|['"]$/g, ''))
+    .map((line) =>
+      line
+        .slice(2)
+        .trim()
+        .replace(/^['"]|['"]$/g, ''),
+    )
 
   const files = readdirSync(WORKFLOWS_DIR).filter((name) => name.endsWith('.yml'))
 
@@ -277,19 +355,21 @@ test('其它 workflow 的 paths 过滤不得比 ci.yml 更窄', () => {
       .split('\n')
       .map((line) => line.trim())
       .filter((line) => line.startsWith('- '))
-      .map((line) => line.slice(2).trim().replace(/^['"]|['"]$/g, ''))
+      .map((line) =>
+        line
+          .slice(2)
+          .trim()
+          .replace(/^['"]|['"]$/g, ''),
+      )
 
     // 若该 workflow 用了 paths 过滤，它至少要能覆盖 workspace 相关改动，
     // 否则「只改共享核心」的 PR 在这个 workflow 里会被静默跳过。
     for (const pattern of ['crates/**', 'Cargo.toml', 'Cargo.lock']) {
       assert.ok(
         otherPaths.includes(pattern) || otherPaths.includes('**'),
-        `${name} 的 paths 过滤漏了 ${pattern}，会比 ci.yml 更窄`
+        `${name} 的 paths 过滤漏了 ${pattern}，会比 ci.yml 更窄`,
       )
     }
-    assert.ok(
-      ciPaths.length > 0 && otherPaths.length > 0,
-      `${name} 的 paths 解析异常`
-    )
+    assert.ok(ciPaths.length > 0 && otherPaths.length > 0, `${name} 的 paths 解析异常`)
   }
 })
