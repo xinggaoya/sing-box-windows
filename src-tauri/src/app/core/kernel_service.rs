@@ -2,7 +2,9 @@ use crate::process::manager::ProcessManager;
 use std::sync::Arc;
 
 lazy_static::lazy_static! {
-    pub(super) static ref PROCESS_MANAGER: Arc<ProcessManager> =
+    // 共享层（status.rs 判断「内核是否由本程序托管」）也要读它，
+    // 所以可见性从 pub(super) 放宽到 pub(crate)。
+    pub(crate) static ref PROCESS_MANAGER: Arc<ProcessManager> =
         Arc::new(ProcessManager::new());
 }
 

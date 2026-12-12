@@ -1,6 +1,6 @@
 use crate::app::constants::{common::messages, paths};
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
-use crate::utils::http_client;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::utils::http_client;
 use serde::Deserialize;
 use serde_json;
 use std::process::Command;

@@ -5,10 +5,10 @@ use crate::app::core::kernel_service::{
     check_config_validity, is_kernel_running_ref, orchestrated_restart_kernel,
     orchestrated_start_kernel, KernelRuntimeConfig, ProxyOverrides,
 };
-use crate::app::core::tun_profile::TunProxyOptions;
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
-use crate::app::storage::state_model::AppConfig;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use serde::Serialize;
+use singbox_core::model::state_model::AppConfig;
+use singbox_core::tun_profile::TunProxyOptions;
 use tauri::AppHandle;
 use tracing::{info, warn};
 

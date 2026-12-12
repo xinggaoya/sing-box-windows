@@ -2,7 +2,7 @@ use crate::app::constants::paths;
 use crate::app::core::kernel_service::health;
 use crate::app::core::kernel_service::PROCESS_MANAGER;
 use crate::platform;
-use crate::utils::http_client;
+use crate::shared::utils::http_client;
 use std::time::Duration;
 use tracing::info;
 
@@ -16,7 +16,8 @@ pub async fn is_kernel_running_ref(app_handle: &tauri::AppHandle) -> Result<bool
     //
     // 需要 `app_handle` 读取权威端口配置（db）；读失败时退化为「只看进程」。
     let (api_port, proxy_port) =
-        match crate::app::storage::enhanced_storage_service::db_get_app_config_ref(app_handle).await
+        match crate::shared::storage::enhanced_storage_service::db_get_app_config_ref(app_handle)
+            .await
         {
             Ok(config) => (config.api_port, config.proxy_port),
             Err(error) => {

@@ -1,5 +1,5 @@
 use crate::app::constants::paths;
-use crate::app::storage::enhanced_storage_service::{
+use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
 use semver::Version;

@@ -8,7 +8,7 @@ use super::super::state::TrayRuntimeState;
 use super::menu::{refresh_tray, TRAY_RUNTIME_STATE};
 use super::window::show_main_window;
 use crate::app::core::kernel_service::status::is_kernel_running_ref;
-use crate::app::storage::state_model::AppConfig;
+use singbox_core::model::state_model::AppConfig;
 use tauri::{AppHandle, Emitter, Manager};
 
 pub(super) fn with_state_read<T>(f: impl FnOnce(&TrayRuntimeState) -> T) -> T {
@@ -68,7 +68,7 @@ pub async fn refresh_runtime_state_from_backend(
     force_refresh: bool,
 ) -> Result<(), String> {
     let app_config =
-        crate::app::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
+        crate::shared::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
     let kernel_running = is_kernel_running_ref(app).await.unwrap_or(false);
     let changed = with_state_write(|state| {
         apply_backend_runtime_snapshot(state, &app_config, kernel_running)

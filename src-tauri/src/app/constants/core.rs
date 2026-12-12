@@ -11,7 +11,7 @@ pub mod process {
 
 /// 文件路径常量
 pub mod paths {
-    use crate::utils::app_util::get_work_dir_sync;
+    use crate::shared::utils::app_util::get_work_dir_sync;
     use std::path::PathBuf;
 
     /// 获取 sing-box 配置目录

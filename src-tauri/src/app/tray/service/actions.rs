@@ -6,7 +6,7 @@ use super::runtime_state::{
     with_state_write,
 };
 use crate::app::core::kernel_service::runtime::{apply_proxy_settings, kernel_restart_fast};
-use crate::app::storage::enhanced_storage_service::db_save_app_config_internal;
+use crate::shared::storage::enhanced_storage_service::db_save_app_config_internal;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tracing::{info, warn};
@@ -59,7 +59,7 @@ pub(super) async fn apply_system_proxy_toggle_from_tray(
     }
 
     let mut app_config =
-        crate::app::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
+        crate::shared::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
     app_config.system_proxy_enabled = enabled;
     app_config.proxy_mode =
         derive_proxy_mode(app_config.system_proxy_enabled, app_config.tun_enabled);
@@ -111,7 +111,8 @@ pub(super) async fn apply_tun_toggle_from_tray(
         }
 
         let mut app_config =
-            crate::app::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
+            crate::shared::storage::enhanced_storage_service::db_get_app_config_internal(app)
+                .await?;
         app_config.tun_enabled = false;
         app_config.proxy_mode =
             derive_proxy_mode(app_config.system_proxy_enabled, app_config.tun_enabled);
@@ -187,7 +188,7 @@ pub(super) async fn apply_tun_toggle_from_tray(
     }
 
     let mut app_config =
-        crate::app::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
+        crate::shared::storage::enhanced_storage_service::db_get_app_config_internal(app).await?;
     app_config.tun_enabled = true;
     app_config.proxy_mode =
         derive_proxy_mode(app_config.system_proxy_enabled, app_config.tun_enabled);

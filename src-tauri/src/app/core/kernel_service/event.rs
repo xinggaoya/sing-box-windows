@@ -514,7 +514,7 @@ fn emit_log(app: &AppHandle, log: &Log) {
         // 搜索过滤全部拿到同一份干净文本。
         let payload = serde_json::json!({
             "type": format!("{:?}", entry.level).to_lowercase(),
-            "payload": crate::utils::ansi::strip_ansi(&entry.message),
+            "payload": crate::shared::utils::ansi::strip_ansi(&entry.message),
         });
         if let Err(e) = app.emit("log-data", payload) {
             warn!("emit log-data failed: {}", e);

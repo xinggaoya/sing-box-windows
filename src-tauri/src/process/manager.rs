@@ -1029,30 +1029,28 @@ impl ProcessManager {
         // 校验是阻塞命令，spawn_blocking 防止阻塞 tokio runtime 线程。
         let cp = config_path.to_path_buf();
         let outcome = tokio::task::spawn_blocking(move || {
-            crate::app::singbox::config_validator::validate_singbox_config(&cp)
+            crate::shared::config_validator::validate_singbox_config(&cp)
         })
         .await
         .map_err(|e| ProcessError::ConfigError(format!("配置校验任务执行失败: {}", e)))?
         .map_err(ProcessError::ConfigError)?;
 
         match outcome {
-            crate::app::singbox::config_validator::ValidationOutcome::Valid => {
+            crate::shared::config_validator::ValidationOutcome::Valid => {
                 KERNEL_STATE.update_readiness(|readiness| {
                     readiness.config_validated = Some(true);
                 });
                 Ok(())
             }
-            crate::app::singbox::config_validator::ValidationOutcome::Skipped { reason } => {
+            crate::shared::config_validator::ValidationOutcome::Skipped { reason } => {
                 warn!("启动前配置校验已跳过: {}", reason);
                 KERNEL_STATE.update_readiness(|readiness| {
                     readiness.config_validated = Some(true);
                 });
                 Ok(())
             }
-            crate::app::singbox::config_validator::ValidationOutcome::Invalid {
-                summary,
-                raw,
-                ..
+            crate::shared::config_validator::ValidationOutcome::Invalid {
+                summary, raw, ..
             } => {
                 KERNEL_STATE.update_readiness(|readiness| {
                     readiness.config_validated = Some(false);

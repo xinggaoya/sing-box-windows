@@ -3,9 +3,9 @@
 //! 拆分 service.rs 时随实现一同迁出（保持「测试与实现分离为 *.tests.rs」的约定）。
 
 use super::runtime_state::apply_backend_runtime_snapshot;
-use crate::app::storage::state_model::AppConfig;
 use crate::app::tray::model::TrayCloseBehavior;
 use crate::app::tray::state::TrayRuntimeState;
+use singbox_core::model::state_model::AppConfig;
 
 fn sample_app_config() -> AppConfig {
     AppConfig {

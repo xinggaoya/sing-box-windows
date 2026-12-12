@@ -24,7 +24,7 @@
 
 use crate::app::constants::{common::messages, paths};
 use crate::app::core::kernel_service::versioning::extract_clean_version;
-use crate::app::storage::enhanced_storage_service::{
+use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
 use serde::{Deserialize, Serialize};

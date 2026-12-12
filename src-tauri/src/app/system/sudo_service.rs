@@ -153,7 +153,7 @@ async fn has_saved_password(app: &AppHandle) -> Result<bool, String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn load_saved_password(app: &AppHandle) -> Result<Option<String>, String> {
-    use crate::app::storage::enhanced_storage_service::get_enhanced_storage;
+    use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
 
     let storage = get_enhanced_storage(app).await?;
     let cipher: Option<String> = storage
@@ -199,7 +199,7 @@ async fn load_validated_saved_password(app_handle: &AppHandle) -> Result<String,
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn save_password(app: &AppHandle, password: &str) -> Result<(), String> {
-    use crate::app::storage::enhanced_storage_service::get_enhanced_storage;
+    use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
 
     let cipher = encrypt_password(app, password)?;
     let storage = get_enhanced_storage(app).await?;
@@ -211,7 +211,7 @@ async fn save_password(app: &AppHandle, password: &str) -> Result<(), String> {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 async fn delete_saved_password(app: &AppHandle) -> Result<(), String> {
-    use crate::app::storage::enhanced_storage_service::get_enhanced_storage;
+    use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
 
     let storage = get_enhanced_storage(app).await?;
     storage

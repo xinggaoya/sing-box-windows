@@ -9,14 +9,15 @@ use crate::app::core::kernel_service::utils::{
     emit_kernel_stopped, is_permission_failure_detail, resolve_config_path, KernelStatusPayload,
 };
 use crate::app::core::kernel_service::PROCESS_MANAGER;
-use crate::app::core::proxy_service::{
-    apply_os_proxy, apply_proxy_runtime_state, platform_policy, update_dns_strategy,
-    write_inbounds_to_config, ProxyRuntimeState,
+use crate::app::core::proxy_service::inbound_writer::{
+    apply_os_proxy, apply_proxy_runtime_state, update_dns_strategy, write_inbounds_to_config,
+    ProxyRuntimeState,
 };
-use crate::app::core::tun_profile::TunProxyOptions;
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::proxy_service::platform_policy;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use futures::FutureExt;
 use serde_json::json;
+use singbox_core::tun_profile::TunProxyOptions;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tracing::{error, info, warn};
@@ -324,7 +325,8 @@ pub(super) async fn start_kernel_impl(
         resolved.proxy.proxy_port,
     );
 
-    if let Err(e) = crate::app::system::config_service::ensure_singbox_config(&app_handle).await {
+    if let Err(e) = crate::shared::system::config_service::ensure_singbox_config(&app_handle).await
+    {
         KERNEL_STATE.mark_failed();
         let detail = format!("准备内核配置失败: {}", e);
         let code = classify_runtime_start_failure(&detail);
@@ -341,7 +343,7 @@ pub(super) async fn start_kernel_impl(
             "message": detail
         }));
     }
-    if let Err(e) = crate::app::system::config_service::update_singbox_ports(
+    if let Err(e) = crate::shared::system::config_service::update_singbox_ports(
         app_handle.clone(),
         resolved.proxy.proxy_port,
         resolved.api_port,
@@ -530,7 +532,7 @@ pub(super) async fn start_kernel_impl(
             apply_os_proxy(&resolved.proxy);
 
             // 恢复持久化的代理模式（gRPC SetClashMode，带重试；失败仅告警）
-            crate::app::network::subscription_service::mode::apply_persisted_clash_mode(
+            crate::shared::subscription::subscription_service::mode::apply_persisted_clash_mode(
                 &app_handle,
             )
             .await;

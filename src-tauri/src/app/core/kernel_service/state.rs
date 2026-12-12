@@ -2,9 +2,9 @@
 //!
 //! 提供统一的配置类型，替代分散的 ProxyOverrides 和 AutoManageOptions。
 
-use crate::app::core::tun_profile::TunProxyOptions;
-use crate::app::storage::state_model::AppConfig;
 use serde::{Deserialize, Serialize};
+use singbox_core::model::state_model::AppConfig;
+use singbox_core::tun_profile::TunProxyOptions;
 use std::sync::atomic::{AtomicU16, AtomicU32, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};

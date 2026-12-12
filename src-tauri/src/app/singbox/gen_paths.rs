@@ -8,7 +8,7 @@
 //!   **未初始化时为 `None`**（例如单测环境），此时配置里不写 `initial_path`。
 
 use crate::app::constants::paths;
-use crate::app::system::rule_set_cache_service;
+use crate::shared::system::rule_set_cache_service;
 use singbox_core::config::GenPaths;
 
 /// 按桌面端当前运行时状态构造 [`GenPaths`]。

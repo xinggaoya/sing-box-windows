@@ -5,7 +5,7 @@ use crate::app::core::kernel_service::runtime::stop_kernel;
 use crate::app::core::kernel_service::status::is_kernel_running_ref;
 use crate::app::core::kernel_service::versioning::extract_clean_version;
 use crate::app::core::kernel_service::PROCESS_MANAGER;
-use crate::app::storage::enhanced_storage_service::{
+use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
 use serde::Serialize;

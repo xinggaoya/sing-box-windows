@@ -3,7 +3,7 @@ use crate::app::constants::messages;
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
 
-use crate::utils::http_client;
+use crate::shared::utils::http_client;
 use std::time::{Duration, Instant};
 use tauri::Manager;
 use tokio::net::TcpStream;

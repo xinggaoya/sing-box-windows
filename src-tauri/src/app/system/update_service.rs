@@ -1,6 +1,6 @@
 use crate::app::constants::{api, messages};
-use crate::utils::app_util::get_work_dir_sync;
-use crate::utils::http_client;
+use crate::shared::utils::app_util::get_work_dir_sync;
+use crate::shared::utils::http_client;
 use semver::Version;
 use serde_json::json;
 use std::env;
@@ -665,7 +665,7 @@ pub async fn download_and_install_update(
     // 下载更新文件
     let window_clone = window.clone();
     // 使用fallback下载函数
-    if let Err(e) = crate::utils::file_util::download_with_fallback(
+    if let Err(e) = crate::shared::utils::file_util::download_with_fallback(
         &download_url,
         download_path.to_str().unwrap_or("<non-utf8-path>"),
         move |progress| {

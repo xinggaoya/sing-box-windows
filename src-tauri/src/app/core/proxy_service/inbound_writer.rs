@@ -6,14 +6,14 @@
 //! 混在一起时很容易在重启路径上写出半新半旧的配置。
 
 use crate::app::constants::{config, messages, network_config, paths};
-use crate::app::core::proxy_service::custom_rule_crud::reapply_custom_rules;
-use crate::app::core::tun_profile::{TunProfile, TunProxyOptions};
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
-use crate::app::system::config_service;
 use crate::entity::config_model;
-use crate::utils::config_util::ConfigUtil;
+use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::system::config_service;
+use crate::shared::utils::config_util::ConfigUtil;
 use crate::utils::proxy_util::{disable_system_proxy, enable_system_proxy, DEFAULT_BYPASS_LIST};
 use serde_json::Value;
+use singbox_core::tun_profile::{TunProfile, TunProxyOptions};
 use std::fs;
 use tauri::AppHandle;
 use tracing::{info, warn};

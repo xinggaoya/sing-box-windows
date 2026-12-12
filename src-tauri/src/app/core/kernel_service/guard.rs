@@ -9,7 +9,7 @@ use crate::app::core::kernel_service::utils::{
 };
 use crate::app::singbox_api::client::ApiError;
 use crate::app::singbox_api::{ApiClientConfig, ApiClientHandle};
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 use std::time::Instant;

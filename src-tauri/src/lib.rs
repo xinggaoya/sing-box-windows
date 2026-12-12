@@ -1,11 +1,12 @@
-use crate::utils::log_util;
-use app::storage::EnhancedStorageService;
+use crate::shared::utils::log_util;
+use shared::storage::enhanced_storage_service::EnhancedStorageService;
 use std::sync::Arc;
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
 
 pub mod app;
+pub mod shared;
 // 实体模型已迁移到 `singbox-core`；这里只做再导出，
 // 保证既有的 `crate::entity::*` 路径不变，调用方无需修改 import。
 pub use singbox_core::model::entity;
@@ -25,7 +26,10 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> Sta
     let launched_via_autostart = args
         .iter()
         .any(|arg| arg == "--autostart" || arg == "--hide");
-    let startup_preferences = crate::app::storage::read_startup_preferences_sync(app.handle());
+    let startup_preferences =
+        crate::shared::storage::enhanced_storage_service::read_startup_preferences_sync(
+            app.handle(),
+        );
     let close_behavior =
         crate::app::tray::TrayCloseBehavior::from_raw(&startup_preferences.tray_close_behavior);
     let should_start_hidden =
@@ -161,7 +165,7 @@ pub fn run() {
 
                 tracing::info!("✅ 增强存储服务初始化成功");
 
-                match crate::app::system::startup_restore_service::prepare_startup_restore(
+                match crate::shared::system::startup_restore_service::prepare_startup_restore(
                     &app_handle,
                 )
                 .await
@@ -189,11 +193,11 @@ pub fn run() {
                 }
 
                 // 1.14 rule-set 本地缓存：初始化目录 + 后台预热（离线冷启动兜底，不阻塞启动）
-                crate::app::system::rule_set_cache_service::init_cache_dir(&app_handle);
-                crate::app::system::rule_set_cache_service::spawn_warm_task(app_handle.clone());
+                crate::shared::system::rule_set_cache_service::init_cache_dir(&app_handle);
+                crate::shared::system::rule_set_cache_service::spawn_warm_task(app_handle.clone());
 
                 // 应用升级后：尝试刷新当前活动订阅一次，尽量在首次拉起内核前完成配置迁移。
-                crate::app::system::startup_refresh_service::start_upgrade_subscription_refresh(
+                crate::shared::system::startup_refresh_service::start_upgrade_subscription_refresh(
                     &app_handle,
                 )
                 .await;
@@ -213,9 +217,9 @@ pub fn run() {
                 }
 
                 // 启动后台任务（自动更新检查、健康巡检等）
-                crate::app::system::background_tasks::start_background_tasks(&app_handle).await;
+                crate::shared::system::background_tasks::start_background_tasks(&app_handle).await;
                 // 启动订阅自动刷新
-                crate::app::network::subscription_service::auto_update::start_subscription_auto_update(
+                crate::shared::subscription::subscription_service::auto_update::start_subscription_auto_update(
                     &app_handle,
                 )
                 .await;
@@ -238,20 +242,20 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             // Enhanced Storage service commands (数据库)
-            crate::app::storage::enhanced_storage_service::db_get_app_config,
-            crate::app::storage::enhanced_storage_service::db_save_app_config,
-            crate::app::storage::enhanced_storage_service::db_get_theme_config,
-            crate::app::storage::enhanced_storage_service::db_save_theme_config,
-            crate::app::storage::enhanced_storage_service::db_get_locale_config,
-            crate::app::storage::enhanced_storage_service::db_save_locale_config,
-            crate::app::storage::enhanced_storage_service::db_get_window_config,
-            crate::app::storage::enhanced_storage_service::db_save_window_config,
-            crate::app::storage::enhanced_storage_service::db_get_update_config,
-            crate::app::storage::enhanced_storage_service::db_save_update_config,
-            crate::app::storage::enhanced_storage_service::db_get_subscriptions,
-            crate::app::storage::enhanced_storage_service::db_save_subscriptions,
-            crate::app::storage::enhanced_storage_service::db_get_active_subscription_index,
-            crate::app::storage::enhanced_storage_service::db_save_active_subscription_index,
+            crate::shared::storage::enhanced_storage_service::db_get_app_config,
+            crate::shared::storage::enhanced_storage_service::db_save_app_config,
+            crate::shared::storage::enhanced_storage_service::db_get_theme_config,
+            crate::shared::storage::enhanced_storage_service::db_save_theme_config,
+            crate::shared::storage::enhanced_storage_service::db_get_locale_config,
+            crate::shared::storage::enhanced_storage_service::db_save_locale_config,
+            crate::shared::storage::enhanced_storage_service::db_get_window_config,
+            crate::shared::storage::enhanced_storage_service::db_save_window_config,
+            crate::shared::storage::enhanced_storage_service::db_get_update_config,
+            crate::shared::storage::enhanced_storage_service::db_save_update_config,
+            crate::shared::storage::enhanced_storage_service::db_get_subscriptions,
+            crate::shared::storage::enhanced_storage_service::db_save_subscriptions,
+            crate::shared::storage::enhanced_storage_service::db_get_active_subscription_index,
+            crate::shared::storage::enhanced_storage_service::db_save_active_subscription_index,
             // Core - Kernel service commands (legacy)
             // Core - Kernel service commands (legacy)
             crate::app::core::kernel_service::download::download_kernel,
@@ -271,31 +275,31 @@ pub fn run() {
             crate::app::core::kernel_auto_manage::kernel_auto_manage,
             crate::app::core::kernel_service::runtime::apply_proxy_settings,
             // Core - gRPC API 交互（sing-box 1.14+ 官方 type: api）
-            crate::app::core::proxy_service::grpc_bridge::get_kernel_version,
-            crate::app::core::proxy_service::status::kernel_get_status_enhanced_v2,
-            crate::app::core::proxy_service::grpc_bridge::get_groups,
-            crate::app::core::proxy_service::grpc_bridge::select_outbound,
-            crate::app::core::proxy_service::grpc_bridge::url_test,
-            crate::app::core::proxy_service::grpc_bridge::close_all_connections,
-            crate::app::core::proxy_service::grpc_bridge::close_connection,
-            crate::app::core::proxy_service::grpc_bridge::get_clash_mode_status,
-            crate::app::core::proxy_service::grpc_bridge::set_clash_mode,
-            crate::app::core::proxy_service::grpc_bridge::set_group_expand,
-            crate::app::core::proxy_service::grpc_bridge::get_started_at,
+            crate::shared::proxy_service::grpc_bridge::get_kernel_version,
+            crate::shared::proxy_service::status::kernel_get_status_enhanced_v2,
+            crate::shared::proxy_service::grpc_bridge::get_groups,
+            crate::shared::proxy_service::grpc_bridge::select_outbound,
+            crate::shared::proxy_service::grpc_bridge::url_test,
+            crate::shared::proxy_service::grpc_bridge::close_all_connections,
+            crate::shared::proxy_service::grpc_bridge::close_connection,
+            crate::shared::proxy_service::grpc_bridge::get_clash_mode_status,
+            crate::shared::proxy_service::grpc_bridge::set_clash_mode,
+            crate::shared::proxy_service::grpc_bridge::set_group_expand,
+            crate::shared::proxy_service::grpc_bridge::get_started_at,
             // sing-box 1.14+ 新增 gRPC 桥接
-            crate::app::core::proxy_service::grpc_bridge::get_outbounds,
-            crate::app::core::proxy_service::grpc_bridge::get_deprecated_warnings,
-            crate::app::core::proxy_service::grpc_bridge::probe_service_status,
-            crate::app::core::proxy_service::status::network_quality_test,
+            crate::shared::proxy_service::grpc_bridge::get_outbounds,
+            crate::shared::proxy_service::grpc_bridge::get_deprecated_warnings,
+            crate::shared::proxy_service::grpc_bridge::probe_service_status,
+            crate::shared::proxy_service::status::network_quality_test,
             // Network - Subscription service commands
-            crate::app::network::subscription_service::download_subscription,
-            crate::app::network::subscription_service::add_manual_subscription,
-            crate::app::network::subscription_service::get_current_config,
-            crate::app::network::subscription_service::set_active_config_path,
-            crate::app::network::subscription_service::delete_subscription_config,
-            crate::app::network::subscription_service::rollback_subscription_config,
-            crate::app::network::subscription_service::toggle_proxy_mode,
-            crate::app::network::subscription_service::get_current_proxy_mode,
+            crate::shared::subscription::subscription_service::download_subscription,
+            crate::shared::subscription::subscription_service::add_manual_subscription,
+            crate::shared::subscription::subscription_service::get_current_config,
+            crate::shared::subscription::subscription_service::set_active_config_path,
+            crate::shared::subscription::subscription_service::delete_subscription_config,
+            crate::shared::subscription::subscription_service::rollback_subscription_config,
+            crate::shared::subscription::subscription_service::toggle_proxy_mode,
+            crate::shared::subscription::subscription_service::get_current_proxy_mode,
             // System - System service commands
             crate::app::system::system_service::check_admin,
             crate::app::system::window_chrome::get_window_control_mode,
@@ -303,8 +307,8 @@ pub fn run() {
             crate::app::system::system_service::check_network_connectivity,
             crate::app::system::system_service::wait_for_network_ready,
             crate::app::system::system_service::open_devtools,
-            crate::app::system::backup_service::backup_export_snapshot,
-            crate::app::system::backup_service::backup_import_snapshot,
+            crate::shared::system::backup_service::backup_export_snapshot,
+            crate::shared::system::backup_service::backup_import_snapshot,
             // System - Sudo service commands (Linux/macOS TUN 提权)
             crate::app::system::sudo_service::sudo_password_status,
             crate::app::system::sudo_service::sudo_set_password,
@@ -316,21 +320,21 @@ pub fn run() {
             crate::app::system::update_service::get_platform_info,
             crate::app::system::update_service::get_detailed_platform_info,
             // System - Config service commands
-            crate::app::system::config_service::update_singbox_ports,
+            crate::shared::system::config_service::update_singbox_ports,
             // Core - Proxy service commands（inbound 写入 + 自定义规则）
             crate::app::core::proxy_service::inbound_writer::set_system_proxy,
             crate::app::core::proxy_service::inbound_writer::set_manual_proxy,
             crate::app::core::proxy_service::inbound_writer::set_tun_proxy,
             crate::app::core::proxy_service::inbound_writer::toggle_ip_version,
-            crate::app::core::proxy_service::grpc_bridge::get_api_token,
+            crate::shared::proxy_service::grpc_bridge::get_api_token,
             // 自定义规则 CRUD（issue #62）
-            crate::app::core::proxy_service::custom_rule_crud::list_custom_rules,
-            crate::app::core::proxy_service::custom_rule_crud::add_custom_rule,
-            crate::app::core::proxy_service::custom_rule_crud::update_custom_rule,
-            crate::app::core::proxy_service::custom_rule_crud::delete_custom_rule,
-            crate::app::core::proxy_service::custom_rule_crud::toggle_custom_rule,
+            crate::shared::proxy_service::custom_rule_crud::list_custom_rules,
+            crate::shared::proxy_service::custom_rule_crud::add_custom_rule,
+            crate::shared::proxy_service::custom_rule_crud::update_custom_rule,
+            crate::shared::proxy_service::custom_rule_crud::delete_custom_rule,
+            crate::shared::proxy_service::custom_rule_crud::toggle_custom_rule,
             // 运行时路由规则（读活动配置文件的 route.rules；内核 gRPC 无 GetRules）
-            crate::app::core::proxy_service::route_rule_reader::get_route_rules,
+            crate::shared::proxy_service::route_rule_reader::get_route_rules,
             // Tray commands
             crate::app::tray::commands::tray_sync_state,
             crate::app::tray::commands::tray_set_last_visible_route,

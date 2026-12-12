@@ -10,5 +10,3 @@ pub use singbox_core::config::{
 
 // 路径注入（内核工作目录 / rule-set 缓存目录）：由桌面端按当前运行时状态构造。
 pub mod gen_paths;
-
-pub mod config_validator;

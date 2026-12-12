@@ -7,7 +7,7 @@ use crate::app::core::kernel_service::orchestrator::current_state_version;
 use crate::app::core::kernel_service::state::{
     KernelReadinessSnapshot, StartupDiagnosis, StartupDiagnosisKind, StartupStage, KERNEL_STATE,
 };
-use crate::app::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use serde_json::json;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};

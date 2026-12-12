@@ -4,7 +4,7 @@ use crate::app::core::kernel_service::runtime::stop_kernel;
 use crate::app::core::kernel_service::status::is_kernel_running_ref;
 use crate::app::core::kernel_service::versioning::{get_latest_kernel_version, get_system_arch};
 use crate::app::core::kernel_service::PROCESS_MANAGER;
-use crate::utils::http_client;
+use crate::shared::utils::http_client;
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -110,7 +110,7 @@ pub async fn download_kernel(app_handle: AppHandle, version: Option<String>) -> 
     info!("备用下载源 6 (GitHub 原始): {}", download_urls[6]);
     info!("总共 {} 个下载源", download_urls.len());
 
-    let work_dir = crate::utils::app_util::get_work_dir_sync();
+    let work_dir = crate::shared::utils::app_util::get_work_dir_sync();
     let kernel_dir = Path::new(&work_dir).join("sing-box");
     // 使用专门的临时目录进行下载和解压，避免污染主目录以及混淆旧文件搜索
     let temp_update_dir = kernel_dir.join("update_temp");
@@ -392,7 +392,7 @@ pub async fn download_kernel(app_handle: AppHandle, version: Option<String>) -> 
     }
 
     // 更新安装版本信息到数据库
-    use crate::app::storage::enhanced_storage_service::{
+    use crate::shared::storage::enhanced_storage_service::{
         db_get_app_config, db_save_app_config_internal,
     };
     if let Ok(mut config) = db_get_app_config(app_handle.clone()).await {
