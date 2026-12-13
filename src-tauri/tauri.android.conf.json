@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "sing-box-windows",
-  "identifier": "cn.moncn.sing_box_windows",
+  "identifier": "cn.moncn.singbox",
   "app": {
     "windows": [
       {
