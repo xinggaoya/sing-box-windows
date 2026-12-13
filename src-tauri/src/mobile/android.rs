@@ -152,7 +152,6 @@ pub fn native_transport(info: &VpnInfo) -> Result<GrpcNativeTransport, String> {
     )))
 }
 
-
 /// 移动端（安卓）的内核运行时实现。
 ///
 /// 与桌面端的差别只有一处：**内核在进程内**（libbox），没有外置进程可管。
@@ -233,7 +232,6 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-
 /// 移动端的「连接」命令：生成配置 → 让 Kotlin 建立 TUN 并启动进程内内核。
 ///
 /// 桌面端对应的是 `kernel_start_enhanced`（外置进程），
@@ -245,15 +243,14 @@ pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
     crate::shared::system::config_service::ensure_singbox_config(&app).await?;
 
     // 2) 取活动配置路径，交给 Kotlin
-    let app_config = crate::shared::storage::enhanced_storage_service::db_get_app_config(app.clone())
-        .await
-        .map_err(|e| format!("获取应用配置失败: {}", e))?;
+    let app_config =
+        crate::shared::storage::enhanced_storage_service::db_get_app_config(app.clone())
+            .await
+            .map_err(|e| format!("获取应用配置失败: {}", e))?;
     let config_path = app_config
         .active_config_path
         .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| {
-            crate::constants::paths::get_config_dir().join("config.json")
-        });
+        .unwrap_or_else(|| crate::constants::paths::get_config_dir().join("config.json"));
 
     // 3) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
     start(&app, &config_path.to_string_lossy())

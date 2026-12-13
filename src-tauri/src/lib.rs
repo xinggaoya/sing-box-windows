@@ -1,10 +1,10 @@
 use crate::shared::utils::log_util;
 use shared::storage::enhanced_storage_service::EnhancedStorageService;
 use std::sync::Arc;
-#[cfg(desktop)]
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 #[cfg(not(desktop))]
 use tauri::Manager;
+#[cfg(desktop)]
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
@@ -61,9 +61,7 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> Sta
 ///
 /// 移动端没有托盘与「自启隐藏」概念，启动时总是显示主界面。
 #[cfg(not(desktop))]
-fn resolve_startup_launch_context<R: tauri::Runtime>(
-    _app: &tauri::App<R>,
-) -> StartupLaunchContext {
+fn resolve_startup_launch_context<R: tauri::Runtime>(_app: &tauri::App<R>) -> StartupLaunchContext {
     StartupLaunchContext {
         should_start_lightweight: false,
     }

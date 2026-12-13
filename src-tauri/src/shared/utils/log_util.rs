@@ -64,28 +64,28 @@ pub fn create_log_sink() -> Option<LogSink> {
     }
     #[cfg(desktop)]
     {
-    let dir = match prepare_log_dir() {
-        Ok(dir) => dir,
-        Err(e) => {
-            eprintln!("文件日志初始化失败，使用控制台日志: {e}");
-            return None;
-        }
-    };
+        let dir = match prepare_log_dir() {
+            Ok(dir) => dir,
+            Err(e) => {
+                eprintln!("文件日志初始化失败，使用控制台日志: {e}");
+                return None;
+            }
+        };
 
-    let (sink, guard) = match create_log_sink_in(dir.clone()) {
-        Ok(pair) => pair,
-        Err(e) => {
-            eprintln!("文件日志初始化失败，使用控制台日志: {e}");
-            return None;
-        }
-    };
+        let (sink, guard) = match create_log_sink_in(dir.clone()) {
+            Ok(pair) => pair,
+            Err(e) => {
+                eprintln!("文件日志初始化失败，使用控制台日志: {e}");
+                return None;
+            }
+        };
 
-    // 保存 guard，确保异步写入线程存活
-    if FILE_GUARD.set(guard).is_err() {
-        eprintln!("日志写入线程已存在，忽略重复初始化");
-    }
-    let _ = LOG_DIR.set(dir);
-    Some(sink)
+        // 保存 guard，确保异步写入线程存活
+        if FILE_GUARD.set(guard).is_err() {
+            eprintln!("日志写入线程已存在，忽略重复初始化");
+        }
+        let _ = LOG_DIR.set(dir);
+        Some(sink)
     }
 }
 
