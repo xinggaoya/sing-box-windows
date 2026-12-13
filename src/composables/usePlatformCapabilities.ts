@@ -50,22 +50,33 @@ export interface PlatformCapabilities {
 }
 
 /**
- * 探测失败时的兜底。
+ * 探测失败时的兜底：**按桌面端处理**。
  *
- * 取「最保守」的一组（即假设什么桌面能力都没有）——宁可少显示入口，
- * 也不要给移动端渲染出点了没反应的桌面按钮。
+ * 取舍的根据是「两种失败各自的后果」：
+ * - 桌面端探测失败若按最保守兜底，会丢掉托盘、内核下载、更新入口——
+ *   而桌面是本应用的主平台，这是真实的**功能回归**；
+ * - 移动端探测失败时，`is_mobile` 也只能是 false，但此时 IPC 已经
+ *   不通（能力探测本身是一条普通命令），应用本来就没有可用功能。
+ *
+ * 所以宁可让「移动端探测失败」显示桌面 UI，也不要让「桌面端探测失败」
+ * 丢功能。探测失败真实只发生在「浏览器直连调试但桌面应用没启动」。
+ *
+ * `supports_in_app_update` 仍为 false：它要求 `platform === 'windows'`，
+ * 平台未知时不能假定为 true。
  */
 const FALLBACK: PlatformCapabilities = {
   platform: 'unknown',
   arch: 'unknown',
   is_mobile: false,
   supports_in_app_update: false,
-  supports_update_check: false,
-  supports_system_proxy: false,
-  supports_privilege_escalation: false,
-  supports_tray: false,
-  supports_window_controls: false,
-  supports_kernel_management: false,
+  supports_update_check: true,
+  supports_system_proxy: true,
+  supports_privilege_escalation: true,
+  supports_tray: true,
+  // true = 需要自绘窗口按钮。平台未知时先自绘：自绘在任何平台都可用，
+  // 而误判成 native 会让桌面窗口既没有原生红绿灯也没有自绘按钮。
+  supports_window_controls: true,
+  supports_kernel_management: true,
 }
 
 /**

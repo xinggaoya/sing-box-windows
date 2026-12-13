@@ -109,9 +109,11 @@ const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
 // 平台能力开关：移动端用底部 Tab 导航，并隐藏桌面专属入口
 const { isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
 
-onMounted(() => {
-  void loadWindowChrome()
-  void loadPlatformCapabilities()
+onMounted(async () => {
+  // 先拿平台能力再读窗口模式：`get_window_control_mode` 是桌面专属命令，
+  // 移动端未注册，顺序反了会先打一条「命令不存在」并把 mode 粘成 custom。
+  await loadPlatformCapabilities()
+  await loadWindowChrome()
 })
 
 // Stores

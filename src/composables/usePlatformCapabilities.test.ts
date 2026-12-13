@@ -71,14 +71,22 @@ describe('usePlatformCapabilities', () => {
     expect(supportsWindowControls.value).toBe(false)
   })
 
-  it('探测失败时按最保守能力兜底（不渲染桌面入口）', async () => {
+  it('探测失败时按桌面端兜底（不丢桌面功能）', async () => {
+    // 取舍：桌面是本应用主平台，探测失败只可能是 IPC 异常。
+    // 若按「什么能力都没有」兜底，桌面用户会丢失托盘、内核下载、更新入口，
+    // 这是真实的功能回归；而移动端探测失败时 IPC 已经不通，应用本就没有可用功能。
     mockGet.mockRejectedValue(new Error('invoke failed'))
-    const { load, isMobile, supportsSystemProxy } = usePlatformCapabilities()
+    const { load, isMobile, supportsSystemProxy, supportsTray, capabilitiesLoaded } =
+      usePlatformCapabilities()
 
     await load()
 
     expect(isMobile.value).toBe(false)
-    expect(supportsSystemProxy.value).toBe(false)
+    expect(supportsSystemProxy.value).toBe(true)
+    expect(supportsTray.value).toBe(true)
+    // 探测「结束」与探测「成功」是两件事：失败也算结束（不再重复请求），
+    // 但 `capabilitiesLoaded` 必须保持 false，让需要真实能力的 UI 走保守分支。
+    expect(capabilitiesLoaded.value).toBe(false)
   })
 
   it('并发调用只发一次请求', async () => {

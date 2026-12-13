@@ -496,8 +496,10 @@ const prepareTunModeWithAdminRestart = async (target: boolean) => {
 
 onMounted(async () => {
   await detectPlatform()
-  void loadPlatformCapabilities()
-  checkAdmin()
+  // 先拿到平台能力：`check_admin` 是桌面专属命令，移动端未注册。
+  // 子组件的 onMounted 早于 bootstrap，这里必须自己 await。
+  await loadPlatformCapabilities()
+  if (!isMobile.value) checkAdmin()
   await kernelStore.initializeStore()
   await proxyStore.fetchProxies().catch(() => undefined)
   await syncCurrentNodeProxyMode()
