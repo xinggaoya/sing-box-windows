@@ -91,21 +91,34 @@ object SingBoxEngine {
         return future
     }
 
-    /** 把一个内核生命周期操作排进串行队列（无返回值） */
+    /**
+     * 把一个内核生命周期操作排进串行队列（无返回值）。
+     *
+     * 失败必须**打日志**：否则 `start` / `stop` / `release` 出错时
+     * 日志里什么都没有，线上排障会瞎。
+     */
     fun submit(action: () -> Unit) {
         submitAsync {
             action()
             Unit
+        }.whenComplete { _, error ->
+            if (error != null) {
+                Log.e(TAG, "lifecycle action failed", error)
+            }
         }
     }
 
     /**
      * 当前「代次」。
      *
-     * 每次启动 / 释放都会推进它。用途是识别**过期的异步动作**：
-     * 服务销毁时的 `release()` 排进队列的时刻由线程池决定，可能晚于
-     * 新一次连接的 `start()` —— 若不校验代次，队列会变成
-     * `[start, release]`，把刚起来的内核整个拆掉。
+     * 在**服务实例创建**（[nextEpoch]）与**成功释放**（[releaseIfEpoch]）时推进。
+     *
+     * 用途是识别**过期的异步动作**：服务销毁时的 `release()` 排进队列的时刻
+     * 由线程池决定，可能晚于新一次连接的 `start()` —— 若不校验代次，
+     * 队列会变成 `[start, release]`，把刚起来的内核整个拆掉。
+     *
+     * 注意：代次**不覆盖**「同一服务实例内断开再连」——
+     * 那种情况由 `AppVpnService` 的启动代次（startGeneration）负责。
      */
     @Volatile
     private var epoch: Long = 0
@@ -125,6 +138,12 @@ object SingBoxEngine {
      * 仅当代次仍是 [expected] 时才释放内核。
      *
      * 返回是否真的执行了释放。
+     *
+     * 代次不匹配意味着**已经有更新的服务实例接管**了。此时不释放是正确的：
+     * 命令服务是全局单例，新实例会复用它（这是刻意的设计——
+     * 每次连接都重建 CommandServer 会让内核侧的 observer / 日志缓冲
+     * 反复重建，实测 Go 堆净增 2~3MB 且不回落）。
+     * 所以这里**不会**造成命令服务泄漏：它被新实例接着用了。
      */
     fun releaseIfEpoch(expected: Long): Boolean {
         synchronized(this) {
@@ -184,9 +203,28 @@ object SingBoxEngine {
             // 这里只在首次启动时创建命令服务，之后仅重载内核实例。
             val existing = server
             if (existing != null) {
-                existing.startOrReloadService(configJson, OverrideOptions())
-                coreRunning = true
-                return CoreStartResult(ok = true)
+                try {
+                    existing.startOrReloadService(configJson, OverrideOptions())
+                    coreRunning = true
+                    return CoreStartResult(ok = true)
+                } catch (error: Exception) {
+                    // 复用分支失败时必须把老的 CommandServer 也关掉：
+                    // 否则 native 句柄泄漏（catch 里只关局部 instance，
+                    // 而此分支下它是 null），且 server 引用被置空后无从回收。
+                    Log.e(TAG, "reload on existing command server failed", error)
+                    runCatching { existing.closeService() }
+                        .onFailure { Log.w(TAG, "close service failed", it) }
+                    runCatching { existing.close() }
+                        .onFailure { Log.w(TAG, "close command server failed", it) }
+                    server = null
+                    serverClosed = true
+                    coreRunning = false
+                    this.callbacks = null
+                    return CoreStartResult(
+                        ok = false,
+                        error = error.message ?: "core start failed"
+                    )
+                }
             }
 
             instance = Libbox.newCommandServer(handler, platform)

@@ -77,7 +77,12 @@ fn apply_app_settings_should_remove_legacy_inbound_fields_from_existing_config()
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &AppConfig::default(),
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     assert_inbounds_do_not_contain_legacy_fields(&config);
 }
@@ -102,7 +107,12 @@ fn apply_app_settings_should_add_kernel_log_output_to_existing_config() {
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &AppConfig::default(),
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let log = config
         .get("log")
@@ -151,7 +161,12 @@ fn apply_app_settings_should_not_reintroduce_legacy_fields_when_tun_enabled() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &app_config,
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let inbounds = config
         .get("inbounds")
@@ -190,7 +205,12 @@ fn apply_app_settings_should_insert_sniff_route_for_legacy_configs() {
         }
     });
 
-    apply_app_settings_to_config(&mut config, &AppConfig::default(), &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &AppConfig::default(),
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let rules = config
         .get("route")
@@ -235,7 +255,12 @@ fn apply_app_settings_should_use_explicit_tun_route_exclude_address_override() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &app_config,
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let tun_in = config
         .get("inbounds")
@@ -287,7 +312,12 @@ fn apply_app_settings_should_preserve_existing_tun_route_exclude_address_when_ov
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &app_config,
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let tun_in = config
         .get("inbounds")
@@ -333,7 +363,12 @@ fn apply_app_settings_should_fallback_to_canonical_tun_route_exclude_address_def
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &app_config,
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let tun_in = config
         .get("inbounds")
@@ -383,7 +418,12 @@ fn apply_app_settings_should_keep_dns_bootstrap_ipv4_first_when_prefer_ipv6() {
         ..AppConfig::default()
     };
 
-    apply_app_settings_to_config(&mut config, &app_config, &test_gen_paths());
+    apply_app_settings_to_config(
+        &mut config,
+        &app_config,
+        &test_gen_paths(),
+        &crate::platform::PlatformProfile::desktop(),
+    );
 
     let servers = config
         .get("dns")

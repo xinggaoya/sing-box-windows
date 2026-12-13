@@ -27,6 +27,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import { findDesktopOnlyCallsInMobileScope } from './mobile-desktop-command-usage.mjs'
+import { stripRetentionRatio, stripRustComments } from './strip-rust-comments.mjs'
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
@@ -49,21 +50,15 @@ function collectRustFiles(dir) {
 const RUST_FILES = collectRustFiles(SRC_TAURI)
 
 /**
- * 去掉注释与字符串字面量，避免注释里的路径被当成真实引用。
+ * 去掉注释与字面量，避免注释里的路径被当成真实引用。
  *
- * **顺序很重要**：必须先剥字符串、再剥注释。
+ * 实现见 `scripts/strip-rust-comments.mjs`——单趟词法扫描器。
  *
- * 反过来做（先剥行注释）会出事：字符串字面量里的 `//`（本仓库大量存在
- * URL 常量）会被当成行注释，把该行后半截删掉 → 引号数量失衡 →
- * 后续的字符串正则从一个未闭合的 `"` 一直匹配到文件里下一个 `"`
- * → 中间整段代码被吞掉 → 平台边界引用对守护**不可见**。
+ * 这里**不能**靠正则的替换顺序：两种直觉顺序都会静默吞掉整段代码
+ * （详见该模块的注释）。被吞掉的代码对基于文本的架构守护是不可见的，
+ * 守护会永远绿 —— 而这个守护的价值恰恰在于「永不静默失效」。
  */
-function stripComments(source) {
-  return source
-    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\/\/[^\n]*/g, '')
-}
+const stripComments = stripRustComments
 
 test('mobile 平台模块只被按 target_os 分派的代码引用', () => {
   const offenders = []
@@ -276,4 +271,85 @@ test('注释里的平台引用不算数', () => {
   // 否则注释里写「// 见 crate::mobile::android::xxx」就会误报。
   const source = ['// 参考 crate::mobile::android::info', 'fn g() {}'].join('\n')
   assert.ok(!stripComments(source).includes('crate::mobile::android::'))
+})
+
+test('stripComments 不会被注释里的引号带偏', () => {
+  // 注释里出现**不成对**的双引号时，后面的代码必须原样保留。
+  //
+  // 「先剥字符串」的顺序在这里会翻车：注释里的那个 `"` 让字符串正则
+  // 跨行匹配，把后面整段代码吞掉。
+  const source = [
+    '// 这行注释里有个孤零零的引号 "',
+    'fn f() { crate::mobile::android::boom(); }',
+  ].join('\n')
+
+  assert.ok(
+    stripComments(source).includes('crate::mobile::android::boom()'),
+    '注释里的引号不应导致后续代码被吞',
+  )
+})
+
+test('stripComments 正确处理字符字面量与生命周期', () => {
+  // `'"'` 是字符字面量，里面的引号不能影响后续解析；
+  // `&'static str` 是生命周期标注，不是字面量。
+  const source = [
+    "let quote = '\"';",
+    'let raw = r#"has "quotes" inside"#;',
+    "fn f(s: &'static str) { crate::mobile::android::boom(); }",
+  ].join('\n')
+
+  const stripped = stripComments(source)
+  assert.ok(
+    stripped.includes('crate::mobile::android::boom()'),
+    '字符字面量 / 原始字符串 / 生命周期都不应导致后续代码被吞',
+  )
+})
+
+test('剥离不会吞掉文件里的 crate 路径引用', () => {
+  // 兜底断言：正则式剥离一旦因引号失衡而跨行吞代码，
+  // 文件里的 `crate::` 引用会跟着消失 —— 而这些引用正是本守护要看的东西。
+  //
+  // 用「`crate::` 出现次数」而不是「行数」作指标：文档注释占比高的
+  // `mod.rs` 剥离后行数天然低，用行数会误报；`crate::` 则是稳定的锚点。
+  const files = collectRustFiles(SRC_TAURI)
+  assert.ok(files.length > 0, '应能收集到 Rust 源文件')
+
+  const suspicious = []
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8')
+    const original = (source.match(/crate::/g) || []).length
+    if (original === 0) continue
+    const stripped = (stripRustComments(source).match(/crate::/g) || []).length
+    // 注释里写的 `crate::` 会被剥掉，所以允许少量减少
+    if (stripped < original * 0.8) {
+      const relative = path.relative(REPO_ROOT, file).split(path.sep).join('/')
+      suspicious.push(`${relative} → 原始 ${original} 处，剥离后剩 ${stripped} 处`)
+    }
+  }
+
+  assert.deepEqual(
+    suspicious,
+    [],
+    `这些文件的 crate 路径引用在剥离后大量消失，说明剥离吞掉了代码：
+${suspicious.join(String.fromCharCode(10))}`,
+  )
+})
+
+test('剥离结果不得几乎为空', () => {
+  // 极端情况兜底：整个文件的代码都被吞掉时保留率会趋近 0。
+  const files = collectRustFiles(SRC_TAURI)
+  const suspicious = []
+  for (const file of files) {
+    const source = fs.readFileSync(file, 'utf8')
+    const ratio = stripRetentionRatio(source)
+    if (ratio < 0.05) {
+      const relative = path.relative(REPO_ROOT, file).split(path.sep).join('/')
+      suspicious.push(`${relative} → ${(ratio * 100).toFixed(0)}%`)
+    }
+  }
+  assert.deepEqual(
+    suspicious,
+    [],
+    `这些文件剥离后几乎不剩代码：\n${suspicious.join('\n')}`,
+  )
 })

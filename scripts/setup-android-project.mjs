@@ -58,20 +58,21 @@ function syncKotlinSources() {
   if (!existsSync(KOTLIN_SOURCE)) {
     throw new Error(`Kotlin 源码目录不存在：${KOTLIN_SOURCE}`)
   }
-  // 先清空目标目录再拷贝：
+  // 先清掉**我们注入的**旧文件再拷贝：
   // cpSync 不删除源目录里已移除的文件 → 旧 .kt 会留在 gen/ 里继续参与编译
   //（可能报重复类，或让已删除的实现悄悄复活）。
   //
-  // 注意：只清 `cn/moncn/singbox` 下的手写目录，Tauri 自己生成的
-  // `generated/`（Rust.kt / TauriActivity.kt 等）在同级的 `generated` 目录，
-  // 不在拷贝目标内，不会被误删。
+  // 清理用**白名单**：只删 `vpn/` 目录与顶层的 `*.kt`。
+  // Tauri 自己生成的文件在 `cn/moncn/singbox/generated/`（Rust.kt /
+  // TauriActivity.kt 等），**在拷贝目标目录之内**，必须排除掉。
+  mkdirSync(KOTLIN_TARGET, { recursive: true })
   rmSync(joinPath(KOTLIN_TARGET, 'vpn'), { recursive: true, force: true })
   for (const entry of readdirSync(KOTLIN_TARGET)) {
+    if (entry === 'generated') continue
     if (entry.endsWith('.kt')) {
       rmSync(joinPath(KOTLIN_TARGET, entry), { force: true })
     }
   }
-  mkdirSync(KOTLIN_TARGET, { recursive: true })
   cpSync(KOTLIN_SOURCE, KOTLIN_TARGET, { recursive: true, force: true })
   log('Kotlin 源码已注入（MainActivity + vpn/ 共 14 个文件）')
 }

@@ -46,8 +46,17 @@ use serde_json::{json, Map, Value};
 ///
 /// 需要精确控制归属时（例如归属已落库、或明确知道这份配置是外来配置），
 /// 请直接调用 [`apply_intent_to_config`]。
-pub fn apply_app_settings_to_config(config: &mut Value, app_config: &AppConfig, paths: &GenPaths) {
-    let intent = ConfigIntent::from_app_config(app_config);
+///
+/// `profile` 是**必填**的：平台差异（移动端不写 api service）必须由调用方
+/// 显式声明，不能有「默认按桌面语义」的隐式入口——否则将来有人在移动端
+/// 路径上误用它，就会写出一个无鉴权的内核控制端口。
+pub fn apply_app_settings_to_config(
+    config: &mut Value,
+    app_config: &AppConfig,
+    paths: &GenPaths,
+    profile: &crate::platform::PlatformProfile,
+) {
+    let intent = ConfigIntent::from_app_config(app_config).with_platform(profile);
     let ownership = Ownership::inferred(config);
     apply_intent_to_config(config, &intent, &ownership, paths);
 }
@@ -163,6 +172,16 @@ pub fn apply_port_settings_only(config: &mut Value, app_config: &AppConfig) {
 /// 最小侵入补丁（intent 版本）
 pub fn apply_port_settings_only_with_intent(config: &mut Value, intent: &ConfigIntent) {
     if let Some(config_obj) = config.as_object_mut() {
+        // 移动端：清除可能残留的 `type: "api"` 条目。
+        //
+        // 这条路径是「外来配置只改端口」，桌面端**不**在这里补 api service
+        // （保持桌面行为不变）；但移动端必须把历史脏配置清掉——
+        // 用户导入的第三方配置里可能带着它，而安卓上 127.0.0.1 是
+        // 跨应用共享的 loopback，留着就是开着一个无鉴权的内核控制端口。
+        if !intent.write_api_service {
+            remove_api_service(config_obj);
+        }
+
         // 1.14 替代 clash_api：清空 external_controller 残留（端口同步在 services: [api] 处理）
         if let Some(experimental) = config_obj
             .get_mut("experimental")
@@ -643,10 +662,21 @@ fn apply_inbounds_settings(config_obj: &mut Map<String, Value>, intent: &ConfigI
 
 /// 确保 `services` 数组存在且包含 1.14 gRPC api 服务（形状与 config_generator 注入的
 /// 保持一致），已有 api 服务时同步端口 / dashboard 开关。
-/// 移除配置里的 `type: "api"` service 条目。
+/// 移除配置里的 `type: "api"` service 条目（公开入口）。
 ///
 /// 移动端专用：进程内 libbox 自带 CommandServer（unix socket + 原生 gRPC），
 /// 不需要也不应该开 gRPC-Web 控制端口。
+///
+/// 安卓上 `127.0.0.1` 是全设备共享的 loopback，残留的 api service
+/// 等于开着一个无鉴权的内核控制端口——设备上任意应用都能连上去
+/// 切出站、断连接、改模式。
+pub fn remove_api_service_entry(config: &mut Value) {
+    if let Some(config_obj) = config.as_object_mut() {
+        remove_api_service(config_obj);
+    }
+}
+
+/// 移除配置里的 `type: "api"` service 条目。
 fn remove_api_service(config_obj: &mut serde_json::Map<String, Value>) {
     let Some(services) = config_obj
         .get_mut("services")

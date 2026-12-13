@@ -208,6 +208,44 @@ async fn reapply_custom_rules_after_write(app_handle: &AppHandle, config_path: &
     }
 }
 
+/// 移动端：清除活动配置里可能残留的 `type: "api"` service 条目。
+///
+/// 移动端生成的配置本来就不写 api service，但**历史配置**可能带着它：
+///
+/// - 桌面端写的配置被迁移过来；
+/// - 早期移动端版本写的；
+/// - 用户导入的第三方配置里就带着。
+///
+/// 安卓上 `127.0.0.1` 是全设备共享的 loopback，留着就等于开着一个
+/// **无鉴权**的内核控制端口——设备上任意应用都能连上去切出站、断连接、改模式。
+///
+/// 桌面端直接跳过（行为零变化）。
+async fn strip_api_service_if_mobile(path: &Path) -> Result<(), String> {
+    if platform_profile().writes_api_service() {
+        return Ok(());
+    }
+    let Ok(content) = fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let Ok(mut config) = serde_json::from_str::<Value>(&content) else {
+        return Ok(());
+    };
+    let had_services = config.get("services").is_some();
+    singbox_core::config::settings_patch::remove_api_service_entry(&mut config);
+    if !had_services {
+        // 本来就没有 services 字段 → 没什么可清的
+        return Ok(());
+    }
+    let updated =
+        serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败: {}", e))?;
+    if updated == content {
+        return Ok(());
+    }
+    fs::write(path, updated).map_err(|e| format!("写入配置失败: {}", e))?;
+    tracing::info!("已清除移动端配置里残留的 api service（无鉴权控制端口）");
+    Ok(())
+}
+
 pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String> {
     // 从数据库获取配置路径
     let mut app_config = db_get_app_config(app_handle.clone())
@@ -231,6 +269,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
     if !config_path.exists() {
         info!("sing-box 配置文件不存在，尝试从备份恢复: {:?}", config_path);
         if try_restore_from_bak(&config_path)? {
+            strip_api_service_if_mobile(&config_path).await?;
             reapply_custom_rules_after_write(app_handle, &config_path).await;
             return Ok(());
         }
@@ -250,6 +289,8 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
     match fs::read_to_string(&config_path) {
         Ok(content) => {
             if serde_json::from_str::<Value>(&content).is_ok() {
+                // 配置已存在且合法 → 不重新生成，但移动端要清掉残留的 api service
+                strip_api_service_if_mobile(&config_path).await?;
                 Ok(())
             } else {
                 warn!("检测到 sing-box 配置损坏，正在恢复默认模板");

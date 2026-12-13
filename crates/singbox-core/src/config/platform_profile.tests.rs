@@ -208,3 +208,47 @@ fn mobile_patch_removes_existing_api_service() {
         config.get("services")
     );
 }
+
+/// 移动端的「只改端口」补丁路径也必须清除残留的 api service。
+///
+/// 这条路径处理的是**外来配置**（用户导入的第三方配置）——
+/// 别人给的配置里可能带着 `type: "api"`，不清掉就会在安卓上
+/// 开出一个无鉴权的内核控制端口。
+#[test]
+fn mobile_ports_only_patch_removes_existing_api_service() {
+    let app_config = AppConfig::default();
+    let mut config = json!({
+        "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen_port": 1080 }],
+        "services": [
+            { "type": "api", "listen": "127.0.0.1", "listen_port": 12081 }
+        ]
+    });
+
+    let intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    crate::config::settings_patch::apply_port_settings_only_with_intent(&mut config, &intent);
+
+    assert!(
+        services_of(&config).is_none(),
+        "移动端「只改端口」补丁后不应残留 api service（实际：{:?}）",
+        config.get("services")
+    );
+
+    // 桌面端行为不变：只改端口，**不**补也不删 api service
+    let mut desktop_config = json!({
+        "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen_port": 1080 }],
+        "services": [
+            { "type": "api", "listen": "127.0.0.1", "listen_port": 12081 }
+        ]
+    });
+    let desktop_intent =
+        ConfigIntent::from_app_config(&app_config).with_platform(&PlatformProfile::desktop());
+    crate::config::settings_patch::apply_port_settings_only_with_intent(
+        &mut desktop_config,
+        &desktop_intent,
+    );
+    assert!(
+        services_of(&desktop_config).is_some(),
+        "桌面端「只改端口」补丁不应动 services"
+    );
+}

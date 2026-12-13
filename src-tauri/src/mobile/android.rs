@@ -30,6 +30,16 @@ pub const PLUGIN_CLASS: &str = "cn.moncn.singbox.vpn.VpnPlugin";
 /// Kotlin 插件类名（`register_android_plugin` 的第二个参数）。
 pub const PLUGIN_CLASS_NAME: &str = "VpnPlugin";
 
+/// 插件调用的超时上限。
+///
+/// Tauri 的 `run_mobile_plugin` 内部是**无超时**的阻塞等待
+/// （`std::sync::mpsc::recv()`）——Kotlin 侧若卡在某个 native 调用上，
+/// 这里会永久挂住，并占住一个 tokio worker（两核设备上等于少一半吞吐）。
+/// 所以 Rust 侧必须自己兜一层超时。
+///
+/// 取值要**大于** Kotlin 侧的重载超时（30s），留出余量。
+const PLUGIN_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
 // 数据契约（VpnInfo / StartArgs / ReloadArgs / LegacySettings）定义在
 // `plugin_contract` 模块 —— 那里有把 Rust 与 Kotlin 字段名逐字比对的守护测试。
 pub use super::plugin_contract::{LegacySettings, ReloadArgs, StartArgs, VpnInfo};
@@ -54,58 +64,116 @@ fn plugin_handle<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::plugin::Plugin
 }
 
 /// 查询 VPN 与内核状态。
-pub fn info<R: Runtime>(app: &AppHandle<R>) -> Result<VpnInfo, String> {
+pub async fn info<R: Runtime>(app: &AppHandle<R>) -> Result<VpnInfo, String> {
     let handle = plugin_handle(app)?;
-    handle
-        .run_mobile_plugin::<VpnInfo>("info", serde_json::json!({}))
-        .map_err(|e| format!("读取 VPN 状态失败: {}", e))
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle.run_mobile_plugin_async::<VpnInfo>("info", serde_json::json!({})),
+    )
+    .await
+    {
+        Ok(result) => result.map_err(|e| format!("读取 VPN 状态失败: {}", e)),
+        Err(_) => Err(format!(
+            "读取 VPN 状态超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// 启动 VPN 与内核（`config_path` 为 Rust 生成的配置文件路径）。
-pub fn start<R: Runtime>(app: &AppHandle<R>, config_path: &str) -> Result<(), String> {
+pub async fn start<R: Runtime>(app: &AppHandle<R>, config_path: &str) -> Result<(), String> {
     let handle = plugin_handle(app)?;
-    handle
-        .run_mobile_plugin::<serde_json::Value>(
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle.run_mobile_plugin_async::<serde_json::Value>(
             "start",
             StartArgs {
                 config_path: config_path.to_string(),
             },
-        )
-        .map(|_| ())
-        .map_err(|e| format!("启动 VPN 失败: {}", e))
+        ),
+    )
+    .await
+    {
+        Ok(result) => result
+            .map(|_| ())
+            .map_err(|e| format!("启动 VPN 失败: {}", e)),
+        Err(_) => Err(format!(
+            "启动 VPN 超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// 停止 VPN 与内核。
-pub fn stop<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+pub async fn stop<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
     let handle = plugin_handle(app)?;
-    handle
-        .run_mobile_plugin::<serde_json::Value>("stop", serde_json::json!({}))
-        .map(|_| ())
-        .map_err(|e| format!("停止 VPN 失败: {}", e))
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle.run_mobile_plugin_async::<serde_json::Value>("stop", serde_json::json!({})),
+    )
+    .await
+    {
+        Ok(result) => result
+            .map(|_| ())
+            .map_err(|e| format!("停止 VPN 失败: {}", e)),
+        Err(_) => Err(format!(
+            "停止 VPN 超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// 用新配置重载内核。
-pub fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result<(), String> {
+///
+/// 用异步版插件调用：Kotlin 侧的重载会走内核的串行生命周期队列
+/// （重载可能排队几秒），同步版会占住调用线程。
+pub async fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result<(), String> {
     let handle = plugin_handle(app)?;
-    handle
-        .run_mobile_plugin::<serde_json::Value>(
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle.run_mobile_plugin_async::<serde_json::Value>(
             "reload",
             ReloadArgs {
                 config_json: config_json.to_string(),
             },
-        )
-        .map(|_| ())
-        .map_err(|e| format!("重载内核失败: {}", e))
+        ),
+    )
+    .await
+    {
+        Ok(result) => result
+            .map(|_| ())
+            .map_err(|e| format!("重载内核失败: {}", e)),
+        Err(_) => Err(format!(
+            "重载内核超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// 是否收到内核的「重载配置」请求。
-pub fn consume_reload_request<R: Runtime>(app: &AppHandle<R>) -> bool {
+pub async fn consume_reload_request<R: Runtime>(app: &AppHandle<R>) -> bool {
     let Ok(handle) = plugin_handle(app) else {
         return false;
     };
-    handle
-        .run_mobile_plugin::<bool>("consumeReloadRequest", serde_json::json!({}))
-        .unwrap_or(false)
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle.run_mobile_plugin_async::<bool>("consumeReloadRequest", serde_json::json!({})),
+    )
+    .await
+    {
+        Ok(Ok(value)) => value,
+        Ok(Err(error)) => {
+            tracing::warn!("消费内核的重载请求失败: {}", error);
+            false
+        }
+        Err(_) => {
+            tracing::warn!(
+                "消费内核的重载请求超时（{}s）",
+                PLUGIN_CALL_TIMEOUT.as_secs()
+            );
+            false
+        }
+    }
 }
 
 /// 按当前内核 socket 路径构造原生 gRPC 传输。
@@ -288,7 +356,7 @@ async fn reload_kernel(app: &AppHandle) -> Result<(), String> {
     let config_path = prepare_config(app).await?;
     let content = std::fs::read_to_string(&config_path)
         .map_err(|e| format!("读取配置失败 ({}): {}", config_path.display(), e))?;
-    reload(app, &content)
+    reload(app, &content).await
 }
 
 /// 移动端的「断开」命令。

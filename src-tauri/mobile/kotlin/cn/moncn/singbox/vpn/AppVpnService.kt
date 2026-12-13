@@ -55,6 +55,21 @@ class AppVpnService : android.net.VpnService() {
      */
     private var serviceEpoch: Long = 0
 
+    /**
+     * 本服务实例内的「启动代次」。
+     *
+     * 每次 \`startTunnel\` 与 \`stopTunnel\` 都会推进它。
+     *
+     * 用途：识别**已作废的启动**。「连接中 → 立刻断开」时，启动流程可能
+     * 在断开之后才结束（内核启动是阻塞的 native 调用），它的回调若照常写
+     * \`CONNECTED\`，就会出现 \`state=connected\` 而 \`kernel_running=false\`
+     * 的自相矛盾状态。
+     *
+     * 注意：\`serviceEpoch\` 抓不到这种情况——它只在服务实例被重建时变化，
+     * 而「同一实例内断开再连」不会换实例。
+     */
+    private val startGeneration = java.util.concurrent.atomic.AtomicLong(0)
+
     /** 最近一次准备好的运行配置，供内核发起重载时同步取用 */
     @Volatile
     private var preparedConfig: String? = null
@@ -111,6 +126,8 @@ class AppVpnService : android.net.VpnService() {
         if (!isStarting.compareAndSet(false, true)) {
             return
         }
+        // 本次启动的代次；回调时若已被取代就丢弃结果
+        val myGeneration = startGeneration.incrementAndGet()
         VpnStateStore.update(VpnState.CONNECTING)
         val notification = buildNotification("连接中")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -153,7 +170,14 @@ class AppVpnService : android.net.VpnService() {
                 // 「连接中 → 立刻断开」时序下，用户已经断开、状态已是 IDLE，
                 // 这里再写 CONNECTED 会与「内核没在跑」自相矛盾
                 // （state=connected 而 kernel_running=false）。
-                // 用本实例的代次判断：连接期间服务被重建过 → 本次启动已作废。
+                //
+                // 两个判据：
+                // 1. 启动代次——同实例内的断开/重连会让本次启动作废；
+                // 2. 服务代次——服务实例被重建过，本次启动同样作废。
+                if (myGeneration != startGeneration.get()) {
+                    Log.w(TAG, "连接完成时本次启动已被取代，丢弃过期的 CONNECTED 状态")
+                    return@post
+                }
                 if (serviceEpoch != SingBoxEngine.currentEpoch()) {
                     Log.w(TAG, "连接完成时服务实例已更替，丢弃过期的 CONNECTED 状态")
                     return@post
@@ -166,6 +190,8 @@ class AppVpnService : android.net.VpnService() {
 
     private fun stopTunnel(resetState: Boolean = true) {
         isStarting.set(false)
+        // 作废进行中的启动：它的回调不该再写 CONNECTED
+        startGeneration.incrementAndGet()
         // 先同步把状态改成「内核已停」：真正的关闭是阻塞 native 调用，要排到后台，
         // 但若状态不及时更新，用户紧接着点连接会被守卫挡下（点了没反应）。
         SingBoxEngine.markStopped()
