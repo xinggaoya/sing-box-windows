@@ -60,17 +60,31 @@ export function desktopOnlyCommands() {
   return new Set(desktop.filter((name) => !mobile.includes(name)))
 }
 
-/** 命令名 → service 方法名 */
-export function commandToServiceMethod() {
+/**
+ * service 方法名 → 它可能调用的命令集合。
+ *
+ * 必须是一对多：同名方法可能出现在多个 service 里，且分属不同平台。
+ * 典型例子：
+ * - `sudoService.getStatus()` → `sudo_password_status`（桌面专属）
+ * - `mobileService.getStatus()` → `mobile_kernel_status`（移动端命令）
+ *
+ * 早先建的是「命令 → 方法」的 Map 再反转成「方法 → 命令」，
+ * 后者会被覆盖成**最后读到的那个文件**，而 `readdirSync` 不保证顺序——
+ * 判定结果会随文件系统/平台变化。现在按集合处理，结果确定。
+ */
+export function serviceMethodToCommands() {
   const mapping = new Map()
-  for (const file of collectSourceFiles(path.join(SRC, 'services'))) {
+  // 排序保证同内容下结果稳定（不依赖 readdir 顺序）
+  const files = collectSourceFiles(path.join(SRC, 'services')).sort()
+  for (const file of files) {
     const content = fs.readFileSync(file, 'utf8')
     const pattern =
       /(\w+)\s*\([^)]*\)\s*\{[^}]*?invokeWithAppContext<[^>]*>\(\s*'([a-z_]+)'/gs
     let match
     while ((match = pattern.exec(content)) !== null) {
       const [, method, command] = match
-      mapping.set(command, method)
+      if (!mapping.has(method)) mapping.set(method, new Set())
+      mapping.get(method).add(command)
     }
   }
   return mapping
@@ -83,10 +97,7 @@ export function commandToServiceMethod() {
  */
 export function findDesktopOnlyCallsInMobileScope() {
   const desktopOnly = desktopOnlyCommands()
-  const methodToCommand = new Map()
-  for (const [command, method] of commandToServiceMethod()) {
-    methodToCommand.set(method, command)
-  }
+  const methodToCommands = serviceMethodToCommands()
 
   const targets = [
     ...MOBILE_VISIBLE.map((relative) => path.join(SRC, relative)),
@@ -104,15 +115,20 @@ export function findDesktopOnlyCallsInMobileScope() {
     }
     const content = fs.readFileSync(file, 'utf8')
     const relative = path.relative(REPO_ROOT, file).split(path.sep).join('/')
-    for (const [method, command] of methodToCommand) {
-      if (!desktopOnly.has(command)) continue
+    for (const [method, commands] of methodToCommands) {
+      // 同名方法可能对应多个命令：只要其中有桌面专属的，就必须报出来。
+      const desktopOnlyCommandsOfMethod = [...commands].filter((command) =>
+        desktopOnly.has(command),
+      )
+      if (desktopOnlyCommandsOfMethod.length === 0) continue
       // 两种调用形态都要覆盖：
       //   `systemService.checkAdmin()`（带对象）
       //   `checkAdmin()`（从组合式函数解构后直接调用）
       // 只匹配 `\\.method(` 会漏掉后者 —— HomeView 的 `check_admin`
       // 就是这样从守护眼皮底下溜过去的。
       const callPattern = new RegExp(`(?:\\.|(?<![.\\w$]))${method}\\s*\\(`, 'g')
-      if (callPattern.test(content)) {
+      if (!callPattern.test(content)) continue
+      for (const command of desktopOnlyCommandsOfMethod) {
         findings.push({ file: relative, method, command })
       }
     }
