@@ -152,6 +152,26 @@ pub fn native_transport(info: &VpnInfo) -> Result<GrpcNativeTransport, String> {
     )))
 }
 
+/// 启动移动端的事件中继（状态 / 日志 / 连接 / 代理组 → Tauri event）。
+///
+/// 中继逻辑在共享层（`shared::proxy_service::event_relay`），两端共用；
+/// 这里只负责按移动端的方式建连（原生 gRPC over unix socket）。
+pub async fn start_event_relay(app: &AppHandle) -> Result<(), String> {
+    use std::sync::Arc;
+
+    let info = info(app)?;
+    let transport = native_transport(&info)?;
+    let config = crate::singbox_api::ApiClientConfig::localhost(0);
+    let handle = crate::singbox_api::ApiClientHandle::with_transport(config, Arc::new(transport))
+        .map_err(|e| format!("创建内核 gRPC 客户端失败: {}", e))?;
+    crate::shared::proxy_service::event_relay::start_event_relay(app.clone(), handle).await
+}
+
+/// 停止移动端的事件中继。
+pub async fn stop_event_relay() {
+    crate::shared::proxy_service::event_relay::cleanup_event_relay_tasks().await;
+}
+
 /// 移动端（安卓）的内核运行时实现。
 ///
 /// 与桌面端的差别只有一处：**内核在进程内**（libbox），没有外置进程可管。
@@ -253,7 +273,14 @@ pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
         .unwrap_or_else(|| crate::constants::paths::get_config_dir().join("config.json"));
 
     // 3) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
-    start(&app, &config_path.to_string_lossy())
+    start(&app, &config_path.to_string_lossy())?;
+
+    // 4) 启动事件中继：状态 / 日志 / 连接 / 代理组 → Tauri event（与桌面端同一份实现）
+    //    内核刚起来时 socket 可能还没就绪，失败只告警——前端的状态轮询会兜底。
+    if let Err(e) = start_event_relay(&app).await {
+        tracing::warn!("启动事件中继失败（状态轮询仍可用）: {}", e);
+    }
+    Ok(())
 }
 
 /// 移动端的「断开」命令。

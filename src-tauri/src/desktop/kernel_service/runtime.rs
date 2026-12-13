@@ -1,6 +1,5 @@
 use crate::constants::common::messages;
 use crate::desktop::inbound_writer::{apply_proxy_runtime_state, DesktopOsProxyController};
-use crate::desktop::kernel_service::event::{cleanup_event_relay_tasks, start_websocket_relay};
 use crate::desktop::kernel_service::guard::{disable_kernel_guard, enable_kernel_guard};
 use crate::desktop::kernel_service::orchestrator::execute_kernel_operation;
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
@@ -9,6 +8,7 @@ use crate::desktop::kernel_service::utils::{
     emit_kernel_stopped, is_permission_failure_detail, resolve_config_path, KernelStatusPayload,
 };
 use crate::desktop::kernel_service::PROCESS_MANAGER;
+use crate::shared::proxy_service::event_relay::{cleanup_event_relay_tasks, start_event_relay};
 use crate::shared::proxy_service::platform_policy;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::kernel_state::{KernelState, KERNEL_STATE};
@@ -16,6 +16,7 @@ use crate::shared::system::os_proxy::OsProxyController;
 use crate::shared::system::proxy_runtime::{
     update_dns_strategy, write_inbounds_to_config, ProxyRuntimeState,
 };
+use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
 use futures::FutureExt;
 use serde_json::json;
 use singbox_core::tun_profile::TunProxyOptions;
@@ -539,7 +540,12 @@ pub(super) async fn start_kernel_impl(
             .await;
 
             info!("🚀 启动事件中继服务，端口: {}", resolved.api_port);
-            match start_websocket_relay(app_handle.clone(), Some(resolved.api_port)).await {
+            let relay_result =
+                match ApiClientHandle::new(ApiClientConfig::localhost(resolved.api_port)) {
+                    Ok(handle) => start_event_relay(app_handle.clone(), handle).await,
+                    Err(error) => Err(format!("创建 sing-box gRPC 客户端失败: {}", error)),
+                };
+            match relay_result {
                 Ok(_) => {
                     info!("✅ 事件中继启动成功");
                     KERNEL_STATE.update_readiness(|readiness| {

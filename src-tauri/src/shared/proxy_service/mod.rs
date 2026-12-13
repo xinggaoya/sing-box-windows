@@ -11,6 +11,7 @@
 //! （如 `proxy_service::grpc_bridge::get_groups`），而非经本文件转发。
 
 pub mod custom_rule_crud;
+pub mod event_relay;
 pub mod grpc_bridge;
 pub mod platform_policy;
 pub mod route_rule_reader;

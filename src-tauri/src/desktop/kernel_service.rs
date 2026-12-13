@@ -11,7 +11,6 @@ lazy_static::lazy_static! {
 pub mod archive;
 pub mod download;
 pub mod embedded;
-pub mod event;
 pub mod guard;
 pub mod import;
 pub mod log_rotation;

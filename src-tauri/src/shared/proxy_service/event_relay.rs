@@ -6,7 +6,17 @@
 //! - `SubscribeConnections`→ 连接事件（connections-data）
 //! - `SubscribeGroups`     → 代理组快照（groups-data）
 //!
-//! 启动时由 `start_websocket_relay` 创建后台 task，停止内核时由 `cleanup_event_relay_tasks` 终止。
+//! 启动时由 `start_event_relay` 创建后台 task，停止内核时由 `cleanup_event_relay_tasks` 终止。
+//!
+//! ## 两端共用
+//!
+//! 中继逻辑只依赖 `singbox_api` 的协议层，**与内核怎么连无关**——
+//! 调用方把已经建好的 [`ApiClientHandle`] 传进来即可：
+//!
+//! - 桌面端：外置进程的 TCP 端口 + gRPC-Web；
+//! - 移动端：进程内 libbox 的 `command.sock` + 原生 gRPC。
+//!
+//! 因此这一层**两端是同一份代码**，只有「谁来建 handle」不同。
 
 use futures::FutureExt;
 use std::collections::BTreeMap;
@@ -19,18 +29,17 @@ use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
 use crate::singbox_api::{
-    ApiClientConfig, ApiClientHandle, ConnectionEvents, Groups, Log, Service, ServiceStreamKind,
-    Status,
+    ApiClientHandle, ConnectionEvents, Groups, Log, Service, ServiceStreamKind, Status,
 };
 
 /// 全局通知：清理事件中继任务时通过此 Notify 让所有 task 退出
 /// 用 `Arc` 包裹：服务状态中继需要把停止信号 move 进 `'static` 的子 task，
 /// 而 `Notify` 本身不是 `Clone`，只能靠 `Arc` 共享。
-pub(super) static SHOULD_STOP_EVENTS: tokio::sync::OnceCell<Arc<Notify>> =
+pub static SHOULD_STOP_EVENTS: tokio::sync::OnceCell<Arc<Notify>> =
     tokio::sync::OnceCell::const_new();
 
 /// 当前活跃的事件中继 task 句柄
-pub(super) static RELAY_TASKS: std::sync::OnceLock<Mutex<Vec<JoinHandle<()>>>> =
+pub static RELAY_TASKS: std::sync::OnceLock<Mutex<Vec<JoinHandle<()>>>> =
     std::sync::OnceLock::new();
 
 /// 清理纪元：`cleanup_event_relay_tasks` 每执行一次 +1。
@@ -43,7 +52,7 @@ fn tasks_vec() -> &'static Mutex<Vec<JoinHandle<()>>> {
     RELAY_TASKS.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-pub(super) async fn cleanup_event_relay_tasks() {
+pub async fn cleanup_event_relay_tasks() {
     // 先递增纪元再清理，保证 start 侧"注册后复查纪元"能观察到本次清理。
     RELAY_EPOCH.fetch_add(1, Ordering::Relaxed);
     if let Some(notify) = SHOULD_STOP_EVENTS.get() {
@@ -59,32 +68,16 @@ pub(super) async fn cleanup_event_relay_tasks() {
 }
 
 /// 启动 4 个 gRPC 订阅并把消息作为 Tauri 事件转发给前端
-pub(super) async fn start_websocket_relay(
+///
+/// `handle` 由调用方构造（桌面端 = gRPC-Web over TCP，移动端 = 原生 gRPC over
+/// unix socket）——中继本身与传输无关。
+pub async fn start_event_relay(
     app_handle: AppHandle,
-    port: Option<u16>,
+    handle: ApiClientHandle,
 ) -> Result<(), String> {
     cleanup_event_relay_tasks().await;
     let epoch_after_cleanup = RELAY_EPOCH.load(Ordering::Relaxed);
 
-    let port = match port {
-        Some(p) => p,
-        None => {
-            warn!("未提供 API 端口，跳过事件中继");
-            return Ok(());
-        }
-    };
-
-    let config = ApiClientConfig::localhost(port);
-    let handle = match ApiClientHandle::new(config) {
-        Ok(handle) => handle,
-        Err(error) => {
-            tracing::error!(
-                "❌ 创建 sing-box gRPC 客户端失败，事件中继不会启动: {}",
-                error
-            );
-            return Err(format!("创建 sing-box gRPC 客户端失败: {}", error));
-        }
-    };
     let notify = SHOULD_STOP_EVENTS
         .get_or_init(|| async { Arc::new(Notify::new()) })
         .await;
