@@ -1,0 +1,486 @@
+# 实施台账：安卓端并入本仓库
+
+> **这份台账记录每一步的完成情况、门禁基线与评审结论。**
+> 目标与方案见 `docs/mobile-unification-design.md`，
+> 任务分解见 `docs/mobile-unification-implementation-plan-2.md`，
+> 与计划的差异见该文档的「实施结果对照」一节。
+
+## SDD ledger — plan: docs/mobile-unification-implementation-plan.md
+
+Spec: docs/mobile-unification-design.md
+Worktree: C:/Users/10322/dev/rust/sing-box-windows-shared-core  (branch refactor/shared-core, from master 7c1207e)
+
+## Rulings
+
+- Ruling: 工作区放在仓库外的同级目录（sing-box-windows-shared-core），而不是默认的 `.worktrees/` — 仓库内 `.worktrees/` 未被 gitignore，建在里面需要在 master 上提交 `.gitignore`，而用户正并行使用 master — 代价：无功能影响，收尾时 `git worktree remove`。
+- Ruling: 未等待设计文档的显式批准即开始执行 — 用户原话是「出一个完整实施方案然后推进」，且两次提问对话框均超时未答；全程只在独立分支上做，不合并、不推送、不发版 — 代价：若方向不符，分支上的工作需要返工。
+- Ruling: 设计 D8（安卓沿用包名与签名）按推荐项作为默认，但只在子项目④执行；④涉及对外发布，未经确认不执行 — 代价：无（①不触及）。
+- Ruling: 子代理工具没有 model 参数，技能里的「按任务选模型」不适用；实现者与评审者都用 general-purpose — 代价：成本偏高。
+- Ruling: 设计 D1 的第 6 处耦合点（工作目录 `AppPaths`）随子项目②落地，不进① — 桌面上它不是错，只有安卓需要 — 代价：②开头多一个任务。
+
+## Pre-flight scan
+
+| 任务对 / 任务 | 生产 ↔ 消费 | 结论 |
+| --- | --- | --- |
+| T0 ↔ T5 | T0 的命令名守护取 `generate_handler!` 路径的末段；T5 改写这些路径的前缀 | 一致：按名字比较 |
+| T0 ↔ T6 | 两者都往 `test:scripts` 追加测试文件 | 一致 |
+| T2 ↔ T3 | T2 建 workspace 与 crate；T3 往同一 crate 加模块 | 一致 |
+| T2 ↔ T4 | T2 把用 ts-rs 的模型移入 core；T4 说「移除只被 singbox_api 使用的依赖」 | 一致：ts-rs 仍被 core 使用，保留 |
+| T2 ↔ T5 | T2 放垫片；T5 清垫片 | 一致：T5 Step 4 有清零检查 |
+| T4 ↔ T5 | T4 经 `app::singbox_api` 垫片引用；T5 移动 `grpc_bridge.rs` 并清垫片 | 一致：`crate::app::` 清零覆盖 |
+| T1 ↔ 其余 | T1 改锁文件；T2 把锁文件移到根 | 顺序正确 |
+| T5 ↔ T6 | T5 删 `src/app/AGENTS.md`；T6 重写文档 | 一致 |
+| T0 自身 | 测试代码切分 `generate_handler![` 到 `])`，88 项 | 自洽 |
+| T2 自身 | 测试断言 `route.rule_set` 与 `log.output`；接口给了 `GenPaths` 路径 | 自洽（已补模块路径） |
+| T4 自身 | trait 方法返回 `BoxFuture<'_, …>`，可被 `dyn` 使用；测试用内存假传输 | 自洽 |
+| T6 自身 | 守护测试断言 clippy/test 带 `--workspace`、fmt 带 `--all` | 自洽 |
+
+扫描无冲突。
+
+## Baseline (worktree @ 5ab6486 + plan fix)
+
+- JS gates: lint / type-check / format:check / test:i18n / test / test:kernel-targets / test:scripts 全部 exit 0；vitest 20 files / 240 tests。
+- cargo test: 393 passed / 0 failed / 3 ignored（另 2 passed 的集成测试），exit 0
+- Ruling: 本机 `core.autocrlf=true`，`cargo test` 触发 ts-rs 重写 `src/types/generated/*.ts` 后会有 32 个文件显示为已修改，但内容逐字相同、仅行尾不同 — 计划里「`git status src/types/generated` 为空」的断言改为 `git diff --ignore-cr-at-eol --ignore-space-at-eol --exit-code -- src/types/generated`（退出码 0 即内容不变），并在提交前 `git checkout -- src/types/generated` 还原，禁止把纯行尾改动带进提交 — 代价：若真有内容漂移，该命令会非零退出，不会被掩盖。
+
+## Progress
+
+- Task 0: Ruling: 计划 Task 0 Step 3 给的 `extractCommandNames` 示例代码有缺陷——按逗号切分会把紧跟 `//` 注释行的命令粘进注释分段而被过滤（只得 74 条，实际 88 条）。采纳实现者的修正：先剥掉行注释再切分；接口、断言与基线 88 不变 — 依据：计划的意图是守护 88 条命令，示例代码只是手段 — 代价：计划文档的示例代码需同步更正（已改）。
+- Task 0: 评审 Approved（1 Important + 3 Minor）。Ruling: Important「测试文件兼任库、导入会打 TAP 到 stdout」是计划缺陷，采纳评审建议——拆出纯库 `scripts/tauri-commands.mjs`，测试文件只注册测试；接口与断言不变 — 依据：后续任务要复用该函数，而污染 stdout 会破坏后续脚本的机器可读输出 — 代价：多一个文件。
+- Task 0: Ruling: Minor「写死 crate:: 前缀」与 Minor「只支持单个 handler 块」纳入同一轮修复（改动同文件同处）— 依据：前者让子项目⑤的路径搬迁产生难懂的失败信息，后者会在子项目②按平台拆分命令表时静默漏掉第二个块 — 代价：无。
+- Task 0: minor (deferred): 基线文件与 `baseline.length === 88` 字面量在新增命令时必须同步改——这是计划的刻意设计（子项目①内命令数不变），子项目②新增 VPN 相关命令时需一并更新基线与断言。
+- Task 0: fix round 1/5 (3 addressed, 0 open — Important 拆出纯库；Minor 不写死前缀；Minor 支持多 handler 块; commits 4a32702..e0429e3)
+- Task 0: complete (commits a877722..e0429e3, review clean after 1 fix round)
+- Task 0: minor (deferred): handler 块终止符用启发式 `])`，写成 `let h = tauri::generate_handler![...]` 形式会误判（失败安全：响亮报错，不会静默通过）。子项目②拆分命令表时复查。
+- Task 0: minor (deferred): 前缀无关的过滤会接受 handler 块内任何含 `::` 的片段，且不剥块注释（块注释会变成多余名字 → 基线不匹配响亮报错，非静默通过）。
+- Task 1: 副作用记录：桌面冒烟启动的实例因单实例机制让用户已安装的那份退出，并替换了用户正在运行的 sing-box 内核进程（37292 → 17388）。核查后用户侧状态健康（app PID 39684 在跑，内核 PID 17388 正常监听 12080）。后续任务的冒烟测试必须先确认目标端口/进程归属，避免影响用户正在运行的实例。
+- Task 1: Ruling: 采用定向 `cargo update -p <tauri crates>`（120 个包）而非全量 `cargo update`（328 个包）— 依据：本任务是版本升级，不应顺带升级 serde/tokio/reqwest/sqlx 等无关直接依赖；锁文件一致性已由 `cargo metadata --locked` 与 `pnpm install --frozen-lockfile` 验证 — 代价：个别传递依赖仍有两个版本（如 windows crate 0.61.3 + 0.62.2），属后续可清理项。
+- Task 1: complete (commits d79cf42..d7cae03, review clean, no fix round)
+- Task 1: minor (deferred): `src-tauri/Cargo.toml:75` 关于 `windows` crate 版本的注释在本次升级后已失实（锁文件现为直接 0.61.3 + 传递 0.62.2）。Task 2 是纯搬迁任务，不夹带无关改动；该项与其它 Cargo.toml 清理项一并留给最终整分支评审统一处理。
+- Task 1: minor (deferred): `windows` crate 双版本共存（0.61.3 直接 + 0.62.2 传递）。唯一使用者 `app/system/elevation/windows.rs` 自成一体，无类型混用风险；后续清理需改代码。
+- Task 1: minor (deferred): tauri 子树带进了 base64 0.23 / sha2 0.11 / rand 0.10 / tokio-tungstenite 0.30 的并行副本，与应用自身依赖并存（与既有的 reqwest 0.12/0.13、dirs 双版本同类）。
+- Task 1: minor (deferred): `interprocess` 版本约束已成死代码——single-instance 2.5.5 改用 zbus，且 `src-tauri/src` 中零引用 `interprocess`。
+- Task 1: minor (deferred): npm 侧 `@tauri-apps/plugin-updater` 前端零引用、后端也无对应 Rust 插件（应用更新由 `update_service.rs` 自研），是无用依赖。
+- Task 2: Ruling: 计划里的 ts-rs 导出路径 `../../` 有误（ts-rs 基准是 `<包根>/bindings/`，核心 crate 需 `../../../`）；采纳实现者的修正并已用「只跑核心 crate 的 export 测试 → 仓库根 9 个文件被重写、无 `crates/src/`」实证 — 依据：写 `../../` 会落到野目录 `crates/src/types/generated/`，且不会报错 — 代价：无（计划文本已更正）。
+- Task 2: Ruling: 计划里的黄金样本门禁命令 `cargo test config_golden` 是假门禁——测试模块原名 `golden_tests`，命令匹配 0 个测试即假性通过；实现者改名为 `config_golden` 后匹配 3 个真实用例 — 依据：门禁必须真的跑到用例 — 代价：无（计划文本已标注该陷阱）。
+- Task 2: Ruling: 提交切分与任务书不同（接缝必须在提交一，否则核心 crate 拿不到桌面路径、提交一编译不过）— 依据：两个提交各自可编译且门禁全绿，比字面切分更重要 — 代价：接缝与搬迁在同一提交。
+- Task 2: minor (deferred): `src-tauri/src/app/storage/mod.rs` 的 glob 再导出把 `DEFAULT_BYPASS_LIST` 带进了 `app::storage` 命名空间，应用 crate 公开面多了一个名字。
+- Task 2: minor (deferred): `docs/release-playbook.md` 多处 `src-tauri/Cargo.lock` 路径已失效（锁文件移到仓库根），发布手册需同步。
+- Task 2: observation: `src-tauri/src/app/core/mod.rs` 是死文件（`app/mod.rs` 的内联 `pub mod core {}` 遮蔽了它），Task 5 重排时删掉。
+- Task 2: fix round 1/5 (5 addressed, 0 open — CI 补 --workspace、rustdoc 链接 ×2、测试断言去恒真、config_service 直取路径; commits 41d5c67..3aba6d3)
+- Task 2: fix round 2/5: 复评发现 `ci.yml` 的 `pull_request.paths` 过滤未含 `crates/**` 与根 workspace 清单 —— 只改核心 crate 的 PR 不会触发 CI，使上一轮修复形同虚设。派第二轮修复。
+- Task 2: fix round 2/5 (1 addressed, 0 open — ci.yml pull_request.paths 补 crates/** 与根 workspace 清单; commits 3aba6d3..ffcfdce)
+- Task 2: complete (commits d7cae03..ffcfdce, review clean after 2 fix rounds)
+- Task 3: Ruling: 解析器迁出后，依赖随包内核二进制的 `converted_outbounds_should_pass_sing_box_check` 不能进核心 crate（核心 crate 的 `CARGO_MANIFEST_DIR` 下没有 `resources/kernel/`）—— 保留在应用 crate 的 `parser_kernel_check.tests.rs` — 依据：核心 crate 必须与「内核二进制随包发布」这一桌面发行形态解耦，否则 CI 里该门禁会 panic — 代价：门禁用例的物理位置与应用 crate 分离。
+- Task 3: complete (commit ccd8f14, 自行实现 + 全门禁通过)
+- Task 4: Ruling: 传输层抽 trait 而非条件编译 —— 新增 `GrpcTransport` / `GrpcStream` 两个 trait，`ApiClientHandle` 持有 `Arc<dyn GrpcTransport>`，订阅循环泛型化为 `S: GrpcStream + Send + 'static` — 依据：设计文档 D4「内核控制只一份实现、差异只在传输层」；条件编译会让移动端 fork 出第二份协议实现 — 代价：多一层间接，`client.rs` 里 gRPC-Web 帧解析仍依赖 reqwest 类型（帧解析是 gRPC-Web 协议本身，属协议层）。
+- Task 4: Ruling: ts-rs `export_to` 路径 `../../` → `../../../`（同 Task 2，crate 深度变化）— 依据：ts-rs 基准是 `<包根>/bindings/`。
+- Task 4: Ruling: 桌面端兼容路径用 `app/mod.rs` 的 `pub use singbox_api;` 保持 `crate::app::singbox_api::...` 不变 — 依据：Task 5 才做 `src-tauri` 的 shared/desktop 分层，此处不必提前改动大量调用点。
+- Task 4: 门禁: cargo test 399 passed / 0 failed；clippy / fmt / doc 零警告；JS 门禁全绿；`src/types/generated` 内容零变化（仅行尾）。
+- Task 4: 修复: `grpc-types.test.ts` 守护测试硬编码旧路径 `src-tauri/src/app/singbox_api/types.rs` → 改为 `crates/singbox-api/src/types.rs`（否则前端测试全红）。
+- Task 4: fix round 1/5 (4 Important + 10 Minor addressed — 补 transport/tests.rs；HTTP 语义搬进 transport/grpc_web.rs；reqwest 改 optional + grpc-web feature 门控且不指定 TLS 后端；encode_request_frame 恢复 pub；模块文档分层口径；帧截断错误变体沿用 Http；GrpcFrames 语义统一为取最后一个；read_frame 加 checked_add；删 HttpStreamHandle；补 crate root 再导出；计划文档 export_to 路径更正; commits 2aeef63..cb4a5bb)
+- Task 4: 复评结论 Approved with minor notes — I1–I4 全部「已解决」，无 Critical/Important 遗留。
+- Task 4: complete (commits 2aeef63..cb4a5bb, review clean after 1 fix round)
+- Task 5: Ruling: Step 2/3 的提交切分保留（shared 与 desktop 分两次提交，各自可编译）；`app/core/mod.rs` 是死文件，直接删；`app/storage/mod.rs` 的 glob 再导出改为显式模块路径（收窄公开面，顺带清掉 Task 2 记的 deferred minor）；`PROCESS_MANAGER` 可见性从 pub(super) 放宽到 pub(crate)（共享层要判断内核是否托管）— 依据：共享层不得依赖桌面专属能力，但「内核是否由本程序托管」是两端都需要的事实 — 代价：无。
+- Task 5: Ruling: `backup_existing_config` 从订阅层移到 `utils/file_util.rs`（Task 5 Step 1）— 依据：校验器反向依赖订阅层会形成 shared 层内循环依赖。
+- Task 5: Ruling: `app/singbox/gen_paths.rs` 归 desktop 层（不是 shared）— 依据：它按桌面运行时状态构造路径注入（内核工作目录 + rule-set 缓存目录），安卓端的路径来源不同。
+- Task 5: complete (commits 94fc2ae..19a7069, 3 commits)
+- Task 6: 新增 scripts/ci-workspace.test.mjs 守护 CI 的 cargo 门禁必须带 --workspace（src-tauri 是 workspace 默认成员，不带 --workspace 时共享核心的 171 个测试与 3 个黄金样本在 CI 里一次都不跑而 CI 仍绿）；接入 test:scripts（23 tests）。
+- Task 6: 文档同步：根/src-tauri AGENTS.md 模块树与 WHERE TO LOOK/CODE MAP 路径；新增 crates/singbox-core/AGENTS.md；docs/development.md 后端分层与 cargo 命令；docs/release-playbook.md 的 Cargo.lock 路径失效修正；CHANGELOG [未发布] 一条内部条目；设计文档状态更新。
+- Task 6: 桌面冒烟: 未启动 Tauri 应用（避免顶掉用户正在运行的实例），改为在独立工作目录起一份带 `services: [{type:"api"}]` 的 1.14.4 内核，用 examples/grpc_smoke 连它实跑 —— GetVersion / GetGroups / GetClashModeStatus / SetClashMode / GetStartedAt / SubscribeStatus / SubscribeLog / SubscribeConnections 全部通过；用完即清理，用户的内核（PID 22808，端口 12080）未受影响。
+- Task 6: complete (commit c08919a)
+- 整分支终审: 结论 Approved with follow-ups（无 Critical）。5 个 Important + 约 20 个 Minor。
+  - 终审实测确认：88 命令名/签名零变化（master==HEAD==baseline）；黄金样本逐字节不变；
+    生成类型逐字节不变；测试函数名集合「master 有而 HEAD 没有」= 0；
+    两个 crate 的依赖边界干净（core 无 tauri/sqlx/reqwest/tokio，api 的 reqwest 只在 transport/）。
+  - 终审实测确认移动端可接入性：仓库外独立 crate 只依赖 crates/singbox-core +
+    crates/singbox-api（default-features=false）实现自己的 GrpcTransport，编译 + 运行通过。
+  - 终审指出 shared/ → desktop/ 仍有 18 处依赖（路径注入 / 内核进程状态 / 应用内更新），
+    shared 不是平台中立的 —— 属②的前置解耦点，不是①的漏做（搬迁表本身如此）。
+- 终审修复轮 1/5 (5 Important + Minor 批量 addressed, commit cd7499e):
+  - I-1 ts-rs 再生成命令双重损坏（cd src-tauri + 路径不解析 + ts_rs 匹配 0 个测试的假门禁）
+    → 改为 --workspace export_bindings（实测匹配 32 个用例，ts_rs 仍匹配 0 个）；
+  - I-2 export_to 基准说明改为 ts-rs 真实基准 <包根>/bindings/；
+  - I-3 shared/mod.rs 的「不得依赖 desktop」改为事实描述 + ②前置解耦清单，设计文档 D1 同步补记；
+  - I-4 CI 守护测试加固：新增 workspace members 断言 + 禁止 --exclude/--no-run/--skip/--ignored
+    + 逐条检查所有 cargo 命令 —— 上轮实测可行的两条绕过已复现并堵住；
+  - I-5 根 AGENTS.md STRUCTURE 块（6 个已不存在的目录）改为三层结构。
+- 终审复评 1: 结论 Approved with follow-ups（无 Critical）。I-1/I-2/I-3/I-5 真闭环；
+  I-4 只闭环一半 —— 守护测试自身可被绕过（评审实测）：
+  (a) members 里去掉 singbox-core → 断言用 startsWith('crates/') 启发式，只要求任意 crates/ 成员；
+  (b) exclude = ["crates/singbox-core"] → 断言从不解析 exclude（cargo 的 exclude 对 glob 成员生效）；
+  (c) 命令挪进 run: | 多行块 → 守护只解析单行 run:，命令完全隐身。
+- 终审修复轮 2/5 (commit ebb7719):
+  - IMP-1 成员断言改用 `cargo metadata --no-deps` 的 workspace_members（经 packages 映射回包名）
+    —— cargo 自己应用 glob + exclude，字符串启发式绕不过。实测：共享核心被完全移出
+    workspace（members 与 src-tauri 的 path 依赖都去掉）时变红；
+    注：仅改 members 不足以移除成员 —— path 依赖会自动纳入 workspace（cargo 行为）。
+  - IMP-2 命令采集支持 YAML 块标量（run: | / |- / > / >-），块内多行拼成一条命令。
+  - MIN-10 补门禁开关校验：fmt 必须带 -- --check、clippy 必须带 -D warnings、
+    cargo 命令不得用管道、CI 不得出现 continue-on-error: true。
+  - 实测 7 条绕过路径全部变红（原先能过的 3 条现已抓住）。
+  - MIN-11 解耦清单补全为逐文件表（此前只覆盖 10/18 处）。
+- 终审复评 2: 结论 Changes requested（无 Critical）。8 个 Important 全在守护测试自身：
+  上一轮的成员断言可被 3 种写法绕过（改 members / exclude / 多行 exclude）；
+  命令采集看不见 `run: |` 多行块；另有 if: false、开关写进注释、shell 包装、
+  --doc target 过滤器、[lib] test=false、#[ignore] 等 8 类真实漏网。
+  → 评审明确指出：守护 CI「配置」的路线有天然上限，每修一种绕过就冒出下一种。
+- 终审修复轮 3/5 (commit a697275) —— 换思路：两条腿走路
+  1) 新增 scripts/verify-core-tests.mjs —— **结果层面**的守护。
+     不看 CI 配置怎么写，独立跑一次 `cargo test -p singbox-core` 并断言
+     「执行用例数 ≥ 171 / failed = 0 / ignored = 0」。
+     实测：[lib] test=false → 0 个用例 → 红；黄金样本加 #[ignore] → ignored=3 → 红。
+     CI 里作为独立 step；scripts/verify-core-tests.test.mjs 接入 test:scripts（25 tests）。
+  2) ci-workspace.test.mjs 继续加固：禁 `if:` 条件、剥 shell 行尾注释后再判开关、
+     命令分类不再只看行首、forbidden 增加 --doc/--examples、禁 shell 变量与 GH 表达式传参、
+     continue-on-error 大小写不敏感 + 识别 ${{ }}、块标量支持 |2/|+/>2- 等形态、
+     clippy 的 -D warnings 正则放宽（合法写法 -Dwarnings 不误伤）。
+     实测 12 条绕过全部变红，合法写法不误伤。
+- 终审复评 3: 结论 Approved with follow-ups（无 Critical）。2 个 Important + 7 个 Minor：
+  - I-1 SINGBOX_BLESS_GOLDEN 环境变量会让黄金样本测试改写快照而不是断言，
+    用例照样「通过」但门禁空转，而结果验证看不出来（评审在 /tmp 实测复现）；
+  - I-2 结果验证层自身无人看守（删 ci.yml 的 verify step + package.json 的
+    test:scripts 项 → 整层静默消失）；
+  - 另有 3 处误报（注释里的 continue-on-error / if:、sh -c 包装的引号词边界）。
+- 终审修复轮 4/5 (commit 745c183):
+  - I-1 verify-core-tests.mjs 检测到 SINGBOX_BLESS_GOLDEN 直接判红 + 给子进程清掉它；
+  - I-2 ci-workspace.test.mjs 新增两条断言守住结果验证层的两个落点；
+  - M-1/M-2 误报修复（逐行扫描 + 剥行尾注释）；
+  - M-3 词边界放宽到引号/右括号；M-4 docstring 更正；M-5 带上 stdout；
+  - M-6 基线常量改为 export；M-7 根 AGENTS.md 与 crates/singbox-core/AGENTS.md 同步。
+  - 实测：2 个 Important 均变红；3 条误报放行；真实削弱仍变红。
+- 终审复评 4（最终）: 结论 **Approved with follow-ups** —— **无 Critical、无 Important**。
+  评审实测：守护脚本 21 条变异用例中 9/9 真实削弱全部变红、9/9 合法写法全部放行；
+  基线 171 与实际完全一致；88 命令名与签名三方一致（master == HEAD == baseline）；
+  黄金样本与生成类型逐字节不变；两个 crate 依赖边界干净；模块三层结构符合设计。
+  剩余 8 条均为 Minor。
+- 终审修复轮 5/5 (commit 5f9bb40): 修 M-1（禁 && / ; 串联）、M-2（文案）、
+  M-7（文档数字：87→88 命令、102→171 测试、53→54 配置字段）。
+  核实：crates/singbox-core/AGENTS.md 的「AppConfig 55 个字段」正确（Rust struct
+  55 个 pub 字段，与生成类型一一对应），评审的「47」是它自己正则数错，未改。
+- 子项目①完成。分支 refactor/shared-core 共 31 个提交，基线 7c1207e (master)。
+
+
+---
+
+## 子项目②（安卓打通）进度
+
+### 已完成
+
+| 任务 | commit | 内容 |
+| --- | --- | --- |
+| A1 PlatformProfile | `152eb68` | `crates/singbox-core/src/platform.rs`：`Platform` / `AppPaths` / `PlatformProfile`；配置生成与补丁路径尊重平台开关；移动端不写 `services:[api]`；桌面输出逐字段不变 |
+| A3 原生 gRPC | `940e2e2` | `crates/singbox-api/src/transport/grpc_native.rs`：`Endpoint`（Unix/TCP）+ h2 直连原生 gRPC；6 个守护测试跑真实 HTTP/2 服务端，跨平台可执行 |
+| A2 共享层解耦 | `b8863c8` | `shared/` → `desktop/` 的 18 处依赖全部解耦：`grep -rn 'crate::desktop::' src-tauri/src/shared/` → **0 处** |
+
+### A2 解耦路径（供②参考）
+
+1. **纯判定逻辑下沉**：`gen_paths` / `configure_std_command` / `kernel_health` / `kernel_installation` / `kernel_state` / `kernel_version` / `proxy_runtime` → `shared/`
+2. **trait 注入**：`KernelRuntime`（内核怎么跑）+ `OsProxyController`（系统代理怎么开关），平台壳在 setup 里 `app.manage` 注册
+3. **整块移到桌面层**：`background_tasks`（应用内更新安卓走应用商店）
+
+### A2 后的门禁基线
+
+- `cargo test --workspace`：195（tauri）+ 34（api）+ 181（core）+ 2（doctest）= **412 passed / 0 failed**
+- `cargo clippy --workspace --all-targets -- -D warnings`：0 警告
+- `cargo fmt --all -- --check`：通过
+- `pnpm lint` / `type-check` / `test`：240 passed
+- `src/types/generated` 内容零变化
+
+### 待办
+
+- A4-1 Tauri Android 工程初始化
+- A4-2 libbox AAR 集成
+- A4-3 Kotlin VPN 层插件
+- A4-4 移动端命令分流与事件中继
+- A4-5 APK 构建与冒烟验证
+- B 移动端界面 / C 发布与切换
+
+
+### A4（安卓打通）进度
+
+| 任务 | 状态 | 内容 |
+| --- | --- | --- |
+| A4-1 Tauri Android 工程 | ✅ | `tauri.android.conf.json`（identifier `cn.moncn.singbox`）+ `src-tauri/gen/android/`；`scripts/setup-android-project.mjs` 固化 Gradle 补丁（init 可重复执行） |
+| A4-2 libbox AAR | ✅ | `scripts/build-android-libbox.sh`（从源码构建，输出到 `gen/android/app/libs/`，不入库）；Gradle 引入 + `abiFilters` 限定 arm64-v8a/x86_64 |
+| A4-3 Kotlin VPN 层 | ✅ | 迁移 `vpn/` 10 个文件 + 新增 `SingBoxEngine` / `VpnPlugin`（Tauri 插件）/ `VpnConfigProvider`；**旧项目约 400 行的 Kotlin gRPC 客户端整体删除** |
+| A4-4 命令分流 | ✅ | `desktop` 模块整体 `#[cfg(desktop)]`；命令注册按平台打 cfg；新增 4 个移动端命令；gRPC 桥接按平台选传输 |
+| A4-5 APK 构建 | 🔄 | `pnpm tauri android build --debug --target aarch64` |
+
+#### 关键决策与踩坑
+
+- **Tauri identifier 不允许下划线**：`cn.moncn.sing_box_windows` 被拒。改为
+  - `identifier` / `namespace` = `cn.moncn.singbox`（源码包名，Kotlin 包路径跟随）
+  - `applicationId` = `cn.moncn.sing_box_windows`（**保持旧包名**，覆盖升级 + 旧数据原地保留）
+  - 两者不同是 Android 允许的
+- **openssl 在 Android 上无法编译**：`native-tls` → `openssl-sys` 在 NDK 下失败。
+  移动端改用 `rustls-tls` + `default-features = false`（Cargo 对同名依赖取 features 并集，
+  不关掉 default 就会把 openssl 拉回来）；`sqlx` 去掉 `runtime-tokio-native-tls`；
+  `tokio-tungstenite` / `rfd` / 桌面插件移到 `cfg(not(android))` 段
+- **Kotlin → Rust 没有反向消息通道**：Tauri 安卓插件只有 `run_mobile_plugin` 单向调用。
+  内核请求重载配置改用「标记 + Rust 轮询」（`VpnConfigProvider` / `consumeReloadRequest`）
+- **移动端工作目录**：`dirs::cache_dir()` 在 Android 上不可持久化 →
+  `app_util::set_work_dir_override` + `app.path().app_data_dir()` 注入
+- **移动端日志**：不落文件，走 logcat（`create_log_sink` 在 mobile 下返回 None）
+
+#### A4 后的门禁基线
+
+- `cargo check --workspace`（桌面）：0 错误 0 警告
+- `cargo ndk -t arm64-v8a check --workspace`（安卓）：0 错误 0 警告
+- `cargo test --workspace`：412 passed / 0 failed（桌面行为未变）
+
+
+### A4-5 APK 构建：✅ 成功
+
+```
+pnpm tauri android build --debug --target aarch64
+→ src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+```
+
+验证：
+- 包名 `cn.moncn.sing_box_windows`（**旧包名**，可覆盖升级、旧数据原地保留）
+- 内含 `lib/arm64-v8a/libapp_lib.so`（Rust/Tauri）+ `lib/arm64-v8a/libbox.so`（进程内内核）
+- debug 包 423 MB（未 strip + 含 x86_64 的 libbox）；release 需重新验证体积
+
+### 最终门禁（全部在最终树上实跑）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt --all -- --check` | ✅ |
+| `cargo clippy --workspace --all-targets -- -D warnings` | ✅ 0 警告 |
+| `cargo test --workspace` | ✅ **412 passed / 0 failed** |
+| `cargo ndk -t arm64-v8a check --workspace` | ✅ 0 错误 0 警告 |
+| `pnpm lint` / `type-check` / `format:check` | ✅ |
+| `pnpm test:i18n` | ✅ 566 keys |
+| `pnpm test` | ✅ 240 passed / 20 files |
+| `pnpm test:scripts` | ✅ 28 passed（新增平台分组基线） |
+| `pnpm test:kernel-targets` | ✅ 3 passed |
+| `node scripts/verify-core-tests.mjs` | ✅ 181 用例（基线 171），无 ignored |
+| `git diff --ignore-cr-at-eol -- src/types/generated` | ✅ 退出 0（内容零变化） |
+| 命令名 | desktop **88**（与整合前完全一致）/ mobile 52 |
+
+### 提交（子项目②）
+
+```
+152eb68 feat(core): 引入 PlatformProfile 参数化平台差异
+940e2e2 feat(api): 新增原生 gRPC 传输（移动端 Unix socket）
+b8863c8 refactor(tauri): 解耦 shared 层对 desktop 层的 18 处依赖
+7f1818d feat(android): 打通 Tauri 安卓目标（进程内 libbox + 原生 gRPC）
+135e3b2 style: cargo fmt 修正移动端改动
+249e129 test(scripts): 命令名基线改为按平台分组
+07fbc7b docs: 同步安卓端并入后的结构、命令与构建说明
+```
+
+### 剩余待办
+
+**子项目②收尾**
+- [x] 事件中继共享化：`desktop/kernel_service/event.rs` → `shared/proxy_service/event_relay.rs`，
+      `start_event_relay(app, handle)` 由调用方建 handle（桌面 gRPC-Web / 移动原生 gRPC），
+      移动端在 `mobile_start_kernel` 里启动 —— 四路推送与桌面端完全一致
+- [ ] 真机验证：安装 APK → 导入订阅 → 连接 VPN → 验证流量与状态页
+- [ ] release 构建：签名（沿用旧 `release.jks`）、体积、16KB 页对齐（libbox.so 是 Go 编译，
+      需确认是否满足 Android 15 的 16KB 要求）
+- [x] 移动端「订阅更新后重载内核」的完整链路（commit `4567c45`）：
+      `MobileKernelRuntime::auto_manage` 不再是空实现——内核没跑就启动、跑着就重载；
+      `mobile_reload_if_requested` 消费内核的重载标记并真正执行重载；
+      前端在状态轮询里顺带消费
+
+**子项目③（移动端界面）**
+- [ ] `MobileShell` 布局、窄屏适配、移动端专属页面、四语言文案
+
+**子项目④（发布与切换）**
+- [ ] 签名配置、旧数据迁移、APK 发布流程、iOS 落点文档
+
+
+### 提交（事件中继共享化）
+
+```
+e095c58 refactor(tauri): 事件中继归入共享层，移动端接入
+```
+
+**为什么**：gRPC 订阅 → Tauri event 的中继只依赖协议层，与「内核怎么连」无关。
+原先它在 `desktop/kernel_service/event.rs`（因为桌面端先有），搬进共享层后
+移动端直接复用 —— 移动端因此**不需要任何 Kotlin 侧的事件转发代码**。
+
+
+---
+
+## 子项目③（移动端界面）完成
+
+| 任务 | commit | 内容 |
+| --- | --- | --- |
+| B1 平台能力开关（后端） | `a81c3c9` | `shared/system/platform_info.rs`：平台标识 + 7 项能力开关；`get_platform_info` 从 `desktop::update_service` 移到共享层（原先移动端压根问不到平台） |
+| B2 平台能力开关（前端） | `a81c3c9` | `usePlatformCapabilities`：模块级单例，并发只发一次请求，失败按最保守兜底 |
+| B3 移动端布局 | `a81c3c9` | `MobileTabBar`（6 个高频页面）+ MainLayout 移动端隐藏侧栏 |
+| B4 首页移动端主操作 | `a81c3c9` | 主按钮 = 连接/断开 VPN（`mobile_start_kernel` / `mobile_stop_kernel`）；隐藏系统代理与 TUN 卡片 |
+| B5 设置页按能力显隐 | `a81c3c9` | 移动端隐藏「下载/导入内核」tab、开机自启与托盘行为、应用内更新 |
+| B6 i18n | `a81c3c9` | 4 语言包新增 `connectSuccess` / `disconnectSuccess` / `connectFailed` / `disconnectFailed` |
+
+**测试**：能力开关 5 项 + 布局接线 5 项 = 10 项新守护测试。
+
+---
+
+## 子项目④（发布与切换）完成
+
+| 任务 | commit | 内容 |
+| --- | --- | --- |
+| C1 旧数据迁移 | `d2a8a4b` | `mobile/legacy_migration.rs`：`singbox.json` / `subscriptions.json` / SharedPreferences → 新存储；4 个单元测试 |
+| C2 发布签名 | `d2a8a4b` | `build.gradle.kts` 从 `keystore.properties` 读签名（密钥口令不入库）；补丁固化在 `setup-android-project.mjs` |
+| C3 16KB 页对齐 | `d2a8a4b` | `build.rs` 加 `-Wl,-z,max-page-size=16384`；实测 `libapp_lib.so` LOAD 对齐 0x1000 → 0x4000 |
+| C4 iOS 落点文档 | `d2a8a4b` | `docs/mobile-platform-extension.md`：复用边界、iOS 三个特有约束、五个待解问题 |
+
+### 关键实现说明
+
+**包名与签名的两段式**：Tauri 的 `identifier` 不允许下划线，
+因此 `identifier`/`namespace` = `cn.moncn.singbox`（源码包名），
+`applicationId` = `cn.moncn.sing_box_windows`（旧包名，保证覆盖升级）。
+签名沿用旧应用的 `release.jks`。
+
+**工作目录取 `filesDir` 根**：不是 `app_data_dir()`（= `filesDir/{identifier}`）。
+旧应用把数据直接放在 `filesDir/` 根（`singbox.json`、`subscriptions.json`），
+取根目录后旧数据原地可见，迁移只需「读旧文件 → 写新存储」。
+顺带与 libbox 的 `basePath` 同一棵树。
+
+**迁移逻辑在所有平台编译**：只依赖 std + 共享存储，不依赖 Android API，
+因此它的单元测试能在桌面 CI 上跑到，不会变成「只在 Android target 编译」的死代码。
+
+### 门禁（子项目③④后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **418 passed**（新增 6 项：平台能力 2 + 迁移 4） |
+| `cargo ndk -t arm64-v8a check` | ✅ |
+| `pnpm lint` / `type-check` / `format` / `i18n` | ✅（i18n 573 keys） |
+| `pnpm test` | ✅ 250 passed / 22 files |
+| `src/types/generated` | ✅ 内容零变化 |
+| 命令名 | desktop 88 / mobile 52 |
+
+### 剩余待办
+
+- [ ] **release APK 构建验证**（进行中）：确认签名生效、产物体积、16KB 对齐在 APK 内
+      （已修三个 Kotlin DSL 坑：Properties().apply 返回 Unit、android{} 块内 java.util 解析成
+      Gradle 扩展、storeFile 相对 app 模块解析成 app/app/... —— 都固化进 setup-android-project.mjs）
+- [ ] **真机验证**：安装 APK → 导入订阅 → 连接 VPN → 验证流量与状态页（需要设备）
+- [x] 移动端「订阅更新后重载内核」的完整链路（commit `4567c45`）：
+      `MobileKernelRuntime::auto_manage` 不再是空实现——内核没跑就启动、跑着就重载；
+      `mobile_reload_if_requested` 消费内核的重载标记并真正执行重载；
+      前端在状态轮询里顺带消费
+- [ ] 子代理独立评审（每阶段一次）
+
+
+---
+
+## 独立评审与修复（第一轮）
+
+评审范围：`5f9bb40..4567c45`（12 个提交），只读评审，**结论 Changes requested**。
+
+### Critical（4 条，全部已修）
+
+| 编号 | 问题 | 影响 | 修复 |
+| --- | --- | --- | --- |
+| C1 | Rust 发 `config_path`、Kotlin 收 `configPath`；Tauri 安卓侧 Jackson **无命名策略** | 参数被静默丢弃 → 安卓内核**永远启不动** | 统一 snake_case；新增跨语言契约守护测试 |
+| C2 | `VpnInfo` 无 camelCase 转换且每字段带 `#[serde(default)]` | 字段名对不上**静默取默认值** → socket 恒空、`kernel_running` 恒 false | 去掉 `serde(default)`，字段名对不上立刻报错 |
+| C3 | `core:window:allow-unmaximize` 被换成 `allow-unminimize` | 桌面端「还原窗口」被 ACL 拒绝，且窗口状态不再回写数据库 | 还原为基线值 |
+| C4 | 命令基线过期（desktop 88→89 / mobile 52→55） | `pnpm test:scripts` 直接红 | 基线记录「整合前的 88 条」+ 显式登记的新增 |
+
+### Important（11 条，全部已修）
+
+I1 移动端仍写 `services:[api]`（无鉴权控制端口）· I2 旧订阅选中项按 id 匹配 ·
+I3 迁移标记只在全部成功时写 · I4 旧设置读取类型修正并接入启动流程 ·
+I5 读失败不再用默认值覆盖用户配置 · I6 停止 VPN 不再吞异常 ·
+I7 `isRunning` 拆成 `isServiceRunning` / `isCoreRunning` ·
+I8 内核生命周期走单线程串行队列（断连重连竞态） ·
+I9 原生 gRPC 超时覆盖整个请求（含 body） ·
+I10 CI 增加 grpc-native 测试步骤 + 补 0x80 body trailer 帧用例 ·
+I11 拆出 `supports_update_check`，macOS/Linux 桌面端恢复更新入口。
+
+### Minor（处理 5 条）
+
+M4 libbox 16 KB 对齐自动断言 · M5 abiFilters（见下）· M6 同义反复测试重写 ·
+M7 布局守护测试重写（绑定到具体元素）· M8 探测失败时不渲染平台导航 ·
+M12 缺签名时 release 构建 fail-fast。
+
+### 顺带发现并修复的结构问题
+
+- **Kotlin 源码移出 `gen/android`**：`tauri android init` 会重建整个工程，
+  放在 `gen/` 下会被无声覆盖。现由 `setup-android-project.mjs` 注入，
+  事实来源在 `src-tauri/mobile/kotlin/` 与 `src-tauri/mobile/AndroidManifest.xml`。
+- **新增跨平台命令门面 `mobile/commands.rs`**：命令名与语义固定，
+  平台实现按 `target_os` 分派 → iOS target 不再被安卓专属代码挡住
+  （新增 `scripts/mobile-platform-boundaries.test.mjs` 守护这条边界）。
+
+### 门禁（评审修复后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **427 passed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed**（CI 新增此步骤） |
+| `cargo ndk -t arm64-v8a check` | ✅ 0 错误 0 警告 |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **251 passed** / 22 files |
+| `pnpm test:scripts` | ✅ 32 passed（新增 mobile-platform-boundaries 4 项） |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+| 命令集 | desktop **89**（整合前 88 + 显式登记 1）/ mobile **55** |
+
+### 延后处理（与本次整合无关的既有技术债，不动以免引入桌面端回归）
+
+- `cargo` 的 `unused_dependencies` 警告：`aes-gcm` / `interprocess` / `rand` / `tokio-tungstenite`
+- `windows` crate 的版本注释失实
+- tauri 子树的并行副本
+- `@tauri-apps/plugin-updater` 零引用
+- `glob` 的再导出扩大了公开面
+
+
+---
+
+## 发布产物验证（release APK / AAB）
+
+构建命令（需要 NDK + JDK 21 + Android SDK 35-37）：
+
+```bash
+export ANDROID_HOME=C:/Users/10322/AppData/Local/Android/Sdk
+export ANDROID_SDK_ROOT=$ANDROID_HOME
+export NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018
+export JAVA_HOME="C:/Users/10322/AppData/Local/mise/installs/java/21.0.13+9.0.LTS"
+pnpm tauri android build --target aarch64 x86_64
+```
+
+| 产物 | 路径 | 大小 |
+| --- | --- | --- |
+| APK | `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk` | 220 MB |
+| AAB | `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab` | 77 MB |
+
+### 验证结果
+
+| 项 | 结果 |
+| --- | --- |
+| 包名 | `cn.moncn.sing_box_windows`（旧包名 → 可覆盖升级） |
+| 签名 | `CN=SingBox Windows Android, OU=Mobile, O=Moncn`；SHA-256 `c5ff7448…847d4` |
+| 密钥一致性 | `release.jks` 与旧安卓仓库的 MD5 相同（`c5170ae95eb5de05eda6637d07f3f925`）→ **同密钥，覆盖升级可行** |
+| ABI 覆盖 | `lib/arm64-v8a/{libapp_lib.so, libbox.so}` + `lib/x86_64/{libapp_lib.so, libbox.so}`（两个 ABI 都有 Rust 库） |
+| 16 KB 页对齐 | `libapp_lib.so` 的 LOAD 段对齐 **0x4000**（`build.rs` 的 `-Wl,-z,max-page-size=16384` 生效）；`libbox.so` 本来就是 0x4000 |
+| APK 内 zip 对齐 | `zipalign -c -P 16 -v 4` → **Verification successful** |
+| apksigner | `verify` 通过 |
+
+### 期间修掉的构建阻塞
+
+1. **Kotlin DSL 的 `Properties().apply { }`** —— `apply` 的返回值是 `Unit`，
+   赋值后 `keystoreProperties` 被推断成 `Unit` → 后续 `.getProperty` 全部编译失败。
+2. **`android { }` 块内的 `java.util.Properties()`** —— `java` 被解析成 Gradle 的
+   `java` 扩展 → 改用文件顶部已有的 `import java.util.Properties`。
+3. **`storeFile = file(...)`** —— 相对 **app 模块**解析，得到 `app/app/signing/...`
+   → 改用 `rootProject.file(...)`（相对 `gen/android/`）。
+4. **签名配置缺失时静默产出未签名 APK** → release 任务且无 `keystore.properties`
+   时直接抛 `GradleException`，给出可操作的提示。
+
+以上四点都固化进 `scripts/setup-android-project.mjs`（幂等补丁器），
+`tauri android init` 后重跑 `pnpm android:setup` 即可复现同样的工程。
+
+### 仍需真机验证（当前环境无设备）
+
+- 安装 APK（覆盖旧应用）→ 导入订阅 → 连接 VPN → 验证流量与状态页
+- 「订阅更新后重载内核」在真机上的完整链路
+- Android 15 的 16 KB 页设备上的实际加载

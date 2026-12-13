@@ -284,3 +284,120 @@ sing-box-windows/
 - 全程：`cargo test --workspace`、`cargo clippy --workspace --all-targets -- -D warnings`、
   `cargo fmt --all -- --check`、`pnpm` 全套门禁通过；黄金样本逐字段不变；
   `src/types/generated` 零变化；88 个命令名与签名不变。
+
+---
+
+## 10. 实施结果对照（2026-12-13 收尾）
+
+> 本节如实记录**实际实现**与上文计划的差异。
+> 计划是当时的判断，落地时发现了计划没考虑到的事实——差异本身是有价值的信息，
+> 不改计划、只记录结果与理由。
+
+### 10.1 完成的（A1–A12 / B1–B5 / C1–C4）
+
+| 任务 | 状态 | 落地位置 |
+| --- | --- | --- |
+| A1 平台 profile | ✅ | `crates/singbox-core/src/platform.rs` |
+| A2 解耦 `shared → desktop` | ✅ 18 处 | `src-tauri/src/shared/`（并新增 `mobile-platform-boundaries` 守护） |
+| A3 原生 gRPC 传输 | ✅ | `crates/singbox-api/src/transport/grpc_native.rs`（6 → 8 条守护测试） |
+| A4 安卓工程初始化 | ✅ | `scripts/setup-android-project.mjs`（幂等补丁 + 源码注入） |
+| A5 依赖按平台拆分 | ✅ | `src-tauri/Cargo.toml` 的 `[target.'cfg(...)'.dependencies]` |
+| A6 libbox 引入 | ✅ | `scripts/build-android-libbox.sh`（含 16 KB 对齐自动断言） |
+| A7 Kotlin VPN 插件迁入 | ✅ | `src-tauri/mobile/kotlin/cn/moncn/singbox/vpn/`（14 个文件） |
+| A8 Tauri 移动插件 | ✅ | `src-tauri/src/mobile/android.rs` + `mobile/plugin_contract.rs`（跨语言契约守护） |
+| A9 命令契约分流 | ✅ | `src-tauri/src/mobile/commands.rs`（跨平台门面）+ `scripts/tauri-commands.baseline.json` |
+| A10 内核状态 → 事件 | ✅ | `src-tauri/src/shared/proxy_service/event_relay.rs`（两端共用） |
+| A11 前端能力开关 | ✅ | `shared/system/platform_info.rs` + `src/composables/usePlatformCapabilities.ts` |
+| A12 构建产出 | ✅ | APK 220 MB / AAB 77 MB（双 ABI、已签名、16 KB 对齐通过） |
+| B1 移动端布局 | ✅ | `src/components/layout/MobileTabBar.vue` + `MainLayout.vue` |
+| B2 首页移动端布局 | ✅ | `HomeView.vue`（主操作 = VPN 连接/断开） |
+| B3 其余页面窄屏适配 | ⚠️ **部分** | 见 10.2 |
+| B4 四语言文案 | ✅ | 4 个语言包各 +4 key（`pnpm test:i18n` 守护 573 keys） |
+| B5 启动链按能力裁剪 | ✅ | `useAppBootstrap.ts`（托盘）+ `useWindowChrome.ts`（窗口按钮） |
+| C1 包名 / 签名 | ⚠️ **与计划不同** | 见 10.3 |
+| C2 旧数据迁移 | ✅ | `src-tauri/src/mobile/legacy_migration.rs` |
+| C3 APK 命名 / 发布流水线 | ⚠️ **未做** | 见 10.4 |
+| C4 iOS 落点文档 | ✅ | `docs/mobile-platform-extension.md` |
+
+### 10.2 与计划不同的几点
+
+**B3「其余页面窄屏适配」只做了一部分。**
+
+计划要求「hover 交互改点击、宽表转卡片」。实际只做了**能力维度的裁剪**
+（系统代理 / TUN 卡片、更新板块、内核 tab、托盘、窗口按钮按平台能力显隐），
+**没有做视觉层面的窄屏重排**——代理组列表、连接表、日志表在 390px 宽度下
+仍沿用桌面端的宽表布局。
+
+这不是遗漏，是**范围判断**：本轮的目标是「安卓端能用起来」，而宽表在窄屏下
+至少可横向滚动，不至于功能不可达。视觉重排属于打磨，应在真机确认
+「能用」之后再做，避免在没有真机反馈的情况下凭空设计。
+
+**底部 Tab 的页面集合与计划不同。**
+
+计划是 4 个 Tab（首页/代理/订阅/设置）+ 4 个二级页；实际是 **6 个 Tab**
+（首页/订阅/代理/连接/日志/设置），出站与规则**没有移动端入口**。
+
+理由：出站 / 规则是低频页面，放进二级页要多写一套导航；直接不放入口
+更简单，代价是移动端暂时看不到这两个页面。若后续要补，
+最省事的做法是在「设置」里加两个入口，而不是加二级导航。
+
+### 10.3 C1「换新口令」→ 实际**沿用旧口令**
+
+计划原本写「`release.jks` 从旧仓库迁入并**换新口令**」。实际**没有换**。
+
+原因：安卓的覆盖升级要求**同包名 + 同签名**。换密钥后，设备上的旧应用
+无法被新包覆盖，用户必须卸载重装——那会连带删掉旧数据，
+与「旧应用数据原地迁移」的目标直接冲突。
+
+因此首个可覆盖升级的版本**必须**沿用旧密钥与旧口令。
+口令明文在旧仓库里这件事本身是个安全问题，已记录在
+`docs/tun-privilege-restart-issues.md` 之外的后续项里：
+等旧应用停止更新（渠道冻结）后，再计划一次「强制换钥」的版本。
+
+### 10.4 C3「APK 产物命名 + 发布流水线 + 同步到旧仓库 Release」→ **未做**
+
+计划里的这一条**没有实现**。已完成的只是**构建与签名链路**
+（`pnpm android:build` 产出可安装的已签名 APK / AAB）。
+
+未做的部分：
+
+- APK 文件名带 ABI 段（供旧应用更新器匹配）；
+- GitHub Actions 出包（需要把签名密钥放进 CI secrets）；
+- 把产物同步到旧安卓仓库的 Release（供旧应用用户升级）。
+
+**这是本轮唯一明确未完成的子项目④条目**，留给维护者决定：
+CI 出包需要先确定密钥托管方式与发布节奏，
+不能在没有维护者确认的情况下擅自接入发布流水线。
+
+### 10.5 命令数：88 → 89（桌面）/ 55 → 57（移动）
+
+- 桌面端新增 1 条只读命令 `get_platform_capabilities`
+  （前端按平台能力开关显隐功能，两端都要用，无法只挂移动端）；
+  整合前的 88 条一条不少、一条不多，该差异已显式登记在命令基线文件里，
+  守护测试会区分「有意新增」与「意外变化」。
+- 移动端比计划多 2 条：`get_detailed_platform_info` 与 `toggle_ip_version`
+  ——它们的实现本就是跨平台的，只是原先注册在桌面层，已下沉到共享层。
+
+### 10.6 未做的验证
+
+- **真机验证**（安装 → 导入订阅 → 连接 VPN → 验证流量与状态页）——
+  当前环境无设备。这是唯一无法在本机闭环的验证项。
+- **iOS target 的完整编译**——需要 macOS 的 Xcode 工具链
+  （C 依赖 `ring` / `objc2` 在 Windows 上无法交叉编译）。
+  替代方案是静态边界守护（`scripts/mobile-platform-boundaries.test.mjs`），
+  确保共享层不引用平台模块、iOS target 不会被安卓专属代码挡住。
+
+### 10.7 门禁基线（收尾时）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **427 passed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed**（CI 已加此步骤） |
+| `cargo ndk -t arm64-v8a check` | ✅ |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **253 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **34 passed** |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+| 命令集 | desktop **89** / mobile **57** |
