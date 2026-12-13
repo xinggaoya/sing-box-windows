@@ -5,7 +5,7 @@
 > 任务分解见 `docs/mobile-unification-implementation-plan-2.md`，
 > 与计划的差异见该文档的「实施结果对照」一节。
 
-## SDD ledger — plan: docs/mobile-unification-implementation-plan.md
+# SDD ledger — plan: docs/mobile-unification-implementation-plan.md
 
 Spec: docs/mobile-unification-design.md
 Worktree: C:/Users/10322/dev/rust/sing-box-windows-shared-core  (branch refactor/shared-core, from master 7c1207e)
@@ -484,3 +484,62 @@ pnpm tauri android build --target aarch64 x86_64
 - 安装 APK（覆盖旧应用）→ 导入订阅 → 连接 VPN → 验证流量与状态页
 - 「订阅更新后重载内核」在真机上的完整链路
 - Android 15 的 16 KB 页设备上的实际加载
+
+
+---
+
+## 收尾批次：启动链按能力裁剪 + 两个跨平台命令下沉
+
+### 补齐子项目③ 的 B5
+
+「启动链按能力裁剪」此前没做，移动端启动会调用桌面专属命令：
+
+| 问题 | 修复 |
+| --- | --- |
+| `trayStore.initTray()` 无条件调用，`tray_*` 在移动端未注册 | 按 `supportsTray` 裁剪 |
+| `get_window_control_mode` 是桌面专属命令 | 移动端短路为 `native` 模式 |
+
+**关键坑**：能力**探测失败 ≠ 不支持**。探测失败时能力开关是保守兜底值（全 false），
+若据此判定「移动端」，Windows / Linux 桌面端会丢掉自绘的窗口按钮，用户关不掉窗口。
+因此判定必须**同时**要求「探测成功」（`capabilitiesLoaded && !supportsWindowControls`）。
+
+### 下沉两个本来就跨平台的命令
+
+排查「移动端可见页面里调用了哪些桌面专属命令」时发现两个命令的实现本就是跨平台的，
+只是注册在桌面层：
+
+- `get_detailed_platform_info`（纯信息查询）→ `shared::system::platform_info`
+- `toggle_ip_version`（实现就是共享层的 `update_dns_strategy`）→ `shared::system::proxy_runtime`
+
+移动端命令集因此从 55 增至 57。
+
+### 新增守护
+
+`scripts/mobile-desktop-command-usage.mjs` + 2 条守护测试：
+
+- 移动端可见范围内对桌面专属命令的调用点**没有扩大**（白名单制，
+  每条都必须写清为什么不可达，否则测试变红）；
+- 当前 7 处白名单逐条核实为不可达（被能力开关或平台条件挡住）。
+
+### 文档同步
+
+- `docs/mobile-unification-implementation-plan-2.md` 新增「实施结果对照」一节，
+  逐条记录 A/B/C 各项的落地状态与**三处实质差异**
+  （C1 沿用旧口令而非换新口令、C3 发布流水线未做、B3 未做视觉窄屏重排）；
+- 台账从工具目录复制到 `docs/mobile-unification-progress.md` 入库。
+
+### 门禁（收尾）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **427 passed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `cargo ndk -t arm64-v8a check` | ✅ |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **253 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **34 passed** |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+| 命令集 | desktop **89** / mobile **57** |
+| release APK | ✅ 210 MB，双 ABI，已签名（与旧应用同密钥），`zipalign -P 16` 通过 |
