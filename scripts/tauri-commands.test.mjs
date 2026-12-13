@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { extractCommandNames } from './tauri-commands.mjs'
+import { extractCommandNames, extractCommandNamesByPlatform } from './tauri-commands.mjs'
 
 /**
  * Tauri 命令名基线守护
@@ -27,13 +27,48 @@ import { extractCommandNames } from './tauri-commands.mjs'
 /** 纯库文件的绝对 URL，用子进程导入并断言 stdout 为空 */
 const LIB_URL = new URL('./tauri-commands.mjs', import.meta.url).href
 
-test('注册的 Tauri 命令名与基线一致', () => {
+test('注册的 Tauri 命令名与基线一致（桌面端）', () => {
   const libRs = fs.readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
   const baseline = JSON.parse(
     fs.readFileSync(new URL('./tauri-commands.baseline.json', import.meta.url), 'utf8')
   )
-  assert.deepEqual(extractCommandNames(libRs).sort(), baseline)
-  assert.equal(baseline.length, 88)
+  const { desktop } = extractCommandNamesByPlatform(libRs)
+  assert.deepEqual(desktop.slice().sort(), baseline.desktop)
+  assert.equal(baseline.desktop.length, 88)
+})
+
+test('注册的 Tauri 命令名与基线一致（移动端）', () => {
+  const libRs = fs.readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
+  const baseline = JSON.parse(
+    fs.readFileSync(new URL('./tauri-commands.baseline.json', import.meta.url), 'utf8')
+  )
+  const { mobile } = extractCommandNamesByPlatform(libRs)
+  assert.deepEqual(mobile.slice().sort(), baseline.mobile)
+
+  // 移动端专属命令必须存在，且桌面专属命令（托盘 / 外置内核 / 原生文件对话框）
+  // 不能混进来 —— 否则安卓上会注册一堆根本不能用的命令。
+  assert.ok(mobile.includes('mobile_start_kernel'), '移动端必须有启动内核的命令')
+  assert.ok(mobile.includes('mobile_stop_kernel'), '移动端必须有停止内核的命令')
+  for (const desktopOnly of [
+    'tray_sync_state',
+    'download_kernel',
+    'pick_kernel_import_file',
+    'sudo_set_password',
+  ]) {
+    assert.ok(
+      !mobile.includes(desktopOnly),
+      `桌面专属命令 ${desktopOnly} 不应注册到移动端`
+    )
+  }
+})
+
+test('全部命令名（不分平台）与基线的并集一致', () => {
+  const libRs = fs.readFileSync(new URL('../src-tauri/src/lib.rs', import.meta.url), 'utf8')
+  const baseline = JSON.parse(
+    fs.readFileSync(new URL('./tauri-commands.baseline.json', import.meta.url), 'utf8')
+  )
+  const all = new Set([...baseline.desktop, ...baseline.mobile])
+  assert.deepEqual(extractCommandNames(libRs).sort(), [...all].sort())
 })
 
 test('导入库文件不产生任何输出', () => {

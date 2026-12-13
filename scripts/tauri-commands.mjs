@@ -80,3 +80,72 @@ export function extractCommandNames(libRs, markers = DEFAULT_MARKERS) {
 
   return names
 }
+
+/**
+ * 按平台提取已注册的 Tauri 命令名。
+ *
+ * ## 为什么需要按平台
+ *
+ * 安卓目标不支持桌面专属命令（托盘 / 外置内核 / 窗口状态 / 原生文件对话框），
+ * 因此注册表里用 `#[cfg(desktop)]` / `#[cfg(not(desktop))]` 标注。
+ * 守护测试要分别盯住两组名单：桌面端必须与基线一致（不能少命令），
+ * 移动端也必须与基线一致（不能把桌面命令带进去，也不能漏掉移动端命令）。
+ *
+ * @param {string} libRs Rust 源码文本
+ * @param {string[]} [markers] handler 块起始标记
+ * @returns {{ desktop: string[], mobile: string[] }}
+ */
+export function extractCommandNamesByPlatform(libRs, markers = DEFAULT_MARKERS) {
+  const desktop = []
+  const mobile = []
+
+  for (const marker of markers) {
+    let searchFrom = 0
+    let found = 0
+
+    for (;;) {
+      const start = libRs.indexOf(marker, searchFrom)
+      if (start === -1) break
+
+      const bodyStart = start + marker.length
+      const end = libRs.indexOf('])', bodyStart)
+      if (end === -1) {
+        throw new Error(`找不到 ${marker} 对应 handler 块的结束标记 "])"`)
+      }
+
+      const items = libRs
+        .slice(bodyStart, end)
+        .replace(/\/\/[^\n]*/g, '')
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0 && item.includes('::'))
+
+      if (items.length === 0) {
+        throw new Error(`${marker} 对应的 handler 块是空的，没有取到任何命令`)
+      }
+
+      for (const item of items) {
+        // 名字取最后一个 `::` 之后的部分；cfg 属性行不含 `::`，不会干扰
+        const name = item.split('::').pop()
+        if (/#\[cfg\(not\(desktop\)\)\]/.test(item)) {
+          mobile.push(name)
+        } else if (/#\[cfg\(desktop\)\]/.test(item)) {
+          desktop.push(name)
+        } else {
+          // 无平台标注 = 两端都注册
+          desktop.push(name)
+          mobile.push(name)
+        }
+      }
+
+      searchFrom = end + 2
+      found += 1
+    }
+
+    if (found === 0) {
+      throw new Error(`在源码里找不到 ${marker}，无法提取 Tauri 命令名`)
+    }
+  }
+
+  return { desktop, mobile }
+}
