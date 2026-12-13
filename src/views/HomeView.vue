@@ -449,8 +449,12 @@ const toggleMobileVpn = async () => {
       await mobileService.startKernel()
       message.success(t('home.connectSuccess'))
     }
-  } catch {
-    message.error(kernelRunning.value ? t('home.disconnectFailed') : t('home.connectFailed'))
+  } catch (error) {
+    // 把后端的真实原因带出来：例如「当前平台暂不支持：启动内核」、
+    // 「用户未授予 VPN 权限」——只显示「连接失败」会让人无从下手。
+    const details = extractKernelErrorMessage(error)
+    const summary = kernelRunning.value ? t('home.disconnectFailed') : t('home.connectFailed')
+    message.error(details ? `${summary}：${details}` : summary)
   }
 }
 

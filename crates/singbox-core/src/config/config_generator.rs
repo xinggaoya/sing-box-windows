@@ -470,9 +470,14 @@ pub fn generate_config_with_nodes(
     app_config: &AppConfig,
     nodes: &[Value],
     paths: &GenPaths,
+    profile: &crate::platform::PlatformProfile,
 ) -> Result<Value, String> {
     // 配置语义只翻译一次：生成骨架与注入节点共用同一份 intent
-    let intent = ConfigIntent::from_app_config(app_config);
+    //
+    // 平台 profile 必须带上：移动端不能写 `services: [api]`——
+    // 安卓上 127.0.0.1 是跨应用共享的 loopback，无鉴权的 gRPC 控制端口
+    // 等于把内核的切出站 / 断连接 / 改模式能力开放给设备上任意应用。
+    let intent = ConfigIntent::from_app_config(app_config).with_platform(profile);
     let mut config = render_skeleton(&intent, paths);
     inject_nodes(&mut config, &intent, nodes)?;
     Ok(config)

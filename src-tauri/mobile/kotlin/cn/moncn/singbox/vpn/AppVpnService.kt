@@ -46,6 +46,15 @@ class AppVpnService : android.net.VpnService() {
 
     private val isStarting = AtomicBoolean(false)
 
+    /**
+     * 本服务实例的代次。
+     *
+     * 用于识别「过期的异步动作」：服务销毁时排进队列的 `release()`
+     * 可能晚于新一次连接的 `start()`，若不校验代次，
+     * 刚起来的内核会被整个拆掉。
+     */
+    private var serviceEpoch: Long = 0
+
     /** 最近一次准备好的运行配置，供内核发起重载时同步取用 */
     @Volatile
     private var preparedConfig: String? = null
@@ -62,6 +71,7 @@ class AppVpnService : android.net.VpnService() {
         super.onCreate()
         LibboxBootstrap.initialize(this)
         DefaultNetworkMonitor.initialize(this)
+        serviceEpoch = SingBoxEngine.nextEpoch()
     }
 
     override fun onDestroy() {
@@ -69,8 +79,15 @@ class AppVpnService : android.net.VpnService() {
         serviceScope.cancel()
         // 兜底：服务被系统销毁时内核也必须关闭，否则下次无法重新启动 VPN。
         shutdownScope.launch {
-            // 服务销毁 = 进程内不再需要内核，彻底释放命令服务
-            runCatching { SingBoxEngine.submit { SingBoxEngine.release() } }
+            // 服务销毁 = 进程内不再需要内核，彻底释放命令服务。
+            //
+            // 代次守卫：若这期间已经有**新的服务实例**接管（用户断开后立刻
+            // 重连），旧实例的 release 不能把新实例刚起来的内核拆掉。
+            runCatching {
+                SingBoxEngine.submit {
+                    SingBoxEngine.releaseIfEpoch(serviceEpoch)
+                }
+            }
         }
     }
 
@@ -131,6 +148,14 @@ class AppVpnService : android.net.VpnService() {
                 if (!result.ok) {
                     VpnStateStore.update(VpnState.ERROR, result.error)
                     stopTunnel(resetState = false)
+                    return@post
+                }
+                // 「连接中 → 立刻断开」时序下，用户已经断开、状态已是 IDLE，
+                // 这里再写 CONNECTED 会与「内核没在跑」自相矛盾
+                // （state=connected 而 kernel_running=false）。
+                // 用本实例的代次判断：连接期间服务被重建过 → 本次启动已作废。
+                if (serviceEpoch != SingBoxEngine.currentEpoch()) {
+                    Log.w(TAG, "连接完成时服务实例已更替，丢弃过期的 CONNECTED 状态")
                     return@post
                 }
                 VpnStateStore.update(VpnState.CONNECTED)

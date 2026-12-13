@@ -128,3 +128,83 @@ fn patch_path_respects_platform_profile() {
         Some("api")
     );
 }
+
+/// 订阅更新路径（生成骨架 + 注入节点）也必须尊重平台 profile。
+///
+/// 这是移动端最常见的一条路径：用户在「订阅」页点更新 → 活动配置被整份重写。
+/// 若这条路径不写 profile，移动端就会开出一个无鉴权的 gRPC 控制端口。
+#[test]
+fn node_generation_path_respects_platform_profile() {
+    let app_config = AppConfig::default();
+    let nodes = vec![json!({
+        "type": "shadowsocks",
+        "tag": "test-node",
+        "server": "example.com",
+        "server_port": 8388,
+        "method": "aes-256-gcm",
+        "password": "secret"
+    })];
+
+    // 移动端：节点注入路径不应产生 services
+    let mobile = crate::config::config_generator::generate_config_with_nodes(
+        &app_config,
+        &nodes,
+        &test_gen_paths(),
+        &PlatformProfile::mobile(Platform::Android),
+    )
+    .expect("生成失败");
+    assert!(
+        services_of(&mobile).is_none(),
+        "移动端订阅路径不应写 services（实际：{:?}）",
+        mobile.get("services")
+    );
+
+    // 桌面端：保持原有行为（写 api service）
+    let desktop = crate::config::config_generator::generate_config_with_nodes(
+        &app_config,
+        &nodes,
+        &test_gen_paths(),
+        &PlatformProfile::desktop(),
+    )
+    .expect("生成失败");
+    let services = services_of(&desktop).expect("桌面端应写出 services");
+    assert_eq!(
+        services[0].get("type").and_then(|v| v.as_str()),
+        Some("api"),
+        "桌面端订阅路径仍应写 api service"
+    );
+}
+
+/// 移动端补丁路径必须**清除**历史配置里已有的 api service。
+///
+/// 只「不新增」是不够的：桌面端写的配置、或早期移动端版本写的配置，
+/// 可能已经带着 `type: "api"`。安卓上 127.0.0.1 是跨应用共享的 loopback，
+/// 留着就等于开着一个无鉴权的内核控制端口。
+#[test]
+fn mobile_patch_removes_existing_api_service() {
+    let app_config = AppConfig::default();
+    let mut config = json!({
+        "log": {},
+        "inbounds": [],
+        "outbounds": [],
+        "services": [
+            { "type": "api", "listen": "127.0.0.1", "listen_port": 12081 }
+        ]
+    });
+
+    let intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    let ownership = crate::config::ownership::Ownership::inferred(&config);
+    crate::config::settings_patch::apply_intent_to_config(
+        &mut config,
+        &intent,
+        &ownership,
+        &test_gen_paths(),
+    );
+
+    assert!(
+        services_of(&config).is_none(),
+        "移动端补丁后不应残留 api service（实际：{:?}）",
+        config.get("services")
+    );
+}

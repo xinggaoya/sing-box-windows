@@ -543,3 +543,61 @@ pnpm tauri android build --target aarch64 x86_64
 | `src/types/generated` | ✅ 内容零变化 |
 | 命令集 | desktop **89** / mobile **57** |
 | release APK | ✅ 210 MB，双 ABI，已签名（与旧应用同密钥），`zipalign -P 16` 通过 |
+
+
+---
+
+## 第二轮复评（独立评审代理）
+
+复评范围：`4567c45..7311390`（6 个提交），结论 **Changes requested**。
+
+判定：第一轮 4 个 Critical 中 **3 个已彻底修复、1 个只修了一半**；
+11 个 Important 中 **8 个已修、3 个部分修复**。
+
+### 第二轮发现的问题（全部已修）
+
+| 编号 | 严重度 | 问题 | 修复 |
+| --- | --- | --- | --- |
+| C-1 | 🔴 Critical | **订阅更新路径仍写 `services:[api]`** —— `generate_config_with_nodes` 没带 profile。安卓用户在「订阅」页点更新 → 活动配置被整份重写并写入无鉴权的 `127.0.0.1:12081` → 设备上任意应用可切出站 / 断连接 / 改模式。且 `ensure_api_service` 在移动端只 early-return，**清不掉**历史脏配置 | 生成函数加 `&PlatformProfile` 形参，订阅与手动导入两条路径都传 `platform_profile()`；`ensure_api_service` 在 `!write_api_service` 时**主动移除**已有的 `type:"api"` 条目；补 2 条守护用例（订阅路径不产生 services / 移动端补丁清除历史条目） |
+| I-1 | 🟠 Important | `plugin_contract.rs` 的 Rust 侧字段列表**硬编码在测试里** → 给 `VpnInfo` 加字段时测试不会红，但真机上 `missing field` 会让 `info` 命令整体失败 | `VpnInfo` / `LegacySettings` 派生 `Serialize`，测试用 `serde_json::to_value` 从结构体本身导出字段名 |
+| I-2 | 🟠 Important | `stripComments` 先剥行注释再剥字符串 → 字符串里的 `//`（本仓库大量 URL 常量）被当行注释 → 引号失衡 → 整段代码被吞 → 平台边界引用对守护**不可见** | 调换顺序（先剥字符串），并补 2 条自检用例（剥离不得吞掉非注释代码 / 注释里的平台引用不算数） |
+| I-3 | 🟠 Important | `SingBoxEngine.reload()` 不在单线程生命周期队列内 → 可与 stop / release 并发，拿到**已释放的 native 句柄**（`runCatching` 拦不住 native 崩溃） | `VpnPlugin.reload` 改走 `submitAsync` 队列；新增 `serverClosed` 标记，`reload` 遇到已释放的句柄直接失败而非崩溃 |
+| I-4 | 🟠 Important | `onDestroy` 的 `release()` 入队时刻由线程池决定，可能晚于新实例的 `start()` → 队列变成 `[start, release]` → 刚起来并显示「已连接」的内核被整个拆掉，全程无报错 | `SingBoxEngine` 引入**代次（epoch）**；服务实例在 `onCreate` 领一个代次，`releaseIfEpoch` 只在代次仍是当前值时才释放 |
+| I-5 | 🟠 Important | 「连接中 → 立刻断开」时序下，`start()` 结束后的回调无条件写 `CONNECTED` → `state=connected` 而 `kernel_running=false`，自相矛盾 | 回调里比对代次，实例已更替则丢弃过期的 `CONNECTED` |
+| M-1 | Minor | `mobile_kernel_status` 注册但前端无调用点 | 注释写明是「预留」：顶栏状态走事件链，这条命令留给后续的移动端诊断页 |
+| M-2 | Minor | `toggleMobileVpn` 裸 `catch` 吞掉后端的具体原因 | 改用现成的 `extractKernelErrorMessage`，把「用户未授予 VPN 权限」「当前平台暂不支持」透出来 |
+| M-3 | Minor | setup 脚本的 Kotlin 注入不清陈旧文件 → 源目录删掉的 `.kt` 会留在 `gen/` 里继续编译 | 拷贝前先清掉目标目录里的旧 `.kt` 与 `vpn/`（Tauri 生成的 `generated/` 不在拷贝目标内，不受影响） |
+| M-4 | Minor | 台账里「移动端不写 services」的结论与当时现状不符 | 修完 C-1 后该结论成立，并在本节记录 C-1 的来龙去脉 |
+
+### 第二轮复评确认已修好的（复评代理逐条核实）
+
+- **C1**：Tauri 安卓侧 Jackson 确无命名策略（`PluginManager.kt:74-75` 只关了
+  `FAIL_ON_UNKNOWN_PROPERTIES`）；两侧字段名已统一 snake_case；
+  契约测试的提取器在「类/函数不存在」时会 panic 而非假绿。
+- **C2**：契约结构体上已无 `#[serde(default)]`；`consumeReloadRequest` 走
+  `resolveObject` → `serde_json::from_str("true")` → `from_value::<bool>` → 类型完全对得上。
+- **C3**：与整合前基线 `4a32702` 逐行对比，`allow-unmaximize` 已还原；
+  `autostart` / `opener` / `websocket` 三条权限是**搬家**到 `desktop.json`
+  （`autostart:default` 的内容与原来的三条完全等价），不是丢失。
+- **C4**：复评代理把 `4a32702` 的 lib.rs 喂给仓库自己的提取器，
+  确认 `desktopBeforeIntegration` 与真实基线**逐条一致**；
+  并推演了「加一条命令」「删一条命令」「把命令挪到移动端」三种情况，
+  守护测试**都会变红**。
+- **I11**：macOS/Linux 桌面端恢复「检查更新」与「打开发布页」；
+  移动端整个更新板块仍隐藏，且 `check_update` 是 `#[cfg(desktop)]` 不会被误调。
+- **Kotlin 注入完整性**：`git ls-files src-tauri/mobile/kotlin` = 14 个文件，
+  `gen/android` 下已无手写源码与 Manifest 残留；注入的 Manifest 与
+  `7f1818d`（已验证构建成功的那个提交）**完全一致**。
+
+### 门禁（第二轮修复后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **430 passed**（新增 3 项守护） |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **253 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **36 passed**（新增 2 条 stripComments 自检） |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |

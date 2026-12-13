@@ -15,8 +15,16 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve, join as joinPath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -49,6 +57,19 @@ const log = (message) => console.log(`[android:setup] ${message}`)
 function syncKotlinSources() {
   if (!existsSync(KOTLIN_SOURCE)) {
     throw new Error(`Kotlin 源码目录不存在：${KOTLIN_SOURCE}`)
+  }
+  // 先清空目标目录再拷贝：
+  // cpSync 不删除源目录里已移除的文件 → 旧 .kt 会留在 gen/ 里继续参与编译
+  //（可能报重复类，或让已删除的实现悄悄复活）。
+  //
+  // 注意：只清 `cn/moncn/singbox` 下的手写目录，Tauri 自己生成的
+  // `generated/`（Rust.kt / TauriActivity.kt 等）在同级的 `generated` 目录，
+  // 不在拷贝目标内，不会被误删。
+  rmSync(joinPath(KOTLIN_TARGET, 'vpn'), { recursive: true, force: true })
+  for (const entry of readdirSync(KOTLIN_TARGET)) {
+    if (entry.endsWith('.kt')) {
+      rmSync(joinPath(KOTLIN_TARGET, entry), { force: true })
+    }
   }
   mkdirSync(KOTLIN_TARGET, { recursive: true })
   cpSync(KOTLIN_SOURCE, KOTLIN_TARGET, { recursive: true, force: true })

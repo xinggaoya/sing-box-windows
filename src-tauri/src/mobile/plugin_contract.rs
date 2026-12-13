@@ -28,7 +28,11 @@ use serde::{Deserialize, Serialize};
 /// Kotlin → Rust：插件汇报的运行信息。
 ///
 /// 字段名必须与 `VpnPlugin.kt` 的 `info` 命令产出的 JSON key 逐字一致。
-#[derive(Debug, Clone, Deserialize)]
+///
+/// 派生 `Serialize` 是为了让守护测试能**从结构体本身**导出字段名，
+/// 而不是把字段列表抄在测试里——抄写的那份一旦与结构体漂移，
+/// 测试会「两边都写错 → 依然相等」而失守。
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VpnInfo {
     /// VPN 状态：`idle` / `connecting` / `connected` / `error`
     pub state: String,
@@ -64,7 +68,7 @@ pub struct ReloadArgs {
 ///
 /// 字段名必须与 `VpnPlugin.kt` 的 `readLegacySettings` 产出的 JSON key 逐字一致。
 /// 全部 `Option`——旧应用可能一个键都没写。
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LegacySettings {
     /// 语言（zh-CN / en-US ...）
     pub language: Option<String>,
@@ -163,36 +167,53 @@ mod tests {
         assert_eq!(rust_keys, kotlin_invoke_arg_fields("ReloadArgs"));
     }
 
+    /// 取一个结构体序列化后的字段名集合。
+    fn serde_field_names<T: serde::Serialize>(value: &T) -> BTreeSet<String> {
+        serde_json::to_value(value)
+            .expect("序列化失败")
+            .as_object()
+            .expect("应是对象")
+            .keys()
+            .cloned()
+            .collect()
+    }
+
     #[test]
     fn vpn_info_field_names_match_kotlin() {
-        let rust_keys: BTreeSet<String> = [
-            "state",
-            "last_error",
-            "files_dir",
-            "command_socket",
-            "kernel_running",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        // 字段名从结构体本身导出，不在测试里抄一份——抄的那份会与结构体一起漂移。
+        let info = VpnInfo {
+            state: "connected".into(),
+            last_error: None,
+            files_dir: "/data".into(),
+            command_socket: "/data/command.sock".into(),
+            kernel_running: true,
+        };
 
-        assert_eq!(rust_keys, kotlin_put_keys("info"));
+        assert_eq!(serde_field_names(&info), kotlin_put_keys("info"));
     }
 
     #[test]
     fn legacy_settings_field_names_match_kotlin() {
-        let rust_keys: BTreeSet<String> = [
-            "language",
-            "is_system_proxy_enabled",
-            "dark_mode",
-            "accent_color",
-            "compact_mode",
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+        let settings = LegacySettings {
+            language: Some("zh-CN".into()),
+            is_system_proxy_enabled: Some(false),
+            dark_mode: Some(true),
+            accent_color: Some("#000".into()),
+            compact_mode: Some(false),
+        };
 
-        assert_eq!(rust_keys, kotlin_put_keys("readLegacySettings"));
+        assert_eq!(
+            serde_field_names(&settings),
+            kotlin_put_keys("readLegacySettings")
+        );
+    }
+
+    #[test]
+    fn legacy_settings_missing_keys_are_optional() {
+        // 旧应用可能一个键都没写 → 缺失字段必须取 None 而不是报错。
+        let settings: LegacySettings =
+            serde_json::from_value(serde_json::json!({})).expect("缺失的键应取默认值");
+        assert!(settings.is_empty());
     }
 
     #[test]

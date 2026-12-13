@@ -138,12 +138,22 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     @Command
     fun reload(invoke: Invoke) {
         val args = invoke.parseArgs(ReloadArgs::class.java)
-        val result = SingBoxEngine.reload(args.config_json)
-        if (result.isFailure) {
-            invoke.reject("重载内核失败：${result.exceptionOrNull()?.message}")
-            return
+        // 走内核的**串行生命周期队列**：
+        // 重载若与队列里的 stop / release / start 并发，会拿到已释放的
+        // native 句柄（Kotlin 层的 runCatching 拦不住 native 崩溃）。
+        try {
+            val future = SingBoxEngine.submitAsync {
+                SingBoxEngine.reload(args.config_json)
+            }
+            val result = future.get(RELOAD_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+            if (result.isFailure) {
+                invoke.reject("重载内核失败：${result.exceptionOrNull()?.message}")
+                return
+            }
+            invoke.resolve()
+        } catch (error: Throwable) {
+            invoke.reject("重载内核失败：${error.message ?: error.javaClass.simpleName}")
         }
-        invoke.resolve()
     }
 
     /**
@@ -219,4 +229,9 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
 
     /** 等待 VPN 授权期间暂存的配置路径 */
     private var pendingConfigPath: String? = null
+
+    companion object {
+        /** 重载内核的等待上限（秒）——内核重载含规则集加载，可能偏慢 */
+        private const val RELOAD_TIMEOUT_SECONDS = 30L
+    }
 }

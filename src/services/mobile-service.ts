@@ -42,7 +42,14 @@ export const mobileService = {
     return invokeWithAppContext<void>('mobile_stop_kernel', undefined, { skipDataRestore: true })
   },
 
-  /** 读取 VPN 与内核状态 */
+  /**
+   * 读取 VPN 与内核状态。
+   *
+   * **预留**：目前前端没有调用点——顶栏的状态显示走的是
+   * `kernel-status-changed` 事件链（与桌面端共用）。
+   * 保留这条命令是因为「VPN 权限是否已授予」「内核命令通道在哪」
+   * 这类信息目前只能从这里拿到，后续做移动端诊断页时会用上。
+   */
   getStatus() {
     return invokeWithAppContext<MobileKernelStatus>('mobile_kernel_status', undefined, {
       skipDataRestore: true,

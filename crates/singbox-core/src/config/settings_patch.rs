@@ -643,10 +643,33 @@ fn apply_inbounds_settings(config_obj: &mut Map<String, Value>, intent: &ConfigI
 
 /// 确保 `services` 数组存在且包含 1.14 gRPC api 服务（形状与 config_generator 注入的
 /// 保持一致），已有 api 服务时同步端口 / dashboard 开关。
+/// 移除配置里的 `type: "api"` service 条目。
+///
+/// 移动端专用：进程内 libbox 自带 CommandServer（unix socket + 原生 gRPC），
+/// 不需要也不应该开 gRPC-Web 控制端口。
+fn remove_api_service(config_obj: &mut serde_json::Map<String, Value>) {
+    let Some(services) = config_obj
+        .get_mut("services")
+        .and_then(|v| v.as_array_mut())
+    else {
+        return;
+    };
+    services.retain(|service| service.get("type").and_then(|v| v.as_str()) != Some("api"));
+    if services.is_empty() {
+        config_obj.remove("services");
+    }
+}
+
 fn ensure_api_service(config_obj: &mut serde_json::Map<String, Value>, intent: &ConfigIntent) {
     // 移动端（进程内 libbox）不写 api service——与生成路径保持一致。
     // 否则「订阅更新写出的配置」与「全新生成的配置」会在 services 字段上分叉。
+    //
+    // 这里**主动移除**已存在的 `type: "api"` 条目，而不只是「不新增」：
+    // 历史配置（桌面端写的、或早期移动端版本写的）里可能已经有它，
+    // 而移动端的 127.0.0.1 是跨应用共享的 loopback，留着就是开着
+    // 一个无鉴权的内核控制端口。
     if !intent.write_api_service {
+        remove_api_service(config_obj);
         return;
     }
     let mut api_service = json!({

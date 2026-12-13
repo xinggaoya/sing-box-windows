@@ -839,10 +839,12 @@ async fn download_and_process_subscription(
     }
 
     // 不再读取/替换模板文件：直接根据 AppConfig 生成一份通用配置骨架，然后注入订阅节点。
+    // 带上平台 profile：移动端不能写 `services: [api]`（见 config_service::platform_profile）
     let config = config_generator::generate_config_with_nodes(
         app_config,
         &extracted_nodes,
         &default_gen_paths(),
+        &crate::shared::system::config_service::platform_profile(),
     )
     .map_err(|e| format!("生成配置失败: {}", e))?;
 
@@ -901,10 +903,12 @@ async fn process_subscription_content(
     }
 
     // 手动输入的订阅内容（URI/节点列表等）同样走“生成骨架 + 注入节点”的路径。
+    // 带上平台 profile：移动端不能写 `services: [api]`（见 config_service::platform_profile）
     let config = config_generator::generate_config_with_nodes(
         app_config,
         &extracted_nodes,
         &default_gen_paths(),
+        &crate::shared::system::config_service::platform_profile(),
     )
     .map_err(|e| format!("生成配置失败: {}", e))?;
 

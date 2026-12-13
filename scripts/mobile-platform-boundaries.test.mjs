@@ -48,12 +48,21 @@ function collectRustFiles(dir) {
 
 const RUST_FILES = collectRustFiles(SRC_TAURI)
 
-/** 去掉注释与字符串字面量，避免注释里的路径被当成真实引用 */
+/**
+ * 去掉注释与字符串字面量，避免注释里的路径被当成真实引用。
+ *
+ * **顺序很重要**：必须先剥字符串、再剥注释。
+ *
+ * 反过来做（先剥行注释）会出事：字符串字面量里的 `//`（本仓库大量存在
+ * URL 常量）会被当成行注释，把该行后半截删掉 → 引号数量失衡 →
+ * 后续的字符串正则从一个未闭合的 `"` 一直匹配到文件里下一个 `"`
+ * → 中间整段代码被吞掉 → 平台边界引用对守护**不可见**。
+ */
 function stripComments(source) {
   return source
+    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/\/\/[^\n]*/g, '')
-    .replace(/"(?:[^"\\]|\\.)*"/g, '""')
 }
 
 test('mobile 平台模块只被按 target_os 分派的代码引用', () => {
@@ -240,4 +249,31 @@ test('白名单条目都写明了不可达的理由', () => {
       `白名单条目 ${entry.file} → .${entry.method}() 必须写清为什么不可达`,
     )
   }
+})
+
+test('stripComments 不会吞掉非注释代码', () => {
+  // 自检：字符串里带 `//` 时，其后的真实代码必须原样保留。
+  //
+  // 这条守护本身的价值高于它测的东西：一旦有人调换剥离顺序，
+  // 平台边界检查会**静默失效**（引用对守护不可见 → 永远绿）。
+  const source = [
+    'const URL: &str = "https://example.com";',
+    'fn f() { crate::mobile::android::boom(); }',
+    'const OTHER: &str = "y";',
+  ].join('\n')
+
+  const stripped = stripComments(source)
+
+  assert.ok(
+    stripped.includes('crate::mobile::android::boom()'),
+    '字符串里的 // 不应导致后续代码被吞掉',
+  )
+  assert.ok(stripped.includes('fn f()'), '函数定义应保留')
+})
+
+test('注释里的平台引用不算数', () => {
+  // 反向验证：注释里写的平台引用确实被剥掉了，
+  // 否则注释里写「// 见 crate::mobile::android::xxx」就会误报。
+  const source = ['// 参考 crate::mobile::android::info', 'fn g() {}'].join('\n')
+  assert.ok(!stripComments(source).includes('crate::mobile::android::'))
 })

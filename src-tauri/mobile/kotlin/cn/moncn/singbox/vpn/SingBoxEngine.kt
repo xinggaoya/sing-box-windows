@@ -37,6 +37,15 @@ object SingBoxEngine {
     private var callbacks: CoreServerCallbacks? = null
 
     /**
+     * 命令服务是否已被彻底关闭（`close()` 之后不可再用）。
+     *
+     * `close()` 之后的 native 句柄再用会崩，而 Kotlin 层的异常捕获拦不住。
+     * 这里用一个显式标记，让「已释放」的句柄能被识别出来。
+     */
+    @Volatile
+    private var serverClosed = false
+
+    /**
      * 内核实例（box）是否在跑。
      *
      * 与 [isServiceRunning]（命令服务是否在）**必须区分**：
@@ -65,12 +74,68 @@ object SingBoxEngine {
         Thread(runnable, "singbox-lifecycle").apply { isDaemon = true }
     }
 
-    /** 把一个内核生命周期操作排进串行队列 */
-    fun submit(action: () -> Unit) {
+    /**
+     * 把一个内核生命周期操作排进串行队列。
+     *
+     * 带返回值的版本：Rust 侧的命令调用需要拿到结果（例如 reload 的成败）。
+     */
+    fun <T> submitAsync(action: () -> T): java.util.concurrent.CompletableFuture<T> {
+        val future = java.util.concurrent.CompletableFuture<T>()
         lifecycle.execute {
-            runCatching { action() }
-                .onFailure { Log.e(TAG, "lifecycle action failed", it) }
+            try {
+                future.complete(action())
+            } catch (error: Throwable) {
+                future.completeExceptionally(error)
+            }
         }
+        return future
+    }
+
+    /** 把一个内核生命周期操作排进串行队列（无返回值） */
+    fun submit(action: () -> Unit) {
+        submitAsync {
+            action()
+            Unit
+        }
+    }
+
+    /**
+     * 当前「代次」。
+     *
+     * 每次启动 / 释放都会推进它。用途是识别**过期的异步动作**：
+     * 服务销毁时的 `release()` 排进队列的时刻由线程池决定，可能晚于
+     * 新一次连接的 `start()` —— 若不校验代次，队列会变成
+     * `[start, release]`，把刚起来的内核整个拆掉。
+     */
+    @Volatile
+    private var epoch: Long = 0
+
+    /** 领一个新的代次（服务实例创建时调用） */
+    fun nextEpoch(): Long {
+        synchronized(this) {
+            epoch += 1
+            return epoch
+        }
+    }
+
+    /** 取当前代次 */
+    fun currentEpoch(): Long = epoch
+
+    /**
+     * 仅当代次仍是 [expected] 时才释放内核。
+     *
+     * 返回是否真的执行了释放。
+     */
+    fun releaseIfEpoch(expected: Long): Boolean {
+        synchronized(this) {
+            if (epoch != expected) {
+                // 已经有更新的实例接管了，这个旧实例不该再拆它
+                return false
+            }
+            epoch += 1
+        }
+        release()
+        return true
     }
 
     /**
@@ -125,6 +190,7 @@ object SingBoxEngine {
             }
 
             instance = Libbox.newCommandServer(handler, platform)
+            serverClosed = false
             // 拉起本地命令服务（未配置端口时使用 basePath 下的 unix socket）
             instance.start()
             // 启动内核
@@ -167,6 +233,7 @@ object SingBoxEngine {
         server = null
         coreRunning = false
         callbacks = null
+        serverClosed = true
         if (instance == null) return
         runCatching { instance.closeService() }
             .onFailure { Log.w(TAG, "close service failed", it) }
@@ -179,7 +246,11 @@ object SingBoxEngine {
      * 供 `CommandServerHandler.serviceReload()` 与设置变更使用。
      */
     fun reload(configJson: String): Result<Unit> {
-        val instance = server ?: return Result.failure(IllegalStateException("内核未运行"))
+        val instance = server
+        if (instance == null || serverClosed) {
+            // 命令服务已被释放 → 不能拿已关闭的 native 句柄去重载（会崩）
+            return Result.failure(IllegalStateException("内核未运行"))
+        }
         return runCatching { instance.startOrReloadService(configJson, OverrideOptions()) }
     }
 
