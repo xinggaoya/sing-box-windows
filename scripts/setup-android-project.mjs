@@ -103,6 +103,58 @@ function patchLibboxDependency(content) {
   )
 }
 
+/**
+ * 发布签名配置。
+ *
+ * 从 `keystore.properties` 读取（该文件与 `.jks` 都不入库）：
+ * 覆盖升级要求**同包名 + 同签名**，必须沿用旧安卓应用的 `release.jks`。
+ * 缺少配置时不配置签名 —— debug 构建照常可用，release 会明确报「未配置签名」。
+ */
+function patchSigningConfig(content) {
+  if (content.includes('keystorePropertiesFile')) {
+    return content
+  }
+  return insertAfter(
+    content,
+    '    buildTypes {',
+    `    // 发布签名：密钥与口令都不入库，由维护者本地放置或 CI 注入。
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    val keystoreProperties = java.util.Properties().apply {
+        if (keystorePropertiesFile.exists()) {
+            keystorePropertiesFile.inputStream().use { load(it) }
+        }
+    }
+    val hasReleaseSigning = keystoreProperties.containsKey("storeFile")
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                v1SigningEnabled = true
+                v2SigningEnabled = true
+            }
+        }
+    }
+`,
+  )
+}
+
+function patchReleaseSigningUsage(content) {
+  if (content.includes('signingConfig = signingConfigs.getByName("release")')) {
+    return content
+  }
+  return insertAfter(
+    content,
+    '        getByName("release") {',
+    `            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }`,
+  )
+}
+
 function patchCoroutines(content) {
   if (content.includes('kotlinx-coroutines-android')) {
     return content
@@ -133,6 +185,8 @@ function main() {
     patchAbiFilters,
     patchLibboxDependency,
     patchCoroutines,
+    patchSigningConfig,
+    patchReleaseSigningUsage,
   ].reduce((content, patch) => patch(content), original)
 
   if (patched !== original) {

@@ -445,3 +445,10 @@ Windows 平台扫描），与 D10「依赖按平台拆分」冲突。改造方�
 1. **D8 包名与签名**：沿用现有包名和已公开的签名密钥，还是换新包名和新签名？
 2. **D3 规则集来源**：安卓端从 MetaCubeX 切到 SagerNet 是否可以接受？
 3. **Kotlin 仓库去向**：Tauri 安卓版发布首个稳定版后代码冻结，只保留为旧应用的更新渠道（见 D8）。
+
+
+> **iOS 等后续平台的落点**：见 [`docs/mobile-platform-extension.md`](mobile-platform-extension.md)。
+> 核心结论：`crates/singbox-core`、`crates/singbox-api`、`src-tauri/src/shared` 三层
+> **零改动可复用**；平台壳只需新增一个 `mobile/ios.rs` + Swift 侧 VPN 扩展。
+> 文档里列出了 iOS 特有的三个约束（App Group 共享容器、扩展进程启动延迟、
+> 后台保活）与五个必须先解决的问题。

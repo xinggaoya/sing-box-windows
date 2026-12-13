@@ -1,6 +1,7 @@
 package cn.moncn.singbox.vpn
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
@@ -147,6 +148,35 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     fun consumeReloadRequest(invoke: Invoke) {
         // resolve 只接受对象；布尔值用 resolveObject 走通用序列化
         invoke.resolveObject(VpnConfigProvider.consumeReloadRequested())
+    }
+
+    /**
+     * 读取旧安卓应用的 SharedPreferences 设置。
+     *
+     * 旧应用把设置存在 `app_settings` / `app_appearance` 两个 prefs 里，
+     * 键名与本应用模型不同 —— 这里直接产出**本应用的字段名**，
+     * 由 Rust 侧落库（Rust 读 Android 的私有 XML 很脆）。
+     */
+    @Command
+    fun readLegacySettings(invoke: Invoke) {
+        val payload = JSObject()
+        try {
+            val settings = activity.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+            val appearance = activity.getSharedPreferences("app_appearance", Context.MODE_PRIVATE)
+
+            settings.getString("language", null)?.let { payload.put("language", it) }
+            settings.getBoolean("isSystemProxyEnabled", false).let {
+                payload.put("isSystemProxyEnabled", it)
+            }
+            appearance.getBoolean("darkMode", false).let { payload.put("darkMode", it) }
+            appearance.getString("accentColor", null)?.let { payload.put("accentColor", it) }
+            appearance.getBoolean("compactMode", false).let { payload.put("compactMode", it) }
+
+            invoke.resolve(payload)
+        } catch (error: Throwable) {
+            // 读不到就返回空对象：迁移是尽力而为，不该阻断启动
+            invoke.resolve(JSObject())
+        }
     }
 
     private fun launchService(configPath: String) {

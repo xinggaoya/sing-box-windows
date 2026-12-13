@@ -63,6 +63,13 @@ target
 # 本地调试临时产物（CI 日志下载等），不入库
 ci_logs.txt
 
+# Android 发布签名：密钥与口令都不入库（覆盖升级必须沿用旧安卓应用的 release.jks，
+# 由维护者本地放置；CI 用 secrets 注入）
+src-tauri/gen/android/keystore.properties
+src-tauri/gen/android/app/signing/
+*.jks
+*.keystore
+
 # Android 端的 libbox AAR（gomobile 预编译产物，约 300 MB，不入库）
 # 由 `pnpm android:libbox` 拉取；本地也可用 LIBBOX_AAR_PATH 指向现成产物。
 src-tauri/gen/android/app/libs/*.aar

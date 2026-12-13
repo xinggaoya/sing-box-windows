@@ -233,17 +233,31 @@ impl KernelRuntime for MobileKernelRuntime {
 
 /// 移动端启动期准备：注入工作目录（应用私有目录）。
 ///
-/// 桌面端用各平台自己的数据目录规则；安卓端必须用 `context.filesDir`，
-/// 否则会落到缓存目录，被系统清理后配置与数据库一起丢。
+/// ## 为什么用 `filesDir` 而不是 `app_data_dir()`
+///
+/// `app_data_dir()` 在 Android 上是 `filesDir/{identifier}`，比 `filesDir` 深一层。
+/// 旧安卓应用（同一个 `applicationId`）把数据直接放在 `filesDir/` 根下：
+///
+/// - `filesDir/singbox.json` —— sing-box 配置
+/// - `filesDir/subscriptions.json` —— 订阅列表
+///
+/// 工作目录取 `filesDir` 根，旧数据就**原地可见**，迁移只需要「读旧文件 → 写新存储」，
+/// 不需要在两个目录之间搬文件，也不会漏掉旧应用写的任何东西。
+/// 顺带与 libbox 的 `basePath`（Kotlin 侧也是 `context.filesDir`）保持同一棵树。
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     use tauri::Manager;
 
     match app.path().app_data_dir() {
         Ok(dir) => {
-            if crate::shared::utils::app_util::set_work_dir_override(dir.clone()) {
-                tracing::info!("移动端工作目录已注入: {}", dir.display());
+            // app_data_dir = filesDir/{identifier} → 取父目录即 filesDir
+            let work_dir = dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir);
+            if crate::shared::utils::app_util::set_work_dir_override(work_dir.clone()) {
+                tracing::info!("移动端工作目录已注入: {}", work_dir.display());
             } else {
-                tracing::warn!("移动端工作目录已被注入过，忽略本次设置: {}", dir.display());
+                tracing::warn!(
+                    "移动端工作目录已被注入过，忽略本次设置: {}",
+                    work_dir.display()
+                );
             }
         }
         Err(e) => {
@@ -306,4 +320,26 @@ pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, S
 #[tauri::command]
 pub async fn mobile_consume_reload_request(app: AppHandle) -> Result<bool, String> {
     Ok(consume_reload_request(&app))
+}
+
+/// 读取旧安卓应用的设置（SharedPreferences）。
+///
+/// Android 的私有 XML 格式只有 Kotlin 侧读得稳，因此由插件取出，
+/// 再交给 Rust 落库。
+pub fn read_legacy_settings(app: &AppHandle) -> Result<String, String> {
+    let handle = plugin_handle(app)?;
+    handle
+        .run_mobile_plugin::<String>("readLegacySettings", serde_json::json!({}))
+        .map_err(|e| format!("读取旧设置失败: {}", e))
+}
+
+/// 把旧设置导入本应用的数据库。
+#[tauri::command]
+pub async fn mobile_import_legacy_settings(app: AppHandle) -> Result<bool, String> {
+    let settings = read_legacy_settings(&app)?;
+    if settings.trim().is_empty() {
+        return Ok(false);
+    }
+    crate::mobile::legacy_migration::apply_legacy_settings(&app, &settings).await?;
+    Ok(true)
 }

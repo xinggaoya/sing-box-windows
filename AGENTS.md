@@ -77,6 +77,11 @@
 | 内核运行时能力抽象   | `src-tauri/src/shared/system/kernel_runtime.rs`   | `KernelRuntime` trait：桌面注入 `DesktopKernelRuntime`，安卓注入进程内 libbox 实现 |
 | 系统代理能力抽象     | `src-tauri/src/shared/system/os_proxy.rs`         | `OsProxyController` trait：桌面改注册表，安卓为空实现（VPN 接管全部流量） |
 | 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `gen/android/app/src/main/java/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
+| 旧安卓数据迁移       | `src-tauri/src/mobile/legacy_migration.rs` | 同一个 `applicationId` → 数据原地保留；迁移 `singbox.json` / `subscriptions.json` 与 SharedPreferences |
+| 平台能力开关（后端） | `src-tauri/src/shared/system/platform_info.rs` | 系统代理 / 提权 / 托盘 / 窗口按钮 / 下载内核 / 应用内更新的开关集合 |
+| 平台能力开关（前端） | `src/composables/usePlatformCapabilities.ts` | 模块级单例；前端只按开关显隐，不写平台分支 |
+| 移动端界面           | `src/components/layout/MobileTabBar.vue` + `src/views/HomeView.vue` | 底部 Tab 导航；首页主操作 = 连接/断开 VPN |
+| iOS 落点             | `docs/mobile-platform-extension.md` | 业务逻辑三层零改动可复用；平台壳需新增 `mobile/ios.rs` |
 | 原生 gRPC 传输       | `crates/singbox-api/src/transport/grpc_native.rs` | 移动端：h2 over unix socket（`command.sock`）；桌面端用 `grpc_web.rs` |
 | 内核版本管理         | `src-tauri/src/desktop/kernel_service/versioning.rs` | 默认最新版；指定版本下载前前端强制确认兼容风险 |
 | 订阅解析与模式切换   | `src-tauri/src/shared/subscription/` + `crates/singbox-core/src/subscription/` | 订阅编排在 shared，解析在共享核心 |

@@ -25,6 +25,11 @@
 #[cfg(target_os = "android")]
 pub mod android;
 
+// 迁移逻辑本身不依赖 Android API（只读文件 + 写数据库），
+// 因此**所有平台都编译**——这样它的单元测试能在桌面 CI 上跑到，
+// 不会因为「只在 Android target 编译」而变成没人执行的死代码。
+pub mod legacy_migration;
+
 /// 移动端内核命令通道的位置。
 ///
 /// libbox 的 `SetupOptions.commandServerListenPort = 0` 表示使用

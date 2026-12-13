@@ -229,6 +229,26 @@ pub fn run() {
 
                 tracing::info!("✅ 增强存储服务初始化成功");
 
+                // 移动端：从旧安卓应用迁移数据（同一个 applicationId，数据原地保留）。
+                // 必须在存储初始化之后——迁移要写数据库。
+                #[cfg(mobile)]
+                {
+                    let work_dir = std::path::PathBuf::from(
+                        crate::shared::utils::app_util::get_work_dir_sync(),
+                    );
+                    let outcome =
+                        crate::mobile::legacy_migration::migrate_legacy_data(&work_dir, &app_handle)
+                            .await;
+                    if outcome.migrated {
+                        tracing::info!(
+                            "旧数据迁移完成：配置={}，订阅={}，错误={:?}",
+                            outcome.config_migrated,
+                            outcome.subscriptions_migrated,
+                            outcome.errors
+                        );
+                    }
+                }
+
                 match crate::shared::system::startup_restore_service::prepare_startup_restore(
                     &app_handle,
                 )
@@ -452,6 +472,8 @@ pub fn run() {
             crate::mobile::android::mobile_kernel_status,
             #[cfg(not(desktop))]
             crate::mobile::android::mobile_consume_reload_request,
+            #[cfg(not(desktop))]
+            crate::mobile::android::mobile_import_legacy_settings,
             // Tray commands
             #[cfg(desktop)]
             crate::desktop::tray::commands::tray_sync_state,
