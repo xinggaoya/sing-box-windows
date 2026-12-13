@@ -365,13 +365,26 @@ Windows 平台扫描），与 D10「依赖按平台拆分」冲突。改造方�
 
 ### D8. 安卓沿用现有包名与签名，支持覆盖升级（默认选择）
 
-- Tauri 没有独立的 `applicationId` 配置，安卓包名就是顶层 `identifier`。因此 `tauri.android.conf.json` 把 `identifier` 覆盖为 `cn.moncn.sing_box_windows`，桌面保持 `cn.moncn.singbox`（若 `android init` 生成工程时没有读到覆盖值，直接改生成的 `app/build.gradle.kts` 里的 `applicationId`）。签名沿用 Kotlin 仓库的 `release.jks`。
+- 安卓包名通过 Gradle 的 `applicationId` 保持为 `cn.moncn.sing_box_windows`（桌面保持 `cn.moncn.singbox`）。Tauri 没有独立的 `applicationId` 配置项，而 `identifier` 又不允许下划线，因此改用「`identifier`/`namespace` 用 `cn.moncn.singbox` + `applicationId` 用旧包名」的方式——Android 允许两者不同。补丁由 `scripts/setup-android-project.mjs` 固化，`android init` 后重跑即可。签名沿用 Kotlin 仓库的 `release.jks`。
 - 安卓跟随桌面的版本线（共用 `tauri.conf.json` 里的 `version`），`versionCode` 用 Tauri 的默认公式（2.6.0 → 2,006,000），必须大于旧应用的最后一个值（当前 Kotlin 版本是 6）。`minSdkVersion` 设为 29，与旧应用一致。
 - **旧应用只检查安卓仓库的 `releases/latest`**，且只认已转正的版本。所以签名 APK 必须同步发布到安卓仓库的 Release（同一个 tag），资产名要带 ABI 段（如 `app-arm64-v8a-release-v2.6.0.apk`）——旧应用的更新器按 `-<abi>-` 匹配资产。这样老用户在旧应用里点更新，拿到的就是 Tauri 版。
 - 安卓仓库因此不归档：代码冻结，只保留为旧应用的更新渠道（README 标注已迁移）。
 - 首次启动时做一次性迁移：读取旧应用的 `subscriptions.json` 与 SharedPreferences，写入 SQLite。
 
 > ⚠️ 需要维护者知情：Kotlin 仓库把签名密钥文件和口令公开提交了。沿用这套签名等于接受「任何人都能签出可覆盖安装的包」。如不能接受，改为「新包名 + 新签名」，代价是老用户需卸载重装（设置通过导出/导入迁移）。
+
+**实现方式（Tauri 2.13 的硬约束）**：Tauri 的 `identifier` **不允许下划线**，
+而旧安卓应用的包名 `cn.moncn.sing_box_windows` 含下划线。Android 允许
+`namespace`（源码包名）与 `applicationId`（安装包名）不同，因此：
+
+| 项 | 取值 | 说明 |
+| --- | --- | --- |
+| `identifier` / `namespace` | `cn.moncn.singbox` | Tauri 要求；Kotlin 源码包路径跟随 |
+| `applicationId` | `cn.moncn.sing_box_windows` | **保持旧包名** → 覆盖升级 + 旧数据原地保留 |
+
+> 踩坑记录：最初把 identifier 直接设成旧包名，构建被 Tauri 的标识符校验拦下
+> （`must contain only alphanumeric characters, hyphens, and periods`）。
+
 
 ### D9. 内核与 libbox 的版本收敛到一处
 

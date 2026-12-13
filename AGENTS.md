@@ -18,6 +18,7 @@
 │   ├── singbox-core/    # 纯逻辑：模型 / TUN profile / 配置生成 / 订阅解析（禁 tauri、sqlx）
 │   └── singbox-api/     # gRPC 协议层：daemon 协议编解码 + 可替换传输层（GrpcTransport trait）
 ├── scripts/             # 内核下载 fetch-kernel、tauri wrapper、目标矩阵、i18n 校验、国家码生成
+│                       # + 安卓工程初始化 setup-android-project、libbox 构建 build-android-libbox
 │                       # + 门禁守护（tauri-commands 命令名基线 / ci-workspace CI 配置 / verify-core-tests 共享核心结果）
 ├── src-tauri/           # Rust 后端 + Tauri 打包
 │   └── src/
@@ -70,9 +71,13 @@
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
 | 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
-| 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive/health |
-| 内核存活判定         | `src-tauri/src/desktop/kernel_service/health.rs` | 唯一判定入口：端口 > 托管句柄 > 平台扫描 |
-| 内核安装态判定       | `src-tauri/src/desktop/kernel_service/installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
+| 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive（外置进程，桌面专属） |
+| 内核存活判定         | `src-tauri/src/shared/system/kernel_health.rs`   | 唯一判定入口：端口 > 托管句柄 > 平台扫描（两端共用） |
+| 内核安装态判定       | `src-tauri/src/shared/system/kernel_installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
+| 内核运行时能力抽象   | `src-tauri/src/shared/system/kernel_runtime.rs`   | `KernelRuntime` trait：桌面注入 `DesktopKernelRuntime`，安卓注入进程内 libbox 实现 |
+| 系统代理能力抽象     | `src-tauri/src/shared/system/os_proxy.rs`         | `OsProxyController` trait：桌面改注册表，安卓为空实现（VPN 接管全部流量） |
+| 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `gen/android/app/src/main/java/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
+| 原生 gRPC 传输       | `crates/singbox-api/src/transport/grpc_native.rs` | 移动端：h2 over unix socket（`command.sock`）；桌面端用 `grpc_web.rs` |
 | 内核版本管理         | `src-tauri/src/desktop/kernel_service/versioning.rs` | 默认最新版；指定版本下载前前端强制确认兼容风险 |
 | 订阅解析与模式切换   | `src-tauri/src/shared/subscription/` + `crates/singbox-core/src/subscription/` | 订阅编排在 shared，解析在共享核心 |
 | sing-box 配置生成    | `crates/singbox-core/src/config/config_generator.rs`   | 1.14 DNS（mDNS）与自定义规则注入 |
@@ -147,13 +152,22 @@ pnpm install            # 首次
 pnpm kernel:fetch       # 首次构建前必须；--all 为全平台（stable/oldstable/beta/testing 轨道）
 pnpm tauri dev
 
+# 安卓（Tauri 移动目标）
+pnpm android:setup      # 初始化 / 重建 Android 工程（固化 Gradle 补丁，init 可重复执行）
+pnpm android:libbox     # 从源码构建 libbox.aar（Linux/macOS 宿主；产物约 300 MB，不入库）
+pnpm android:build      # 构建 APK / AAB
+pnpm android:dev        # 连真机调试
+
 # 质量门禁（CI 跑的就是这些）
 pnpm lint
 pnpm type-check
 pnpm format:check
 pnpm test:i18n
 pnpm test
+pnpm test:scripts
 pnpm test:kernel-targets
+# 安卓侧编译门禁（需要 NDK 与 cargo-ndk）
+cargo ndk -t arm64-v8a check --manifest-path src-tauri/Cargo.toml --workspace
 pnpm test:scripts
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
