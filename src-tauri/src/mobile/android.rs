@@ -24,11 +24,20 @@ use crate::singbox_api::transport::grpc_native::{Endpoint, GrpcNativeTransport};
 /// 安卓插件名（Rust 与 Kotlin 两侧共用）。
 pub const PLUGIN_NAME: &str = "vpn";
 
-/// Kotlin 插件类的全限定名。
-pub const PLUGIN_CLASS: &str = "cn.moncn.singbox.vpn.VpnPlugin";
+/// Kotlin 插件所在的**包名**。
+///
+/// ⚠️ `register_android_plugin(name, class)` 内部会拼成
+/// `"{name 里的点换成斜杠}/{class}"` 再用 `Class.forName` 加载 ——
+/// 所以第一个参数必须是**包名**，不能是全限定类名。
+/// 传全类名会拼出 `...vpn.VpnPlugin.VpnPlugin`，App 启动即
+/// `ClassNotFoundException` 崩溃（模拟器实测）。
+pub const PLUGIN_PACKAGE: &str = "cn.moncn.singbox.vpn";
 
 /// Kotlin 插件类名（`register_android_plugin` 的第二个参数）。
 pub const PLUGIN_CLASS_NAME: &str = "VpnPlugin";
+
+/// 全限定类名（仅用于日志/文档；**不要**传给 `register_android_plugin`）。
+pub const PLUGIN_CLASS_FULL: &str = concat!("cn.moncn.singbox.vpn", ".", "VpnPlugin");
 
 /// 普通插件调用的超时上限（`info` / `stop` / `consumeReloadRequest`）。
 ///
@@ -63,7 +72,9 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new(PLUGIN_NAME)
         .setup(|app, api| {
             // 注册安卓插件并保存句柄：Rust → Kotlin 的调用必须走这个句柄。
-            let handle = api.register_android_plugin(PLUGIN_CLASS, PLUGIN_CLASS_NAME)?;
+            //
+            // 第一个参数是**包名**：Tauri 内部会拼 `包名/类名` 再加载。
+            let handle = api.register_android_plugin(PLUGIN_PACKAGE, PLUGIN_CLASS_NAME)?;
             app.manage(Arc::new(handle));
             Ok(())
         })
@@ -287,24 +298,40 @@ impl KernelRuntime for MobileKernelRuntime {
 
 /// 移动端启动期准备：注入工作目录（应用私有目录）。
 ///
-/// ## 为什么用 `filesDir` 而不是 `app_data_dir()`
+/// ## 为什么工作目录必须是 `filesDir`
 ///
-/// `app_data_dir()` 在 Android 上是 `filesDir/{identifier}`，比 `filesDir` 深一层。
-/// 旧安卓应用（同一个 `applicationId`）把数据直接放在 `filesDir/` 根下：
+/// 先澄清一个容易搞错的事实（实测于 Android 17 模拟器）：
+/// Tauri 的 `app_data_dir()` 在 Android 上是
+/// **`/data/user/0/<包名>`**（= `Context.getApplicationInfo().dataDir`），
+/// 不是 `filesDir`，也不是 `filesDir/{identifier}`。
+///
+/// 而 libbox 的 `basePath` 与旧安卓应用的数据目录都是
+/// `Context.getFilesDir()` = **`<dataDir>/files`**：
 ///
 /// - `filesDir/singbox.json` —— sing-box 配置
 /// - `filesDir/subscriptions.json` —— 订阅列表
 ///
-/// 工作目录取 `filesDir` 根，旧数据就**原地可见**，迁移只需要「读旧文件 → 写新存储」，
-/// 不需要在两个目录之间搬文件，也不会漏掉旧应用写的任何东西。
-/// 顺带与 libbox 的 `basePath`（Kotlin 侧也是 `context.filesDir`）保持同一棵树。
+/// 所以工作目录取 `<dataDir>/files`：
+///
+/// - 与 libbox 的 `basePath` 同一棵树；
+/// - 旧应用的数据原地可见，迁移只需「读旧文件 → 写新存储」；
+/// - 目录由系统创建、应用可写。
+///
+/// ⚠️ 曾经写成 `app_data_dir().parent()`，得到的是 `/data/user/0` ——
+/// 那是**所有应用共享的父目录**，不可写：
+/// 配置被写到 `/data/user/0/sing-box/config.json` → `Permission denied`，
+/// 内核永远启动不了（模拟器实测）。
 pub fn setup<R: Runtime>(app: &AppHandle<R>) {
     use tauri::Manager;
 
     match app.path().app_data_dir() {
         Ok(dir) => {
-            // app_data_dir = filesDir/{identifier} → 取父目录即 filesDir
-            let work_dir = dir.parent().map(|p| p.to_path_buf()).unwrap_or(dir);
+            // `app_data_dir()` = `<dataDir>`；`filesDir` = `<dataDir>/files`。
+            //
+            // 兜底：极少数环境下 `files/` 可能不存在（理论上系统一定会建），
+            // 此时退回 `<dataDir>` —— 它至少是应用可写的。
+            let files_dir = dir.join("files");
+            let work_dir = if files_dir.is_dir() { files_dir } else { dir };
             if crate::shared::utils::app_util::set_work_dir_override(work_dir.clone()) {
                 tracing::info!("移动端工作目录已注入: {}", work_dir.display());
             } else {

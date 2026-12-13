@@ -295,6 +295,35 @@ test('白名单里的守卫条件仍然存在', () => {
   }
 })
 
+test('Android 插件注册的是包名 + 类名，且能对应真实 Kotlin 源码', () => {
+  // 回归：`register_android_plugin(name, class)` 内部拼
+  // `"{name 里的点换成斜杠}/{class}"`，所以第一个参数必须是**包名**。
+  // 曾传全限定类名 → 拼成 `.../vpn/VpnPlugin/VpnPlugin` → 真机启动即
+  // `ClassNotFoundException`（模拟器实测）。
+  const androidSource = fs.readFileSync(path.join(SRC_TAURI, 'mobile/android.rs'), 'utf8')
+  assert.match(
+    androidSource,
+    /register_android_plugin\(\s*PLUGIN_PACKAGE\s*,\s*PLUGIN_CLASS_NAME\s*\)/,
+    '注册插件必须传 (PLUGIN_PACKAGE, PLUGIN_CLASS_NAME)',
+  )
+
+  const pkg = androidSource.match(/PLUGIN_PACKAGE: &str = "([^"]+)"/)?.[1]
+  const cls = androidSource.match(/PLUGIN_CLASS_NAME: &str = "([^"]+)"/)?.[1]
+  assert.ok(pkg && cls, '必须能从 android.rs 解析出插件包名与类名')
+
+  const kotlinFile = path.join(
+    REPO_ROOT,
+    'src-tauri',
+    'mobile/kotlin',
+    pkg.replace(/\./g, path.sep),
+    `${cls}.kt`,
+  )
+  assert.ok(
+    fs.existsSync(kotlinFile),
+    `插件注册路径必须对应真实 Kotlin 源码：${path.relative(REPO_ROOT, kotlinFile)}`,
+  )
+})
+
 test('stripComments 不会吞掉非注释代码', () => {
   // 自检：字符串里带 `//` 时，其后的真实代码必须原样保留。
   //
