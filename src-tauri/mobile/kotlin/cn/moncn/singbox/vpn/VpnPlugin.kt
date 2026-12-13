@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.ActivityCallback
@@ -134,6 +136,17 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
      * 用新配置重载内核（不重建 TUN）。
      *
      * 由 Rust 侧在「订阅更新 / 设置变更 / 内核请求重载」时调用。
+     *
+     * ## 为什么不能用 `future.get()`
+     *
+     * Tauri 的安卓插件命令是在 **Android 主线程**上同步执行的
+     * （`PluginHandle.invoke` 用反射直调，整条链不切线程）。
+     * 在这里 `future.get(30s)` 会直接堵住主线程：输入无响应（ANR 阈值 5s）、
+     * WebView 停止渲染。而且 `get` 超时**不会取消**已入队的任务 ——
+     * 前端收到「重载失败」，内核稍后却真的重载了，状态与事实相反。
+     *
+     * 这里改成回调式：提交到串行队列后立刻返回，结果在完成时回主线程 resolve。
+     * 超时只由 Rust 侧的唯一闸门负责。
      */
     @Command
     fun reload(invoke: Invoke) {
@@ -142,15 +155,22 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
         // 重载若与队列里的 stop / release / start 并发，会拿到已释放的
         // native 句柄（Kotlin 层的 runCatching 拦不住 native 崩溃）。
         try {
-            val future = SingBoxEngine.submitAsync {
+            SingBoxEngine.submitAsync {
                 SingBoxEngine.reload(args.config_json)
+            }.whenComplete { result, error ->
+                // Invoke 的结果要经 JNI 回传，统一回到主线程再处理
+                mainHandler.post {
+                    when {
+                        error != null -> invoke.reject(
+                            "重载内核失败：${error.message ?: error.javaClass.simpleName}"
+                        )
+                        result.isFailure -> invoke.reject(
+                            "重载内核失败：${result.exceptionOrNull()?.message}"
+                        )
+                        else -> invoke.resolve()
+                    }
+                }
             }
-            val result = future.get(RELOAD_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-            if (result.isFailure) {
-                invoke.reject("重载内核失败：${result.exceptionOrNull()?.message}")
-                return
-            }
-            invoke.resolve()
         } catch (error: Throwable) {
             invoke.reject("重载内核失败：${error.message ?: error.javaClass.simpleName}")
         }
@@ -230,8 +250,6 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     /** 等待 VPN 授权期间暂存的配置路径 */
     private var pendingConfigPath: String? = null
 
-    companion object {
-        /** 重载内核的等待上限（秒）——内核重载含规则集加载，可能偏慢 */
-        private const val RELOAD_TIMEOUT_SECONDS = 30L
-    }
+    /** 插件回调统一回主线程（Tauri 的 Invoke 结果经 JNI 回传） */
+    private val mainHandler = Handler(Looper.getMainLooper())
 }

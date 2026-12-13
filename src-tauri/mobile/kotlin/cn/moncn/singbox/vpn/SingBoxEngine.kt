@@ -37,6 +37,17 @@ object SingBoxEngine {
     private var callbacks: CoreServerCallbacks? = null
 
     /**
+     * 当前 CommandServer 绑定的平台桥接。
+     *
+     * `CommandServer` 在创建时就绑定了 `PlatformInterface`，没有运行时替换入口。
+     * 服务实例被系统重建后，新实例的桥接对象是**另一个对象**，继续复用旧
+     * CommandServer 会让 `openTun` 回调到已销毁的旧 Service（establish 失败）。
+     * 因此复用前必须比对身份，不同就重建。
+     */
+    @Volatile
+    private var boundPlatform: PlatformInterface? = null
+
+    /**
      * 命令服务是否已被彻底关闭（`close()` 之后不可再用）。
      *
      * `close()` 之后的 native 句柄再用会崩，而 Kotlin 层的异常捕获拦不住。
@@ -182,6 +193,13 @@ object SingBoxEngine {
         this.callbacks = callbacks
         var instance: CommandServer? = null
         return try {
+            // 平台桥接换了（服务实例被系统重建）→ 旧 CommandServer 绑的是
+            // 已销毁的 Service，openTun 会打到旧实例上。必须重建。
+            if (server != null && boundPlatform !== platform) {
+                Log.w(TAG, "platform bridge changed, recreating command server")
+                release()
+            }
+
             // 先用内核自身的校验器检查配置，把精确的解码错误直接抛给用户，
             // 而不是等到服务启动失败后只看到一句模糊的提示。
             runCatching { Libbox.checkConfig(configJson) }
@@ -208,10 +226,12 @@ object SingBoxEngine {
                     coreRunning = true
                     return CoreStartResult(ok = true)
                 } catch (error: Exception) {
-                    // 复用分支失败时必须把老的 CommandServer 也关掉：
-                    // 否则 native 句柄泄漏（catch 里只关局部 instance，
-                    // 而此分支下它是 null），且 server 引用被置空后无从回收。
-                    Log.e(TAG, "reload on existing command server failed", error)
+                    // 复用失败：可能是内核实例已崩（native 句柄失效）、
+                    // 配置不兼容，或者服务实例更替后桥接过期。
+                    //
+                    // 直接失败会让用户卡在「必须手动断开再连接」——
+                    // 这里彻底关掉旧句柄，**继续往下重建一次**再试。
+                    Log.e(TAG, "reload on existing command server failed, recreating", error)
                     runCatching { existing.closeService() }
                         .onFailure { Log.w(TAG, "close service failed", it) }
                     runCatching { existing.close() }
@@ -219,11 +239,7 @@ object SingBoxEngine {
                     server = null
                     serverClosed = true
                     coreRunning = false
-                    this.callbacks = null
-                    return CoreStartResult(
-                        ok = false,
-                        error = error.message ?: "core start failed"
-                    )
+                    boundPlatform = null
                 }
             }
 
@@ -234,6 +250,7 @@ object SingBoxEngine {
             // 启动内核
             instance.startOrReloadService(configJson, OverrideOptions())
             server = instance
+            boundPlatform = platform
             coreRunning = true
             CoreStartResult(ok = true)
         } catch (error: Exception) {
@@ -272,6 +289,7 @@ object SingBoxEngine {
         coreRunning = false
         callbacks = null
         serverClosed = true
+        boundPlatform = null
         if (instance == null) return
         runCatching { instance.closeService() }
             .onFailure { Log.w(TAG, "close service failed", it) }
@@ -287,6 +305,11 @@ object SingBoxEngine {
         val instance = server
         if (instance == null || serverClosed) {
             // 命令服务已被释放 → 不能拿已关闭的 native 句柄去重载（会崩）
+            return Result.failure(IllegalStateException("内核未运行"))
+        }
+        // 内核实例已经停了（用户在排队期间断开）→ 不能把内核重新拉起来。
+        // 否则用户刚点的「断开」会被一个排在队列后面的 reload 静默撤销。
+        if (!coreRunning) {
             return Result.failure(IllegalStateException("内核未运行"))
         }
         return runCatching { instance.startOrReloadService(configJson, OverrideOptions()) }

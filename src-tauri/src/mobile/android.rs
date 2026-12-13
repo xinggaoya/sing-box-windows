@@ -30,15 +30,29 @@ pub const PLUGIN_CLASS: &str = "cn.moncn.singbox.vpn.VpnPlugin";
 /// Kotlin 插件类名（`register_android_plugin` 的第二个参数）。
 pub const PLUGIN_CLASS_NAME: &str = "VpnPlugin";
 
-/// 插件调用的超时上限。
+/// 普通插件调用的超时上限（`info` / `stop` / `consumeReloadRequest`）。
 ///
 /// Tauri 的 `run_mobile_plugin` 内部是**无超时**的阻塞等待
 /// （`std::sync::mpsc::recv()`）——Kotlin 侧若卡在某个 native 调用上，
 /// 这里会永久挂住，并占住一个 tokio worker（两核设备上等于少一半吞吐）。
 /// 所以 Rust 侧必须自己兜一层超时。
-///
-/// 取值要**大于** Kotlin 侧的重载超时（30s），留出余量。
 const PLUGIN_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// `start` 的超时上限。
+///
+/// 首次连接会弹出**系统 VPN 授权对话框**，`invoke` 在用户点「确定」之前
+/// 不会返回。授权思考几十秒甚至几分钟都正常——用普通超时会出现
+/// 「前端报启动超时，用户随后授权、VPN 真的连上了」的状态错位。
+///
+/// 这个上限只防「对话框永远没人处理」的极端情况。
+const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// `reload` 的超时上限。
+///
+/// 重载会重新加载规则集（首次要下载），比普通命令慢得多。
+/// Kotlin 侧已经改成回调式（不再自己 `future.get`），这里是**唯一**的超时闸门，
+/// 所以要给足余量。
+const RELOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 // 数据契约（VpnInfo / StartArgs / ReloadArgs / LegacySettings）定义在
 // `plugin_contract` 模块 —— 那里有把 Rust 与 Kotlin 字段名逐字比对的守护测试。
@@ -84,7 +98,7 @@ pub async fn info<R: Runtime>(app: &AppHandle<R>) -> Result<VpnInfo, String> {
 pub async fn start<R: Runtime>(app: &AppHandle<R>, config_path: &str) -> Result<(), String> {
     let handle = plugin_handle(app)?;
     match tokio::time::timeout(
-        PLUGIN_CALL_TIMEOUT,
+        START_TIMEOUT,
         handle.run_mobile_plugin_async::<serde_json::Value>(
             "start",
             StartArgs {
@@ -97,10 +111,7 @@ pub async fn start<R: Runtime>(app: &AppHandle<R>, config_path: &str) -> Result<
         Ok(result) => result
             .map(|_| ())
             .map_err(|e| format!("启动 VPN 失败: {}", e)),
-        Err(_) => Err(format!(
-            "启动 VPN 超时（{}s）",
-            PLUGIN_CALL_TIMEOUT.as_secs()
-        )),
+        Err(_) => Err(format!("启动 VPN 超时（{}s）", START_TIMEOUT.as_secs())),
     }
 }
 
@@ -130,7 +141,7 @@ pub async fn stop<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
 pub async fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result<(), String> {
     let handle = plugin_handle(app)?;
     match tokio::time::timeout(
-        PLUGIN_CALL_TIMEOUT,
+        RELOAD_TIMEOUT,
         handle.run_mobile_plugin_async::<serde_json::Value>(
             "reload",
             ReloadArgs {
@@ -143,10 +154,7 @@ pub async fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result
         Ok(result) => result
             .map(|_| ())
             .map_err(|e| format!("重载内核失败: {}", e)),
-        Err(_) => Err(format!(
-            "重载内核超时（{}s）",
-            PLUGIN_CALL_TIMEOUT.as_secs()
-        )),
+        Err(_) => Err(format!("重载内核超时（{}s）", RELOAD_TIMEOUT.as_secs())),
     }
 }
 
@@ -400,18 +408,31 @@ pub async fn mobile_reload_if_requested(app: AppHandle) -> Result<bool, String> 
 ///
 /// Android 的私有 XML 格式只有 Kotlin 侧读得稳，因此由插件取出，
 /// 再交给 Rust 落库。
-pub fn read_legacy_settings(app: &AppHandle) -> Result<LegacySettings, String> {
+pub async fn read_legacy_settings(app: &AppHandle) -> Result<LegacySettings, String> {
     let handle = plugin_handle(app)?;
     // 必须用结构体接收：Kotlin 侧 resolve 的是 JSON **对象**，
     // 用 `String` 接收会报 `invalid type: map, expected a string`。
-    handle
-        .run_mobile_plugin::<LegacySettings>("readLegacySettings", serde_json::json!({}))
-        .map_err(|e| format!("读取旧设置失败: {}", e))
+    //
+    // 用异步版 + 超时：同步版是**无超时**的阻塞等待，插件无响应时会永久
+    // 占住一个 tokio worker（启动链上因此卡死）。
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        handle
+            .run_mobile_plugin_async::<LegacySettings>("readLegacySettings", serde_json::json!({})),
+    )
+    .await
+    {
+        Ok(result) => result.map_err(|e| format!("读取旧设置失败: {}", e)),
+        Err(_) => Err(format!(
+            "读取旧设置超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 /// 把旧设置导入本应用的数据库。
 pub async fn mobile_import_legacy_settings(app: AppHandle) -> Result<bool, String> {
-    let settings = read_legacy_settings(&app)?;
+    let settings = read_legacy_settings(&app).await?;
     if settings.is_empty() {
         return Ok(false);
     }

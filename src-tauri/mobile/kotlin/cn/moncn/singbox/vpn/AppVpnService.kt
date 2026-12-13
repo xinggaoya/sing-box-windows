@@ -82,6 +82,19 @@ class AppVpnService : android.net.VpnService() {
         return super.onBind(intent)
     }
 
+    /**
+     * 用户在系统设置里撤销 VPN 授权（或另一个 VPN 应用接管）时由系统回调。
+     *
+     * 不处理的话：系统会拆掉 TUN，但 `VpnStateStore` 仍停在 CONNECTED、
+     * Rust 也报 `kernel_running=true` —— 前端一直显示「已连接」，
+     * 而设备流量已经不再经过代理。
+     */
+    override fun onRevoke() {
+        Log.w(TAG, "vpn revoked by system, stopping tunnel")
+        mainHandler.post { stopTunnel() }
+        super.onRevoke()
+    }
+
     override fun onCreate() {
         super.onCreate()
         LibboxBootstrap.initialize(this)
@@ -92,6 +105,16 @@ class AppVpnService : android.net.VpnService() {
     override fun onDestroy() {
         super.onDestroy()
         serviceScope.cancel()
+        // 兜底：服务销毁时 TUN 必须关闭。
+        //
+        // `stopTunnel` 已经会关，但「连接中 → 断开」时迟到的 openTun 可能在
+        // `stopTunnel` **之后**才把 vpnInterface 建起来（见 startTunnel 的回调），
+        // 那时 stopTunnel 的 `vpnInterface?.close()` 关的是 null。
+        // 这里再关一次，避免 ParcelFileDescriptor 泄漏、
+        // 以及「内核已停但设备流量仍被导进一条无人读取的 TUN」。
+        runCatching { vpnInterface?.close() }
+            .onFailure { Log.w(TAG, "close tun on destroy failed", it) }
+        vpnInterface = null
         // 兜底：服务被系统销毁时内核也必须关闭，否则下次无法重新启动 VPN。
         shutdownScope.launch {
             // 服务销毁 = 进程内不再需要内核，彻底释放命令服务。
@@ -107,29 +130,37 @@ class AppVpnService : android.net.VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // 进程被系统回收后，`START_STICKY` 会以 **null intent** 重启服务。
+        // 此时 `pendingConfigPath` 已经随进程消失，重建不了隧道——
+        // 若继续跑，服务是个空壳，而 VpnStateStore 仍是 CONNECTED、
+        // Rust 也报 kernel_running=true：状态与事实完全相反。
+        if (intent == null) {
+            Log.w(TAG, "service restarted without intent, stopping empty shell")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        when (intent.action) {
             ACTION_START -> {
                 pendingConfigPath = intent.getStringExtra(EXTRA_CONFIG_PATH)
                 startTunnel()
             }
             ACTION_STOP -> stopTunnel()
         }
-        return START_STICKY
+        // 不用 START_STICKY：没有 intent 就恢复不了隧道，让用户手动重连，
+        // 比留一个「显示已连接、实际不代理」的空壳诚实。
+        return START_NOT_STICKY
     }
 
     private fun startTunnel() {
-        // 守卫用「内核实例在跑」而不是「命令服务在」——断开后命令服务会保留复用，
-        // 用后者会导致内核已停却仍被判定为运行中，连接请求被静默丢弃。
-        if (vpnInterface != null || SingBoxEngine.isCoreRunning || isStarting.get()) {
-            return
-        }
-        if (!isStarting.compareAndSet(false, true)) {
-            return
-        }
-        // 本次启动的代次；回调时若已被取代就丢弃结果
-        val myGeneration = startGeneration.incrementAndGet()
-        VpnStateStore.update(VpnState.CONNECTING)
-        val notification = buildNotification("连接中")
+        // `onStartCommand` 是由 `startForegroundService` 拉起的：系统要求
+        // 5 秒内调用 `startForeground()`，否则抛
+        // `ForegroundServiceDidNotStartInTimeException` **直接杀进程**。
+        //
+        // 所以它必须排在所有守卫**之前**——守卫命中（重复点击连接、
+        // 已经在连接中）时提前 return，恰恰是最容易漏掉它的路径。
+        val notification = buildNotification(
+            if (VpnStateStore.state == VpnState.CONNECTED) "已连接" else "连接中"
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 NOTIFICATION_ID,
@@ -139,6 +170,27 @@ class AppVpnService : android.net.VpnService() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
+
+        // 守卫用「内核实例在跑」而不是「命令服务在」——断开后命令服务会保留复用，
+        // 用后者会导致内核已停却仍被判定为运行中，连接请求被静默丢弃。
+        //
+        // 但服务实例被系统重建时，`isCoreRunning` 反映的是**旧实例**的内核：
+        // 旧 TUN 已随旧服务销毁，内核却还在跑。此时必须继续往下走，
+        // 让 `SingBoxEngine.start` 用新实例的平台桥接重建。
+        val coreBelongsToOlderInstance = SingBoxEngine.currentEpoch() != serviceEpoch
+        if (
+            vpnInterface != null ||
+            (SingBoxEngine.isCoreRunning && !coreBelongsToOlderInstance) ||
+            isStarting.get()
+        ) {
+            return
+        }
+        if (!isStarting.compareAndSet(false, true)) {
+            return
+        }
+        // 本次启动的代次；回调时若已被取代就丢弃结果
+        val myGeneration = startGeneration.incrementAndGet()
+        VpnStateStore.update(VpnState.CONNECTING)
 
         // 首次启动可能伴随规则下载，放到后台避免阻塞 UI。
         // 启停都排进内核的串行生命周期队列：用户「断开后立刻连接」时，
@@ -176,6 +228,17 @@ class AppVpnService : android.net.VpnService() {
                 // 2. 服务代次——服务实例被重建过，本次启动同样作废。
                 if (myGeneration != startGeneration.get()) {
                     Log.w(TAG, "连接完成时本次启动已被取代，丢弃过期的 CONNECTED 状态")
+                    // 只丢弃状态是不够的：这次启动已经真的把内核和 TUN 建起来了
+                    // （openTun 在阻塞的 start 里执行），而 stopTunnel 当时看到的
+                    // vpnInterface 还是 null。
+                    //
+                    // 若用户是「连接中 → 断开」且之后没有新的启动（state=IDLE），
+                    // 必须回滚；否则 TUN fd 泄漏，设备流量被导进一条无人读取的隧道。
+                    // 若 state 是 CONNECTING/CONNECTED，说明已有更新的启动接管，
+                    // 由它自己收敛（openTun 会先关掉旧 fd）。
+                    if (VpnStateStore.state == VpnState.IDLE) {
+                        rollbackStaleStart()
+                    }
                     return@post
                 }
                 if (serviceEpoch != SingBoxEngine.currentEpoch()) {
@@ -186,6 +249,25 @@ class AppVpnService : android.net.VpnService() {
                 notifyStatus("已连接")
             }
         }
+    }
+
+    /**
+     * 回滚一次「迟到的启动」：把已经建起来的 TUN 与内核关掉。
+     *
+     * 只在用户已经断开且没有新的启动接管时调用（见 startTunnel 的回调）。
+     */
+    private fun rollbackStaleStart() {
+        runCatching { vpnInterface?.close() }
+            .onFailure { Log.w(TAG, "close stale tun failed", it) }
+        vpnInterface = null
+        preparedConfig = null
+        SingBoxEngine.markStopped()
+        // 排进串行队列：此刻可能还有一个 start 正在跑，必须让它先结束
+        SingBoxEngine.submit {
+            runCatching { SingBoxEngine.stop() }
+                .onFailure { Log.w(TAG, "stop stale core failed", it) }
+        }
+        VpnStateStore.update(VpnState.IDLE)
     }
 
     private fun stopTunnel(resetState: Boolean = true) {
@@ -271,6 +353,12 @@ class AppVpnService : android.net.VpnService() {
     }
 
     fun openTunForCore(options: TunOptions): Int {
+        // 「连接中 → 立刻断开」时，迟到的启动仍会回调到这里。
+        // 状态是 IDLE 说明用户已经断开，此时建立 TUN 会留下一条
+        // 「内核马上要被关掉、却已经建好的隧道」，fd 无人回收。
+        if (VpnStateStore.state == VpnState.IDLE) {
+            error("vpn 已断开，拒绝建立 TUN")
+        }
         vpnInterface?.close()
         vpnInterface = null
 
