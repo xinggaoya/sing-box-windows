@@ -227,6 +227,9 @@ pnpm tauri build:linux:rpm
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
+- ⚠️ **Android 的两个路径事实（都踩过坑）**：
+  1. `Api::register_android_plugin(name, class)` 的第一个参数是**包名**，Tauri 内部会拼 `"{name 里的点换成斜杠}/{class}"` 再 `Class.forName`。传全限定类名会得到 `...VpnPlugin/VpnPlugin`，App 启动即 `ClassNotFoundException`。
+  2. `app_data_dir()` 在 Android 上是 **`<dataDir>`（`/data/user/0/<包名>`）**，不是 `filesDir`，也不是 `filesDir/{identifier}`；`filesDir` 是 `<dataDir>/files`，且由系统**惰性创建**（第一次 `Context.getFilesDir()` 才建）。首次启动时直接拿 `<dataDir>/files` 可能还不存在，必须主动 `create_dir_all`，否则会回落到 `<dataDir>`，令 libbox 的 `basePath` 与配置目录分家、旧应用放在 `files/` 根下的数据在迁移时看不见。
 - ⚠️ **移动端的 TUN inbound 是平台事实，不是用户选项**：移动端没有系统代理，VPN 的唯一流量入口就是配置里的 `tun`。少了它，libbox 不会回调 `PlatformInterface.openTun`，`VpnService` 不会 `establish()`——界面显示「已连接」、内核也在跑，但流量完全不经过代理。由 `PlatformProfile::requires_tun()` → `ConfigIntent::with_platform()` 强制打开，并且 `apply_port_settings_only_with_intent` 会给**外来订阅配置**补一条（`ensure_tun_inbound`）；启动清洗（`config_service::normalize_mobile_config`）也会给历史配置补上。改配置生成时不要把它当成用户设置再「尊重」一次。
 - ⚠️ **Android 上 `Window::is_visible()` 恒为 false**：tao 的 Android 实现直接返回 false（只有一行 "ignored on Android" 的告警）。启动链里任何「窗口不可见 → 做点什么」的逻辑（本项目的「最小化到托盘 → `/blank`」）在移动端必须跳过，否则 App 启动即进入没有导航的空白页。
 - ⚠️ **Tauri 安卓插件命令在 Android 主线程上执行**：`PluginHandle.invoke` 是反射直调，整条链路不切线程。插件里任何阻塞等待（`future.get` / 同步 IO / 等 native 调用）都会卡住 UI（ANR 阈值 5 秒）。长时间操作一律用「提交到后台队列 + 完成时回主线程 resolve」。

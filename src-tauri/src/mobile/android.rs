@@ -328,10 +328,22 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
         Ok(dir) => {
             // `app_data_dir()` = `<dataDir>`；`filesDir` = `<dataDir>/files`。
             //
-            // 兜底：极少数环境下 `files/` 可能不存在（理论上系统一定会建），
-            // 此时退回 `<dataDir>` —— 它至少是应用可写的。
+            // ⚠️ 不能只判断 `is_dir()`：Android 的 `files/` 是**惰性创建**的
+            // （第一次调用 `Context.getFilesDir()` 时才建）。应用刚安装、
+            // 还没人碰过 filesDir 时它并不存在——实测新装后启动，
+            // `is_dir()` 为 false 会回落到 `<dataDir>`，于是：
+            // - 配置写到 `<dataDir>/sing-box/`（与 libbox 的 basePath 分家）；
+            // - **旧安卓应用放在 `files/` 根下的订阅/配置看不见，迁移静默漏掉**。
+            //
+            // 所以这里主动建一次（应用对 `<dataDir>` 有写权限），
+            // 建不出来才退回 `<dataDir>`。
             let files_dir = dir.join("files");
-            let work_dir = if files_dir.is_dir() { files_dir } else { dir };
+            let work_dir = if files_dir.is_dir() || std::fs::create_dir_all(&files_dir).is_ok() {
+                files_dir
+            } else {
+                tracing::warn!("无法创建 filesDir，回落到应用数据目录: {}", dir.display());
+                dir
+            };
             if crate::shared::utils::app_util::set_work_dir_override(work_dir.clone()) {
                 tracing::info!("移动端工作目录已注入: {}", work_dir.display());
             } else {
