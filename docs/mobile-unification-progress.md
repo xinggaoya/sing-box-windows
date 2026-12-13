@@ -649,3 +649,46 @@ pnpm tauri android build --target aarch64 x86_64
 | `pnpm test:scripts` | ✅ **40 passed** |
 | `pnpm test:i18n` | ✅ 573 keys |
 | `src/types/generated` | ✅ 内容零变化 |
+
+
+---
+
+## 第四轮：门禁缺口（自己发现，非评审提出）
+
+改完第三轮修复后跑 Android 构建，**直接编译失败**——插件调用异步化后漏了 await。
+
+根因是**门禁缺口**而非代码错误：移动端专属的 Rust 代码**只在 Android target
+下编译**，桌面 CI 跑 `--workspace` 时 `cfg(not(desktop))` 分支根本不参与编译。
+桌面测试全绿 → 漏掉了移动端专属的编译错误。
+
+修法：
+
+1. CI 增加「Rust check (Android target)」步骤
+   （`cargo ndk -t arm64-v8a check --workspace`，只 check 不出 APK）；
+2. 新增 2 条 CI 守护测试，确保这条步骤**存在**且**带 `--workspace`**
+   ——防止它被悄悄删掉或改成只查一个 crate；
+3. 补上漏掉的 await（`info` / `start` / `stop` / `consume_reload_request`
+   异步化后的所有调用点，含 `mobile::commands::native_transport` 门面）；
+4. AGENTS.md 的安卓门禁段标注「改任何 Rust 代码后都必须跑这条」。
+
+**教训**：移动端代码路径在桌面 CI 上是**零覆盖**的。之前三轮评审都没发现这一点，
+是因为评审代理也被禁止运行 `cargo ndk`（太慢）——但它本来就应该被 CI 覆盖，
+而不是靠评审代理手动跑。
+
+### 最终门禁（全部通过）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **431 passed / 0 failed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `cargo test -p singbox-core` | ✅ **184 passed**（含 4 组黄金样本守护） |
+| `cargo ndk -t arm64-v8a check` | ✅ **0 错误 0 警告** |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **253 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **42 passed** |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+| 命令集 | desktop **89**（整合前 88 + 显式登记 1）/ mobile **57** |
+| `shared/` 层 `crate::desktop::` 真实引用 | ✅ **0**（2 处均为约束说明的文档注释） |
+| release APK | ✅ 211 MB，双 ABI，已签名（与旧应用同密钥），`zipalign -P 16` 通过 |
