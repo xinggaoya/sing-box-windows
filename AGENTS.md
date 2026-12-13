@@ -26,7 +26,7 @@
 │       ├── desktop/         # 桌面专属层（kernel_service/tray/platform/process/system/utils）
 │       ├── mobile/          # 移动端层（commands 跨平台门面 / android 安卓实现 / legacy_migration 旧数据迁移）
 │       ├── constants/       # 应用常量
-│       ├── lib.rs           # 命令注册入口（桌面 89 个 / 移动端 55 个）
+│       ├── lib.rs           # 命令注册入口（桌面 89 个 / 移动端 57 个）
 │       └── main.rs          # 进程入口（逻辑薄）
 │   └── mobile/             # 安卓手写源码的事实来源（Kotlin + AndroidManifest）
 │                          # setup-android-project.mjs 把它注入 gen/android/（gen/ 是 Tauri 生成物，init 会重建）
@@ -83,7 +83,7 @@
 | 移动端命令门面       | `src-tauri/src/mobile/commands.rs` | 命令名与语义固定，平台实现按 `target_os` 分派；iOS 只需实现自己的分支 |
 | 跨语言数据契约       | `src-tauri/src/mobile/plugin_contract.rs` | Rust ↔ Kotlin 的字段名**逐字比对**的守护测试；字段名漂移在桌面 CI 上就能发现 |
 | 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `src-tauri/mobile/kotlin/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
-| 平台边界守护         | `scripts/mobile-platform-boundaries.test.mjs` | 共享层不得直接引用平台模块（否则 iOS target 编译不过）；`shared/` 不得引用 `crate::desktop::*` |
+| 平台边界守护         | `scripts/mobile-platform-boundaries.test.mjs` | 共享层不得直接引用平台模块（否则 iOS target 编译不过）；`shared/` 不得引用 `crate::desktop::*`；移动端可见范围内对桌面专属命令的调用点白名单 |
 | 旧安卓数据迁移       | `src-tauri/src/mobile/legacy_migration.rs` | 同一个 `applicationId` → 数据原地保留；迁移 `singbox.json` / `subscriptions.json` 与 SharedPreferences |
 | 平台能力开关（后端） | `src-tauri/src/shared/system/platform_info.rs` | 系统代理 / 提权 / 托盘 / 窗口按钮 / 下载内核 / 应用内更新的开关集合 |
 | 平台能力开关（前端） | `src/composables/usePlatformCapabilities.ts` | 模块级单例；前端只按开关显隐，不写平台分支 |
