@@ -395,13 +395,18 @@ CI 出包需要先确定密钥托管方式与发布节奏，
 
 ### 10.6 未做的验证
 
-- **真机验证**（安装 → 导入订阅 → 连接 VPN → 验证流量与状态页）——
-  当前环境无设备。这是唯一无法在本机闭环的验证项。
-  具体还需要在设备上确认：
-  1. `filesDir/command.sock` 的实际文件名（Rust 按这个名字连原生 gRPC；
-     若 libbox 生成的名字不同，移动端全部数据通道会连不上）；
-  2. 导入订阅 → 连接 → 访问站点，确认流量确实经过 TUN（而不只是状态显示已连接）；
-  3. 首次 VPN 授权弹窗 + 长时间等待的交互。
+- **模拟器验证已完成**（Android 17 / x86_64，无头 AVD + adb）：
+  安装 → 启动 → 授权 → 连接 → 状态 → 停止 全链路跑通，证据见
+  `docs/mobile-unification-progress.md` 的「第七轮」。
+  这一轮抓到并修了 3 个只在设备上暴露的 Critical：
+  插件类路径重复、`app_data_dir` 取错父目录、新装时 `files/` 尚未创建。
+  同时也确认了 `command.sock` 的实际路径就是 `filesDir/command.sock`
+  （`gRPC GetVersion OK -> 1.14.4`）。
+- **仍无法在本环境闭环的**：
+  1. 真实订阅 / 公网下的代理效果——模拟器到公网 ICMP 不通
+     （停掉 VPN 后同样 100% 丢包），只能确认「流量进入 tun0」；
+  2. 长时间稳定性与系统回收后的重连；
+  3. 旧应用真实数据（同一 `applicationId`）的原地迁移——需要旧版本数据样本。
 - **iOS target 的完整编译**——需要 macOS 的 Xcode 工具链
   （C 依赖 `ring` / `objc2` 在 Windows 上无法交叉编译）。
   替代方案是静态边界守护（`scripts/mobile-platform-boundaries.test.mjs`），
@@ -419,7 +424,7 @@ CI 出包需要先确定密钥托管方式与发布节奏，
 | Kotlin `:app:compileUniversalDebugKotlin` | ✅ BUILD SUCCESSFUL |
 | `pnpm lint` / `type-check` / `format` | ✅ |
 | `pnpm test` | ✅ **255 passed** / 22 files |
-| `pnpm test:scripts` | ✅ **44 passed** |
+| `pnpm test:scripts` | ✅ **45 passed** |
 | `pnpm test:i18n` | ✅ 573 keys |
 | `src/types/generated` | ✅ 内容零变化 |
 | 命令集 | desktop **89** / mobile **57** |

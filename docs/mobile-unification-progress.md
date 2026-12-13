@@ -834,3 +834,78 @@ pnpm tauri android build --target aarch64 x86_64
 | 签名 | `CN=SingBox Windows Android, OU=Mobile, O=Moncn`，SHA-256 `c5ff7448…847d4`（与旧键盘一致） |
 | native 库 | `lib/{arm64-v8a,x86_64}/{libapp_lib.so,libbox.so}` |
 | 16 KB 页对齐 | `zipalign -c -P 16` → Verification successful，四个 `.so` 均 OK |
+
+---
+
+## 第七轮：模拟器真机验证（Android 17 / x86_64）
+
+本机没有物理设备，但有 Android SDK 的 AVD（`Medium_Phone_API_37.0`，
+Android 17 / x86_64）。用无头模拟器 + `adb` 走完了「安装 → 启动 → 授权 →
+连接 → 停止」全链路。**这一轮发现的 3 个 Critical 全部是只在设备上才会暴露的**，
+CI 的桌面测试与安卓 target 编译都覆盖不到。
+
+### 发现并修复
+
+| 级别 | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| **Critical** | 安装后一打开就闪退 | `register_android_plugin(全限定类名, 类名)` → Tauri 拼成 `.../vpn/VpnPlugin/VpnPlugin` → `ClassNotFoundException` | 第一个参数改传**包名**；新增「拼接路径必须对应真实 Kotlin 源码 + 调用点必须传 PLUGIN_PACKAGE」守护 |
+| **Critical** | 配置写不进磁盘，内核起不来 | `app_data_dir()` 在 Android 上是 `<dataDir>`（`/data/user/0/<包名>`），代码取了 `parent()` = `/data/user/0`（不可写） | 改用 `<dataDir>/files` |
+| **Critical** | 新装后旧应用数据迁移会漏 | `files/` 由系统惰性创建，首次启动时不存在 → `is_dir()` 为 false → 回落到 `<dataDir>`，旧数据在 `files/` 根下看不见 | 主动 `create_dir_all`，建不出来才退回 |
+| Minor | 插件零日志，排查时无法区分「回调没触发 / 服务没起 / 服务退了」 | — | 补 `Log.i`：start / 授权结果 / launchService / onCreate / onStartCommand / 守卫命中 / openTun |
+
+### 验证证据（修复后）
+
+```
+移动端工作目录已注入: /data/user/0/cn.moncn.sing_box_windows/files
+VpnPlugin: start: config_path=.../files/sing-box/config.json
+VpnPlugin: start: VPN 权限未授予，弹出系统授权对话框
+VpnPlugin: onVpnPermissionResult: resultCode=-1        # RESULT_OK
+VpnPlugin: launchService: 拉起 AppVpnService
+AppVpnService: onCreate
+AppVpnService: onStartCommand: action=...ACTION_START, startId=1
+AppVpnService: openTunForCore: mtu=1500, state=CONNECTING
+[STATUS_V2_BUILD] gRPC GetVersion OK -> 1.14.4
+```
+
+设备侧状态：
+
+| 检查项 | 结果 |
+| --- | --- |
+| 进程 / Activity | 存活，`MainActivity` 前台，无 FATAL |
+| 界面 | 底部 6 项 Tab、无侧栏、**不是 `/blank`** |
+| VPN 网络 | `VpnNetworkProvider` 的 `tun0`，`172.19.0.1/30`，DNS `172.19.0.2` |
+| 前台服务 | `isForeground=true`，`foregroundId=2001` |
+| 内核 gRPC | `GetVersion OK -> 1.14.4`（原生 gRPC over `command.sock`） |
+| 流量 | `/proc/net/dev` 的 `tun0` 计数在 ping 后从 RX 4724 → 5204 增长 |
+| 停止 | `AppVpnService` 记录归零、`tun0` 消失、状态回到「已停止」 |
+| 覆盖升级 | release 签名 SHA-256 `c5ff7448…847d4`，与旧应用一致 |
+
+### 仍然无法验证
+
+- **模拟器到公网的 ICMP 不通**（停掉 VPN 后 `ping 8.8.8.8` 同样 100% 丢包，
+  属于 AVD 网络环境限制），因此「能打开网页」这类端到端代理效果
+  只能确认到「流量进入 tun0」这一层。
+- **订阅导入 → 选节点 → 代理生效**：需要真实订阅与公网，模拟器环境不具备。
+- **长时间稳定性 / 系统回收后重连**：需要长时间跑机。
+
+### 顺带观察（未改）
+
+- 首次启动时 `auto_manage` 会直接拉起 VPN 并弹授权框，与桌面端
+  「启动即管理内核」的语义一致，但对移动端用户而言偏主动。
+  是否改成「记住上次连接状态」属于产品决策，未擅自调整。
+- 前台服务类型用的是 `dataSync`（沿用旧应用）。Android 14+ 对
+  `dataSync` 有每日时长限制，VPN 更合适的类型是 `systemExempted`/`specialUse`，
+  但后者需要在清单里补 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` 并说明用途，
+  属于发布前需要产品确认的事项。
+
+### 最终产物（第七轮修复后重建，通用包）
+
+| 项 | 结果 |
+| --- | --- |
+| APK | `app-universal-release.apk`，211 MB |
+| AAB | `app-universal-release.aab`，74 MB |
+| 包名 | `cn.moncn.sing_box_windows` |
+| 签名 | SHA-256 `c5ff7448…847d4`（与旧应用一致，可覆盖升级） |
+| native 库 | 4 个（arm64-v8a / x86_64 × libapp_lib / libbox） |
+| 16 KB 页对齐 | `zipalign -c -P 16` → Verification successful |
+| 模拟器安装 | `install -r` 成功，启动无 FATAL，`gRPC GetVersion OK -> 1.14.4` |
