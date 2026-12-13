@@ -644,6 +644,11 @@ fn apply_inbounds_settings(config_obj: &mut Map<String, Value>, intent: &ConfigI
 /// 确保 `services` 数组存在且包含 1.14 gRPC api 服务（形状与 config_generator 注入的
 /// 保持一致），已有 api 服务时同步端口 / dashboard 开关。
 fn ensure_api_service(config_obj: &mut serde_json::Map<String, Value>, intent: &ConfigIntent) {
+    // 移动端（进程内 libbox）不写 api service——与生成路径保持一致。
+    // 否则「订阅更新写出的配置」与「全新生成的配置」会在 services 字段上分叉。
+    if !intent.write_api_service {
+        return;
+    }
     let mut api_service = json!({
         "type": "api",
         "listen": "127.0.0.1",

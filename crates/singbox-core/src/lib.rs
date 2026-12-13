@@ -6,6 +6,8 @@
 //! - [`tun_profile`]：TUN 适配器的参数归一化与 inbound 渲染。
 //! - [`config`]：sing-box 配置的**生成 / 补丁 / 校验前置**逻辑（不含内核进程调用）。
 //! - [`subscription`]：订阅内容解析（sing-box JSON / Clash YAML / URI 列表 / base64）。
+//! - [`platform`]：平台差异的参数化表达（[`platform::PlatformProfile`]），
+//!   供桌面 / 安卓 / 将来的 iOS 各自构造后注入共享层。
 //!
 //! ## 这个 crate 不装什么（硬约束）
 //!
@@ -17,5 +19,6 @@
 
 pub mod config;
 pub mod model;
+pub mod platform;
 pub mod subscription;
 pub mod tun_profile;

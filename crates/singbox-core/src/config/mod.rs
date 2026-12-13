@@ -20,3 +20,7 @@ pub mod paths;
 pub mod settings_patch;
 
 pub use paths::GenPaths;
+
+#[cfg(test)]
+#[path = "platform_profile.tests.rs"]
+mod platform_profile_tests;

@@ -37,6 +37,20 @@ pub fn generate_base_config(app_config: &AppConfig, paths: &GenPaths) -> Value {
     render_skeleton(&intent, paths)
 }
 
+/// 按平台 profile 生成配置。
+///
+/// 桌面端用 [`generate_base_config`]（等价于桌面 profile，输出逐字节相同）；
+/// 移动端用本函数传入自己的 [`PlatformProfile`]——进程内内核不写
+/// `services: [{ type: "api" }]`，其余语义与桌面完全一致。
+pub fn generate_base_config_with_profile(
+    app_config: &AppConfig,
+    paths: &GenPaths,
+    profile: &crate::platform::PlatformProfile,
+) -> Value {
+    let intent = ConfigIntent::from_app_config(app_config).with_platform(profile);
+    render_skeleton(&intent, paths)
+}
+
 /// 从配置意图渲染一份完整的 sing-box 配置骨架。
 ///
 /// 生成路径与补丁路径共用同一份配置语义（见 [`ConfigIntent`]），
@@ -230,18 +244,22 @@ fn render_skeleton(intent: &ConfigIntent, paths: &GenPaths) -> Value {
     // 监听地址固定本机，避免对外暴露控制端口。
     // dashboard.enabled 由 AppConfig.enable_web_dashboard 控制（默认 false，继续用本项目 Vue UI）。
     if let Some(root) = config.as_object_mut() {
-        let mut api_service = json!({
-            "type": "api",
-            "listen": "127.0.0.1",
-            "listen_port": intent.api_port,
-            "dashboard": { "enabled": intent.web_dashboard }
-        });
-        if intent.web_dashboard {
-            // 启用 dashboard 时同时提供 secret（用 listen_port 派生一个本地 secret）
-            // 防止 dashboard 在公网意外暴露时无鉴权
-            api_service["secret"] = json!(format!("{:x}", intent.api_port));
+        // 移动端（进程内 libbox）不写 api service：它自带 CommandServer，
+        // 多开一个 gRPC-Web 端口既没用又扩大攻击面。
+        if intent.write_api_service {
+            let mut api_service = json!({
+                "type": "api",
+                "listen": "127.0.0.1",
+                "listen_port": intent.api_port,
+                "dashboard": { "enabled": intent.web_dashboard }
+            });
+            if intent.web_dashboard {
+                // 启用 dashboard 时同时提供 secret（用 listen_port 派生一个本地 secret）
+                // 防止 dashboard 在公网意外暴露时无鉴权
+                api_service["secret"] = json!(format!("{:x}", intent.api_port));
+            }
+            root.insert("services".to_string(), json!([api_service]));
         }
-        root.insert("services".to_string(), json!([api_service]));
 
         // 1.14 新增：可选的 Tailscale endpoint（实验性，需要 Tailscale auth key）
         if let Some(tailscale) = intent.tailscale.as_ref() {

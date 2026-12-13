@@ -122,6 +122,12 @@ pub struct ConfigIntent {
     // ---- 1.14 gRPC API 服务 ----
     pub api_port: u16,
     pub web_dashboard: bool,
+    /// 是否写 `services: [{ type: "api" }]`。
+    ///
+    /// 桌面端为 true（外置内核靠它提供 gRPC-Web）；
+    /// 移动端为 false（进程内 libbox 自带 CommandServer，走 `command.sock`）。
+    /// 平台差异由 [`PlatformProfile`] 注入，不由代码判断 `target_os`。
+    pub write_api_service: bool,
 
     // ---- 出站 ----
     /// 非国内流量的默认出站（`manual` / `auto`）
@@ -220,6 +226,8 @@ impl ConfigIntent {
 
             api_port: app_config.api_port,
             web_dashboard: app_config.enable_web_dashboard,
+            // 默认按桌面语义（写 api service）；移动端由 `with_platform` 覆盖。
+            write_api_service: true,
 
             default_outbound: normalize_default_outbound(app_config),
             download_detour: normalize_download_detour(app_config),
@@ -272,5 +280,17 @@ fn normalize_fakeip_range(raw: &str, fallback: &str) -> String {
         fallback.to_string()
     } else {
         trimmed.to_string()
+    }
+}
+
+impl ConfigIntent {
+    /// 按平台 profile 注入平台特有的事实。
+    ///
+    /// 只覆盖**平台特有**的字段（当前是 `write_api_service`）；
+    /// 用户可配的项（DNS、测速地址、分组）仍由 `AppConfig` 决定——
+    /// 两处都写会出现「改一处忘另一处」的真相分裂。
+    pub fn with_platform(mut self, profile: &crate::platform::PlatformProfile) -> Self {
+        self.write_api_service = profile.writes_api_service();
+        self
     }
 }
