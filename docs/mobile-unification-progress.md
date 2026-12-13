@@ -822,3 +822,15 @@ pnpm tauri android build --target aarch64 x86_64
    仓库文档一致这么写，但无法从 AAR 侧核对。装到设备后 `ls filesDir` 确认一次。
 2. 真实代理链路：导入订阅 → 连接 → 访问站点，确认流量确实经过 TUN。
 3. 首次 VPN 授权弹窗 + 长时间等待的交互（本轮只改了超时策略，未能在设备上验证）。
+
+### 产物复验（第六轮修复后重建）
+
+| 项 | 结果 |
+| --- | --- |
+| 构建 | `pnpm tauri android build --target aarch64 x86_64` ✅ |
+| APK | `app-universal-release.apk`（211 MB） |
+| AAB | `app-universal-release.aab`（74 MB） |
+| 包名 | `cn.moncn.sing_box_windows`（可覆盖升级旧应用） |
+| 签名 | `CN=SingBox Windows Android, OU=Mobile, O=Moncn`，SHA-256 `c5ff7448…847d4`（与旧键盘一致） |
+| native 库 | `lib/{arm64-v8a,x86_64}/{libapp_lib.so,libbox.so}` |
+| 16 KB 页对齐 | `zipalign -c -P 16` → Verification successful，四个 `.so` 均 OK |
