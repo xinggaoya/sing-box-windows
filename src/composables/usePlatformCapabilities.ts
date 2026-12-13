@@ -75,7 +75,10 @@ const FALLBACK: PlatformCapabilities = {
  * 用模块级 ref 让所有调用方共享同一份结果与同一次请求。
  */
 const capabilities = ref<PlatformCapabilities>({ ...FALLBACK })
+/** 探测**结束**（成功或失败都算）——用于「别再重复请求」。 */
 const loaded = ref(false)
+/** 探测**成功**——能力开关是后端给的真实值，而不是兜底值。 */
+const probed = ref(false)
 let pending: Promise<void> | null = null
 
 /** 载入平台能力（并发调用只发一次请求） */
@@ -87,6 +90,7 @@ async function loadPlatformCapabilities(): Promise<void> {
     try {
       const result = await systemService.getPlatformCapabilities()
       capabilities.value = { ...FALLBACK, ...result }
+      probed.value = true
     } catch {
       capabilities.value = { ...FALLBACK }
     } finally {
@@ -110,13 +114,17 @@ export function usePlatformCapabilities() {
     capabilities,
     loaded,
     /**
-     * 平台能力是否已成功探测。
+     * 平台能力是否已**成功**探测。
      *
-     * 探测失败时 `isMobile` 会是 `false`（兜底值）——此时**不能**据此渲染
-     * 桌面侧栏：移动端探测失败会渲染出一排点了没反应的桌面按钮。
-     * 调用方应据此「不渲染任何平台特定导航」。
+     * 探测失败时 `isMobile` 是兜底值（false），`supports_*` 也全是 false——
+     * 此时能力类 UI（系统代理卡片、TUN 卡片、更新板块）应当**隐藏**
+     * （不知道就不显示），但**导航**仍应按桌面端渲染：
+     * 否则桌面端在探测失败时会连侧栏都没有，用户无法在页面间导航。
+     *
+     * 探测失败实际只发生在「浏览器直连调试但桌面应用没启动」这类场景，
+     * 那时本来就该按桌面处理。
      */
-    capabilitiesLoaded: computed(() => loaded.value),
+    capabilitiesLoaded: computed(() => probed.value),
     isMobile: computed(() => capabilities.value.is_mobile),
     supportsInAppUpdate: computed(() => capabilities.value.supports_in_app_update),
     /** 能否检查更新（桌面端通用；移动端隐藏整个更新板块） */
@@ -134,5 +142,6 @@ export function usePlatformCapabilities() {
 export function __resetPlatformCapabilitiesForTest(): void {
   capabilities.value = { ...FALLBACK }
   loaded.value = false
+  probed.value = false
   pending = null
 }

@@ -23,6 +23,7 @@ const read = (relative: string) =>
 const layoutSource = read('./MainLayout.vue')
 const homeSource = read('../../views/HomeView.vue')
 const tabBarSource = read('./MobileTabBar.vue')
+const proxySource = read('../../views/ProxyView.vue')
 
 /**
  * 取某个标签起始处往后 `window` 个字符的片段。
@@ -46,14 +47,19 @@ describe('移动端布局接线', () => {
     expect(tabBar).toMatch(/v-if="[^"]*isMobile[^"]*"/)
   })
 
-  it('平台能力探测失败时不渲染任何平台特定导航', () => {
-    // 探测失败时 isMobile 是兜底值（false），据此渲染桌面侧栏会让移动端
-    // 出现一排点了没反应的桌面按钮。因此两种导航都要等探测成功。
+  it('导航按 isMobile 切换，不依赖能力探测是否成功', () => {
+    // 能力探测失败时 isMobile 是兜底值（false）→ 渲染桌面侧栏。
+    //
+    // 这是刻意的：探测失败实际只发生在「浏览器直连调试但桌面应用没启动」
+    // 这类场景，那时保持导航可用比切换到错误的导航更重要。
+    // 若这里加上 `capabilitiesLoaded &&`，桌面端探测失败时会连侧栏都没有，
+    // 用户无法在页面间导航 —— 那是更严重的功能不可达。
     const sidebar = near(layoutSource, '<AppSidebar')
-    expect(sidebar).toMatch(/v-if="[^"]*capabilitiesLoaded[^"]*"/)
+    expect(sidebar).toMatch(/v-if="[^"]*!isMobile[^"]*"/)
+    expect(sidebar).not.toMatch(/v-if="[^"]*capabilitiesLoaded[^"]*"/)
 
     const tabBar = near(layoutSource, '<MobileTabBar')
-    expect(tabBar).toMatch(/v-if="[^"]*capabilitiesLoaded[^"]*"/)
+    expect(tabBar).toMatch(/v-if="[^"]*isMobile[^"]*"/)
   })
 
   it('主布局加载平台能力', () => {
@@ -87,4 +93,14 @@ describe('移动端布局接线', () => {
     expect(homeSource).toContain('mobileService.startKernel()')
     expect(homeSource).toContain('mobileService.stopKernel()')
   })
+})
+
+it('出站与规则页在移动端有入口', () => {
+  // 底部 Tab 只放 6 个高频页面，出站 / 规则是低频页面 →
+  // 必须另有入口，否则移动端**功能不可达**。
+  // 它们本来就属于「代理」的子概念，所以从代理页进最自然。
+  expect(proxySource).toContain("router.push('/outbounds')")
+  expect(proxySource).toContain("router.push('/rules')")
+  expect(proxySource).toContain("t('nav.outbounds')")
+  expect(proxySource).toContain("t('nav.rules')")
 })

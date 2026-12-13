@@ -2,6 +2,24 @@
   <div class="page-shell proxy-page">
     <ToolbarBar>
       <template #filters>
+        <!--
+          出站 / 规则 的入口。
+          移动端的底部 Tab 只放 6 个高频页面，这两个低频页面没有入口 →
+          功能不可达。它们本来就属于「代理」的子概念，所以从代理页进最自然。
+          桌面端侧栏本来就有这两个页面，这里是同一入口的第二种呈现。
+        -->
+        <n-button size="small" secondary @click="router.push('/outbounds')">
+          <template #icon>
+            <n-icon><ShareOutline /></n-icon>
+          </template>
+          {{ t('nav.outbounds') }}
+        </n-button>
+        <n-button size="small" secondary @click="router.push('/rules')">
+          <template #icon>
+            <n-icon><ListOutline /></n-icon>
+          </template>
+          {{ t('nav.rules') }}
+        </n-button>
         <n-button size="small" secondary @click="refresh">
           <template #icon>
             <n-icon><RefreshOutline /></n-icon>
@@ -197,17 +215,22 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import {
   GlobeOutline,
+  ListOutline,
   RefreshOutline,
   SearchOutline,
+  ShareOutline,
   SpeedometerOutline,
   Star,
   StarOutline,
 } from '@vicons/ionicons5'
+import { useRouter } from 'vue-router'
 import { useProxyStore, type ProxyGroup } from '@/stores/kernel/ProxyStore'
 import { getDisplayNodeName, getNodeFlagUrl } from '@/composables/useNodeFlag'
 import { useI18n } from 'vue-i18n'
 import ToolbarBar from '@/components/common/ToolbarBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+
+const router = useRouter()
 
 defineOptions({
   name: 'ProxyView',
