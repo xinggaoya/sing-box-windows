@@ -426,3 +426,39 @@ test('其它 workflow 的 paths 过滤不得比 ci.yml 更窄', () => {
     assert.ok(ciPaths.length > 0 && otherPaths.length > 0, `${name} 的 paths 解析异常`)
   }
 })
+
+test('CI 必须检查 Android target 的编译', () => {
+  // 移动端专属的 Rust 代码**只在 Android target 下编译**——
+  // 桌面 CI 跑 --workspace 时 `cfg(not(desktop))` 分支根本不参与编译。
+  //
+  // 真实踩过：插件调用异步化后漏了 await，桌面测试全绿，
+  // Android 构建直接失败。这条门禁就是为了防住这类「只有移动端会炸」的改动。
+  const ci = readText(CI_FILE)
+
+  assert.ok(
+    /cargo\s+ndk[\s\S]{0,120}?check/.test(ci),
+    'ci.yml 应有 cargo ndk check 步骤（Android target 编译门禁）',
+  )
+  assert.ok(
+    /rustup\s+target\s+add\s+aarch64-linux-android/.test(ci),
+    'ci.yml 应安装 aarch64-linux-android target',
+  )
+})
+
+test('Android 编译门禁必须覆盖整个 workspace', () => {
+  const ci = readText(CI_FILE)
+  // 注意命令形如 `cargo ndk -t arm64-v8a check ...`——
+  // `ndk` 与 `check` 之间还有参数，不能用 `cargo\s+ndk\s+check` 匹配。
+  const ndkLines = collectRunCommands(ci).filter((command) =>
+    /cargo\s+ndk[^\n]*check/.test(command),
+  )
+  assert.ok(ndkLines.length >= 1, 'ci.yml 应至少有一条 cargo ndk check 命令')
+
+  for (const raw of ndkLines) {
+    const command = stripShellComment(raw)
+    assert.ok(
+      /--workspace(\s|$)/.test(command),
+      `cargo ndk check 必须带 --workspace，否则共享核心 crate 不会被检查：${command}`,
+    )
+  }
+})

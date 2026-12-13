@@ -33,7 +33,7 @@ pub(super) async fn make_handle_async(
         // 移动端：进程内 libbox 的命令通道（unix socket）+ 原生 gRPC。
         // 具体怎么拿到通道由 `mobile::commands` 按平台分派，
         // 这一层不需要知道当前是安卓还是 iOS。
-        let transport = crate::mobile::commands::native_transport(&app_handle)?;
+        let transport = crate::mobile::commands::native_transport(&app_handle).await?;
         ApiClientHandle::with_transport(config.clone(), transport).map_err(|e| e.to_string())?
     };
 

@@ -196,7 +196,7 @@ pub fn native_transport(info: &VpnInfo) -> Result<GrpcNativeTransport, String> {
 pub async fn start_event_relay(app: &AppHandle) -> Result<(), String> {
     use std::sync::Arc;
 
-    let info = info(app)?;
+    let info = info(app).await?;
     let transport = native_transport(&info)?;
     let config = crate::singbox_api::ApiClientConfig::localhost(0);
     let handle = crate::singbox_api::ApiClientHandle::with_transport(config, Arc::new(transport))
@@ -224,7 +224,7 @@ impl KernelRuntime for MobileKernelRuntime {
         // 克隆成 owned：future 不再借用入参，生命周期与 &self 解耦
         let app = app.clone();
         Box::pin(async move {
-            let info = info(&app).ok()?;
+            let info = info(&app).await.ok()?;
             // 进程内内核没有「端口探测」这回事：进程内服务的可达性由
             // Kotlin 侧汇报的状态 + gRPC 通道是否可用共同决定。
             let connected = info.state == "connected" && info.kernel_running;
@@ -259,7 +259,7 @@ impl KernelRuntime for MobileKernelRuntime {
         Box::pin(async move {
             // 语义与桌面端一致：内核没跑就启动，跑着就按新配置重载。
             // 桌面端是「拉起外置进程」，移动端是「进程内 libbox + VPN」。
-            let running = info(&app).map(|i| i.kernel_running).unwrap_or(false);
+            let running = info(&app).await.map(|i| i.kernel_running).unwrap_or(false);
 
             let result = if running {
                 // 内核已在跑：用新配置重载，不重建 TUN、不打断现有连接
@@ -322,7 +322,7 @@ pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
     let config_path = prepare_config(&app).await?;
 
     // 2) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
-    start(&app, &config_path.to_string_lossy())?;
+    start(&app, &config_path.to_string_lossy()).await?;
 
     // 3) 启动事件中继：状态 / 日志 / 连接 / 代理组 → Tauri event（与桌面端同一份实现）
     //    内核刚起来时 socket 可能还没就绪，失败只告警——前端的状态轮询会兜底。
@@ -361,12 +361,12 @@ async fn reload_kernel(app: &AppHandle) -> Result<(), String> {
 
 /// 移动端的「断开」命令。
 pub async fn mobile_stop_kernel(app: AppHandle) -> Result<(), String> {
-    stop(&app)
+    stop(&app).await
 }
 
 /// 移动端的内核运行状态（供前端展示）。
 pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, String> {
-    let info = info(&app)?;
+    let info = info(&app).await?;
     Ok(serde_json::json!({
         "state": info.state,
         "last_error": info.last_error,
@@ -384,7 +384,7 @@ pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, S
 ///
 /// 返回是否执行了重载。
 pub async fn mobile_reload_if_requested(app: AppHandle) -> Result<bool, String> {
-    if !consume_reload_request(&app) {
+    if !consume_reload_request(&app).await {
         return Ok(false);
     }
     match reload_kernel(&app).await {

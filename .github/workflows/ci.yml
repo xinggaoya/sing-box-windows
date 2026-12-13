@@ -121,6 +121,18 @@ jobs:
         # 不单独跑就等于移动端的核心数据通道没有门禁。
         run: cargo test --manifest-path crates/singbox-api/Cargo.toml --features grpc-native
 
+      - name: Rust check (Android target)
+        # 移动端专属的 Rust 代码**只在 Android target 下编译**——
+        # 桌面 CI 跑 --workspace 时 `cfg(not(desktop))` 分支根本不参与编译，
+        # 写错了也没人发现（真实踩过：插件调用异步化后漏了 await，
+        # 桌面测试全绿，Android 构建直接失败）。
+        #
+        # 这里只做 check（不产出 APK），只要类型与借用检查通过即可。
+        run: |
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --locked
+          cargo ndk -t arm64-v8a check --manifest-path src-tauri/Cargo.toml --workspace
+
       - name: Verify shared-core tests actually ran
         # 结果层面的守护：不看 CI 配置怎么写，直接确认 singbox-core 的测试
         # 真的执行了、数量达标、且没有被 #[ignore] 掉。

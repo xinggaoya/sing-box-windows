@@ -109,12 +109,12 @@ pub(crate) fn unsupported_platform(action: &str) -> String {
 /// 共享层（事件中继、代理查询、订阅模式切换）通过这个函数拿传输，
 /// 因此**不需要**知道当前是哪个移动端平台。
 #[cfg(not(desktop))]
-pub fn native_transport(
+pub async fn native_transport(
     app: &tauri::AppHandle,
 ) -> Result<std::sync::Arc<dyn singbox_api::transport::GrpcTransport>, String> {
     #[cfg(target_os = "android")]
     {
-        let info = crate::mobile::android::info(app)?;
+        let info = crate::mobile::android::info(app).await?;
         let transport = crate::mobile::android::native_transport(&info)?;
         Ok(std::sync::Arc::new(transport))
     }

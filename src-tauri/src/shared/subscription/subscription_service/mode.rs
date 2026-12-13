@@ -128,7 +128,7 @@ async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, Str
     {
         // 移动端：进程内 libbox 的命令通道（unix socket）+ 原生 gRPC。
         // 按平台分派在 `mobile::commands` 里完成。
-        let transport = crate::mobile::commands::native_transport(app_handle)?;
+        let transport = crate::mobile::commands::native_transport(app_handle).await?;
         ApiClientHandle::with_transport(config, transport).map_err(|e| e.to_string())
     }
 }
