@@ -25,6 +25,7 @@ export interface PlatformCapabilities {
   arch: string
   is_mobile: boolean
   supports_in_app_update: boolean
+  supports_update_check: boolean
   supports_system_proxy: boolean
   supports_privilege_escalation: boolean
   supports_tray: boolean

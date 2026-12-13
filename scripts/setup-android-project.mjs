@@ -15,7 +15,7 @@
  */
 
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -30,7 +30,40 @@ const GRADLE_FILE = join(
   'build.gradle.kts',
 )
 
+const ANDROID_ROOT = join(REPO_ROOT, 'src-tauri', 'gen', 'android')
+const APP_ROOT = join(ANDROID_ROOT, 'app')
+const KOTLIN_SOURCE = join(REPO_ROOT, 'src-tauri', 'mobile', 'kotlin', 'cn', 'moncn', 'singbox')
+const KOTLIN_TARGET = join(APP_ROOT, 'src', 'main', 'java', 'cn', 'moncn', 'singbox')
+const MANIFEST_SOURCE = join(REPO_ROOT, 'src-tauri', 'mobile', 'AndroidManifest.xml')
+const MANIFEST_TARGET = join(APP_ROOT, 'src', 'main', 'AndroidManifest.xml')
+
 const log = (message) => console.log(`[android:setup] ${message}`)
+
+/**
+ * 把本仓库维护的 Kotlin 源码注入到 Tauri 生成的工程里。
+ *
+ * 源码**不放在 `gen/` 下**：`tauri android init` 会重建整个工程，
+ * 放在那里会被无声覆盖。这里的源码是本仓库的事实来源，
+ * `init` 之后重跑本脚本即可恢复。
+ */
+function syncKotlinSources() {
+  if (!existsSync(KOTLIN_SOURCE)) {
+    throw new Error(`Kotlin 源码目录不存在：${KOTLIN_SOURCE}`)
+  }
+  mkdirSync(KOTLIN_TARGET, { recursive: true })
+  cpSync(KOTLIN_SOURCE, KOTLIN_TARGET, { recursive: true, force: true })
+  log('Kotlin 源码已注入（MainActivity + vpn/ 共 14 个文件）')
+}
+
+/** 把本仓库维护的 AndroidManifest 注入到 Tauri 生成的工程里。 */
+function syncAndroidManifest() {
+  if (!existsSync(MANIFEST_SOURCE)) {
+    throw new Error(`AndroidManifest 源文件不存在：${MANIFEST_SOURCE}`)
+  }
+  mkdirSync(dirname(MANIFEST_TARGET), { recursive: true })
+  writeFileSync(MANIFEST_TARGET, readFileSync(MANIFEST_SOURCE, 'utf8'), 'utf8')
+  log('AndroidManifest 已注入（VPN 权限 + AppVpnService 声明）')
+}
 
 /** 幂等地把一段文本插入到锚点之后（锚点不存在则抛错）。 */
 function insertAfter(content, anchor, addition) {
@@ -179,6 +212,9 @@ function main() {
       env: process.env,
     })
   }
+
+  syncKotlinSources()
+  syncAndroidManifest()
 
   const original = readFileSync(GRADLE_FILE, 'utf8')
   const patched = [

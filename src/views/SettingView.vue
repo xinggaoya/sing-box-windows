@@ -78,7 +78,7 @@
             :update-progress="updateProgress"
             :update-message="updateMessage"
             :is-updating="isUpdating"
-            :show-update="supportsInAppUpdate"
+            :show-update="supportsUpdateCheck"
             :show-update-progress="showUpdateProgress"
             :update-channel-options="updateChannelOptions"
             :backup-exporting="backupExporting"
@@ -194,7 +194,7 @@ const { t } = useI18n()
 // 平台能力开关：移动端隐藏「下载 / 导入内核」tab、开机自启与托盘行为、应用内更新
 const {
   supportsTray,
-  supportsInAppUpdate,
+  supportsUpdateCheck,
   supportsKernelManagement,
   load: loadPlatformCapabilities,
 } = usePlatformCapabilities()

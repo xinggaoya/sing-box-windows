@@ -30,12 +30,11 @@ pub(super) async fn make_handle_async(
 
     #[cfg(not(desktop))]
     let handle = {
-        use std::sync::Arc;
-        // 移动端：向 Kotlin 侧问内核命令通道的位置，再走原生 gRPC 连上去。
-        let info = crate::mobile::android::info(&app_handle)?;
-        let transport = crate::mobile::android::native_transport(&info)?;
-        ApiClientHandle::with_transport(config.clone(), Arc::new(transport))
-            .map_err(|e| e.to_string())?
+        // 移动端：进程内 libbox 的命令通道（unix socket）+ 原生 gRPC。
+        // 具体怎么拿到通道由 `mobile::commands` 按平台分派，
+        // 这一层不需要知道当前是安卓还是 iOS。
+        let transport = crate::mobile::commands::native_transport(&app_handle)?;
+        ApiClientHandle::with_transport(config.clone(), transport).map_err(|e| e.to_string())?
     };
 
     Ok((handle, config))

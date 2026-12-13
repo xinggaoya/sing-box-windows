@@ -37,6 +37,16 @@ import app.tauri.plugin.Plugin
  * 没有反向消息通道。因此内核发起「重载配置」这类 Kotlin → Rust 的诉求，
  * 采用**标记 + Rust 轮询**：`[VpnConfigProvider]` 记录请求，Rust 在状态轮询
  * 时顺带消费。
+ *
+ * ## 字段命名契约（重要）
+ *
+ * Tauri 安卓侧用 Jackson 反序列化插件入参，**没有配置任何命名策略**
+ * （见 tauri 的 `PluginManager`：只关掉了 `FAIL_ON_UNKNOWN_PROPERTIES`）。
+ * 因此 JSON key 必须与 Kotlin 字段名**逐字一致**。
+ *
+ * 本工程统一使用 **snake_case**（与 Rust 侧的 serde 默认行为一致），
+ * Rust ↔ Kotlin 的字段名集合由
+ * `src-tauri/src/mobile/plugin_contract.rs` 的守护测试锁住。
  */
 @TauriPlugin
 class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
@@ -47,13 +57,13 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     @InvokeArg
     class StartArgs {
         /** Rust 侧生成的配置文件绝对路径 */
-        lateinit var configPath: String
+        lateinit var config_path: String
     }
 
     @InvokeArg
     class ReloadArgs {
         /** 新配置内容 */
-        lateinit var configJson: String
+        lateinit var config_json: String
     }
 
     /**
@@ -65,14 +75,16 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     @Command
     fun start(invoke: Invoke) {
         val args = invoke.parseArgs(StartArgs::class.java)
-        val prepareIntent = VpnService.prepare(activity)
+        // Activity 可能已经销毁（此时申请 VPN 权限会崩），优先用基类的存活判定
+        val host = presentingActivity(invoke) ?: activity
+        val prepareIntent = VpnService.prepare(host)
         if (prepareIntent != null) {
             // 需要用户授权：走 Activity 回调，授权结果回来后继续
-            pendingConfigPath = args.configPath
+            pendingConfigPath = args.config_path
             startActivityForResult(invoke, prepareIntent, "onVpnPermissionResult")
             return
         }
-        launchService(args.configPath)
+        launchService(args.config_path)
         invoke.resolve()
     }
 
@@ -93,16 +105,28 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
         }
     }
 
-    /** 关闭 VPN 与内核 */
+    /**
+     * 关闭 VPN 与内核。
+     *
+     * 停止失败**不能**当成成功：否则前端会显示「已断开」，
+     * 而隧道其实还在代理流量。因此只有「本来就没在跑」才算幂等成功。
+     */
     @Command
     fun stop(invoke: Invoke) {
         val intent = Intent(activity, AppVpnService::class.java).apply {
             action = AppVpnService.ACTION_STOP
         }
-        runCatching { activity.startService(intent) }
-            .onFailure {
-                // 服务未在运行时 startService 会抛 IllegalStateException，属正常情况
+        try {
+            activity.startService(intent)
+        } catch (error: Throwable) {
+            // 后台启动受限（Android 8+）且服务不在前台时会抛 IllegalStateException。
+            // 若本来就没在跑，按幂等成功处理；否则必须报错，不能让前端误判。
+            val state = VpnStateStore.state
+            if (state == VpnState.CONNECTED || state == VpnState.CONNECTING) {
+                invoke.reject("停止 VPN 失败：${error.message ?: error.javaClass.simpleName}")
+                return
             }
+        }
         invoke.resolve()
     }
 
@@ -114,7 +138,7 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     @Command
     fun reload(invoke: Invoke) {
         val args = invoke.parseArgs(ReloadArgs::class.java)
-        val result = SingBoxEngine.reload(args.configJson)
+        val result = SingBoxEngine.reload(args.config_json)
         if (result.isFailure) {
             invoke.reject("重载内核失败：${result.exceptionOrNull()?.message}")
             return
@@ -132,10 +156,12 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
         val filesDir = activity.filesDir.absolutePath
         val payload = JSObject()
             .put("state", VpnStateStore.state.name.lowercase())
-            .put("lastError", VpnStateStore.lastError)
-            .put("filesDir", filesDir)
-            .put("commandSocket", "$filesDir/command.sock")
-            .put("kernelRunning", SingBoxEngine.isRunning)
+            .put("last_error", VpnStateStore.lastError)
+            .put("files_dir", filesDir)
+            .put("command_socket", "$filesDir/command.sock")
+            // kernel_running 报的是「内核实例在跑」，不是「命令服务在」——
+            // 断开后命令服务会保留复用，若混用会导致 Rust 误判内核仍在运行。
+            .put("kernel_running", SingBoxEngine.isCoreRunning)
         invoke.resolve(payload)
     }
 
@@ -166,11 +192,11 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
 
             settings.getString("language", null)?.let { payload.put("language", it) }
             settings.getBoolean("isSystemProxyEnabled", false).let {
-                payload.put("isSystemProxyEnabled", it)
+                payload.put("is_system_proxy_enabled", it)
             }
-            appearance.getBoolean("darkMode", false).let { payload.put("darkMode", it) }
-            appearance.getString("accentColor", null)?.let { payload.put("accentColor", it) }
-            appearance.getBoolean("compactMode", false).let { payload.put("compactMode", it) }
+            appearance.getBoolean("darkMode", false).let { payload.put("dark_mode", it) }
+            appearance.getString("accentColor", null)?.let { payload.put("accent_color", it) }
+            appearance.getBoolean("compactMode", false).let { payload.put("compact_mode", it) }
 
             invoke.resolve(payload)
         } catch (error: Throwable) {

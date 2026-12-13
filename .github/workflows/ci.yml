@@ -115,6 +115,12 @@ jobs:
         # 必须带 --workspace：否则 singbox-core 的 171 个测试（含 3 个黄金样本守护）不会执行
         run: cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
+      - name: Rust test (native gRPC transport)
+        # 移动端走原生 gRPC（unix socket），这条链路的守护测试在
+        # `grpc-native` feature 后面，默认的 --workspace 跑不到它。
+        # 不单独跑就等于移动端的核心数据通道没有门禁。
+        run: cargo test --manifest-path crates/singbox-api/Cargo.toml --features grpc-native
+
       - name: Verify shared-core tests actually ran
         # 结果层面的守护：不看 CI 配置怎么写，直接确认 singbox-core 的测试
         # 真的执行了、数量达标、且没有被 #[ignore] 掉。

@@ -160,7 +160,7 @@ pnpm tauri dev
 # 安卓（Tauri 移动目标）
 pnpm android:setup      # 初始化 / 重建 Android 工程（固化 Gradle 补丁，init 可重复执行）
 pnpm android:libbox     # 从源码构建 libbox.aar（Linux/macOS 宿主；产物约 300 MB，不入库）
-pnpm android:build      # 构建 APK / AAB
+pnpm android:build      # 构建 APK / AAB（--target aarch64 x86_64，两个 ABI 都出 Rust 库）
 pnpm android:dev        # 连真机调试
 
 # 质量门禁（CI 跑的就是这些）

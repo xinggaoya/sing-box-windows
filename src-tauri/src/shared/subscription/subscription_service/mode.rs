@@ -126,10 +126,10 @@ async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, Str
     }
     #[cfg(not(desktop))]
     {
-        use std::sync::Arc;
-        let info = crate::mobile::android::info(app_handle)?;
-        let transport = crate::mobile::android::native_transport(&info)?;
-        ApiClientHandle::with_transport(config, Arc::new(transport)).map_err(|e| e.to_string())
+        // 移动端：进程内 libbox 的命令通道（unix socket）+ 原生 gRPC。
+        // 按平台分派在 `mobile::commands` 里完成。
+        let transport = crate::mobile::commands::native_transport(app_handle)?;
+        ApiClientHandle::with_transport(config, transport).map_err(|e| e.to_string())
     }
 }
 

@@ -34,8 +34,13 @@ pub struct PlatformInfo {
     pub arch: String,
     /// 是否为移动端
     pub is_mobile: bool,
-    /// 是否支持应用内更新（当前仅桌面 Windows）
+    /// 是否能**下载并安装**更新包（当前仅桌面 Windows 有安装器）
+    ///
+    /// 注意与 [supports_update_check] 区分：检查更新、拉取 Release Notes、
+    /// 打开发布页在所有桌面平台都可用，只有「下载安装」是 Windows 独有。
     pub supports_in_app_update: bool,
+    /// 是否能检查更新（桌面端通用；移动端由应用商店 / GitHub Releases 负责）
+    pub supports_update_check: bool,
     /// 是否支持系统代理开关（移动端由 VPN 接管全部流量，不需要）
     pub supports_system_proxy: bool,
     /// 是否需要提权（Windows 提权 / Unix sudo；移动端不需要）
@@ -57,6 +62,7 @@ pub fn current_platform_info() -> PlatformInfo {
     PlatformInfo {
         arch: system_arch().to_string(),
         supports_in_app_update: platform == "windows",
+        supports_update_check: !is_mobile,
         supports_system_proxy: !is_mobile,
         supports_privilege_escalation: !is_mobile,
         supports_tray: !is_mobile,
@@ -115,5 +121,6 @@ mod tests {
         assert_eq!(info.supports_kernel_management, !info.is_mobile);
         // 应用内更新当前只有 Windows 支持
         assert_eq!(info.supports_in_app_update, info.platform == "windows");
+        assert_eq!(info.supports_update_check, !info.is_mobile);
     }
 }

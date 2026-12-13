@@ -36,6 +36,7 @@ export interface PlatformCapabilities {
   is_mobile: boolean
   /** 是否支持应用内更新 */
   supports_in_app_update: boolean
+  supports_update_check: boolean
   /** 是否支持系统代理开关 */
   supports_system_proxy: boolean
   /** 是否支持提权 */
@@ -59,6 +60,7 @@ const FALLBACK: PlatformCapabilities = {
   arch: 'unknown',
   is_mobile: false,
   supports_in_app_update: false,
+  supports_update_check: false,
   supports_system_proxy: false,
   supports_privilege_escalation: false,
   supports_tray: false,
@@ -109,6 +111,8 @@ export function usePlatformCapabilities() {
     loaded,
     isMobile: computed(() => capabilities.value.is_mobile),
     supportsInAppUpdate: computed(() => capabilities.value.supports_in_app_update),
+    /** 能否检查更新（桌面端通用；移动端隐藏整个更新板块） */
+    supportsUpdateCheck: computed(() => capabilities.value.supports_update_check),
     supportsSystemProxy: computed(() => capabilities.value.supports_system_proxy),
     supportsPrivilegeEscalation: computed(() => capabilities.value.supports_privilege_escalation),
     supportsTray: computed(() => capabilities.value.supports_tray),

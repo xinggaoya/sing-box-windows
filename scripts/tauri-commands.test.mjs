@@ -34,7 +34,26 @@ test('注册的 Tauri 命令名与基线一致（桌面端）', () => {
   )
   const { desktop } = extractCommandNamesByPlatform(libRs)
   assert.deepEqual(desktop.slice().sort(), baseline.desktop)
-  assert.equal(baseline.desktop.length, 88)
+
+  // 「桌面端命令集不变」这条硬约束的精确表达：
+  // **整合前的 88 条一条不少、一条不多**，允许的差异只能是
+  // 基线里显式声明的新增条目。
+  //
+  // 这样「有人不小心加了一条命令」会被这条断言抓住，
+  // 而「有意新增」必须先写进基线文件——变更因此是可见的。
+  const added = desktop.slice().sort().filter((name) => !baseline.desktopBeforeIntegration.includes(name))
+  const removed = baseline.desktopBeforeIntegration.filter((name) => !desktop.includes(name))
+  assert.deepEqual(
+    removed,
+    [],
+    `整合前的桌面命令丢失了：${removed.join(', ')}`
+  )
+  assert.deepEqual(
+    added,
+    ['get_platform_capabilities'],
+    `桌面命令集出现了基线之外的新增命令：${added.join(', ')}`
+  )
+  assert.equal(baseline.desktopBeforeIntegration.length, 88)
 })
 
 test('注册的 Tauri 命令名与基线一致（移动端）', () => {

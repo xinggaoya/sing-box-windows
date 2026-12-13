@@ -70,7 +70,7 @@ class AppVpnService : android.net.VpnService() {
         // 兜底：服务被系统销毁时内核也必须关闭，否则下次无法重新启动 VPN。
         shutdownScope.launch {
             // 服务销毁 = 进程内不再需要内核，彻底释放命令服务
-            runCatching { SingBoxEngine.release() }
+            runCatching { SingBoxEngine.submit { SingBoxEngine.release() } }
         }
     }
 
@@ -86,7 +86,9 @@ class AppVpnService : android.net.VpnService() {
     }
 
     private fun startTunnel() {
-        if (vpnInterface != null || SingBoxEngine.isRunning || isStarting.get()) {
+        // 守卫用「内核实例在跑」而不是「命令服务在」——断开后命令服务会保留复用，
+        // 用后者会导致内核已停却仍被判定为运行中，连接请求被静默丢弃。
+        if (vpnInterface != null || SingBoxEngine.isCoreRunning || isStarting.get()) {
             return
         }
         if (!isStarting.compareAndSet(false, true)) {
@@ -105,7 +107,9 @@ class AppVpnService : android.net.VpnService() {
         }
 
         // 首次启动可能伴随规则下载，放到后台避免阻塞 UI。
-        serviceScope.launch {
+        // 启停都排进内核的串行生命周期队列：用户「断开后立刻连接」时，
+        // 关闭一定排在启动之前，不会把刚起来的内核又关掉。
+        SingBoxEngine.submit {
             val result = try {
                 // 配置由 Rust 侧生成并落盘（共享的配置生成逻辑只有一份），
                 // 这里只负责读文件并交给内核。
@@ -137,9 +141,12 @@ class AppVpnService : android.net.VpnService() {
 
     private fun stopTunnel(resetState: Boolean = true) {
         isStarting.set(false)
+        // 先同步把状态改成「内核已停」：真正的关闭是阻塞 native 调用，要排到后台，
+        // 但若状态不及时更新，用户紧接着点连接会被守卫挡下（点了没反应）。
+        SingBoxEngine.markStopped()
         // 关闭内核是阻塞 native 调用，必须离开主线程；
-        // 且使用 shutdownScope，避免被 onDestroy 的 serviceScope.cancel() 打断。
-        shutdownScope.launch {
+        // 且排进内核的串行队列，保证「断开→连接」的先后顺序。
+        SingBoxEngine.submit {
             // 命令通道由 Rust 侧自行管理（原生 gRPC），这里只需关掉内核实例
             runCatching { SingBoxEngine.stop() }
         }

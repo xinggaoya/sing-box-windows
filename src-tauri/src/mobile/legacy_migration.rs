@@ -32,6 +32,8 @@ use serde::Deserialize;
 use singbox_core::model::state_model::{LocaleConfig, Subscription};
 use tauri::AppHandle;
 
+use super::plugin_contract::LegacySettings;
+
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_get_subscriptions, db_get_theme_config,
     db_save_active_subscription_index, db_save_app_config_internal, db_save_locale_config,
@@ -132,10 +134,21 @@ pub async fn migrate_legacy_data(work_dir: &Path, app: &AppHandle) -> MigrationO
         Err(e) => outcome.errors.push(format!("迁移订阅列表失败: {}", e)),
     }
 
-    // 标记完成。即便有失败项也标记：部分成功后重跑可能造成重复数据，
-    // 失败项由用户在设置页手动重新导入。
-    if let Err(e) = mark_migrated(work_dir) {
-        tracing::warn!("写入迁移标记失败: {}", e);
+    // 只有**全部成功**才写标记。
+    //
+    // 失败项下次启动还会重试——`migrate_config` / `migrate_subscriptions`
+    // 都有「目标已存在就跳过」的保护，重跑是幂等的，不会产生重复数据。
+    // 若在这里无条件写标记，一次瞬时失败（数据库刚初始化、文件被占用）
+    // 就会让用户的订阅列表永久缺失。
+    if outcome.errors.is_empty() {
+        if let Err(e) = mark_migrated(work_dir) {
+            tracing::warn!("写入迁移标记失败: {}", e);
+        }
+    } else {
+        tracing::warn!(
+            "旧数据迁移存在失败项，本次不写迁移标记，下次启动重试: {:?}",
+            outcome.errors
+        );
     }
 
     outcome
@@ -203,9 +216,18 @@ async fn migrate_subscriptions(work_dir: &Path, app: &AppHandle) -> Result<bool,
         .filter(|s| !s.is_empty())
         .map(|s| s.to_string());
     if let Some(selected) = selected_id.as_ref() {
-        let index = subscriptions
+        // 首选按旧条目的 `id` 匹配 —— 旧应用的 `selectedId` 指的就是这个 id。
+        // 转换会丢弃旧 id，所以这里在建映射之后再转换。
+        let index = state
+            .items
             .iter()
-            .position(|s| s.url == *selected || s.name == *selected)
+            .position(|item| !item.id.is_empty() && item.id == *selected)
+            .or_else(|| {
+                // 兜底：早期版本可能把 url / name 写进了 selectedId
+                subscriptions
+                    .iter()
+                    .position(|s| s.url == *selected || s.name == *selected)
+            })
             .map(|i| i as i64);
         if index.is_some() {
             db_save_active_subscription_index(index, app.clone()).await?;
@@ -264,40 +286,38 @@ fn convert_subscriptions(items: &[LegacySubscription]) -> Vec<Subscription> {
 /// - `language` → 语言（`locale_config` 表）
 /// - `darkMode` / `accentColor` / `compactMode` → 外观（`theme_config` 表）
 /// - `isSystemProxyEnabled` → 应用配置的系统代理开关
-pub async fn apply_legacy_settings(app: &AppHandle, settings_json: &str) -> Result<(), String> {
-    if settings_json.trim().is_empty() {
+pub async fn apply_legacy_settings(app: &AppHandle, legacy: &LegacySettings) -> Result<(), String> {
+    if legacy.is_empty() {
         return Ok(());
     }
-    let legacy: serde_json::Value =
-        serde_json::from_str(settings_json).map_err(|e| format!("解析旧设置失败: {}", e))?;
 
     // 语言
-    if let Some(locale) = legacy.get("language").and_then(|v| v.as_str()) {
-        if !locale.is_empty() {
-            db_save_locale_config(
-                LocaleConfig {
-                    locale: locale.to_string(),
-                },
-                app.clone(),
-            )
-            .await?;
-        }
+    if let Some(locale) = legacy.language.as_ref().filter(|s| !s.is_empty()) {
+        db_save_locale_config(
+            LocaleConfig {
+                locale: locale.clone(),
+            },
+            app.clone(),
+        )
+        .await?;
     }
 
-    // 外观
-    let mut theme = db_get_theme_config(app.clone()).await.unwrap_or_default();
+    // 外观。
+    // 读失败必须直接报错——用默认值回写会把用户已有的
+    // 强调色 / 紧凑模式等设置整个抹掉。
+    let mut theme = db_get_theme_config(app.clone())
+        .await
+        .map_err(|e| format!("读取外观配置失败: {}", e))?;
     let mut touched = false;
-    if let Some(value) = legacy.get("darkMode").and_then(|v| v.as_bool()) {
+    if let Some(value) = legacy.dark_mode {
         theme.is_dark = value;
         touched = true;
     }
-    if let Some(value) = legacy.get("accentColor").and_then(|v| v.as_str()) {
-        if !value.is_empty() {
-            theme.accent_color = value.to_string();
-            touched = true;
-        }
+    if let Some(value) = legacy.accent_color.as_ref().filter(|s| !s.is_empty()) {
+        theme.accent_color = value.clone();
+        touched = true;
     }
-    if let Some(value) = legacy.get("compactMode").and_then(|v| v.as_bool()) {
+    if let Some(value) = legacy.compact_mode {
         theme.compact_mode = value;
         touched = true;
     }
@@ -305,9 +325,11 @@ pub async fn apply_legacy_settings(app: &AppHandle, settings_json: &str) -> Resu
         db_save_theme_config(theme, app.clone()).await?;
     }
 
-    // 系统代理开关
-    if let Some(value) = legacy.get("isSystemProxyEnabled").and_then(|v| v.as_bool()) {
-        let mut config = db_get_app_config(app.clone()).await.unwrap_or_default();
+    // 系统代理开关（安卓上不生效，仅为完整迁移）
+    if let Some(value) = legacy.is_system_proxy_enabled {
+        let mut config = db_get_app_config(app.clone())
+            .await
+            .map_err(|e| format!("读取应用配置失败: {}", e))?;
         config.system_proxy_enabled = value;
         db_save_app_config_internal(config, app).await?;
     }

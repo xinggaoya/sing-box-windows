@@ -289,3 +289,57 @@ async fn unix_socket_connect_works() {
 
     let _ = std::fs::remove_file(&path);
 }
+
+/// 构造一个 trailer 帧（`flag = 0x80`，payload 是 `key: value` 文本）。
+///
+/// 这是 gRPC-Web 的约定：状态码放在 body 里的 trailer 帧。
+/// 部分服务端（含某些代理层改写的实现）会用这种形式，
+/// 传输层必须同时认得 HTTP/2 trailing HEADERS 与 body 内 trailer 帧。
+fn trailer_frame(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(5 + payload.len());
+    out.push(0x80);
+    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// 服务端把 `grpc-status` 放在 body 内的 trailer 帧里（而不是 HTTP/2 trailer）。
+///
+/// 传输层必须能从 body 帧里解析出状态码。
+#[tokio::test]
+async fn unary_reads_status_from_body_trailer_frame() {
+    let (addr, _handle) = spawn_server(|_payload| {
+        let mut body = data_frame(b"hello".to_vec().as_slice());
+        body.extend(trailer_frame(b"grpc-status: 0\r\n"));
+        (body, Vec::new())
+    })
+    .await;
+
+    let transport = GrpcNativeTransport::tcp(&addr);
+    let result = transport
+        .unary("/test.Service/Method", b"ping".to_vec(), None)
+        .await;
+
+    assert!(result.is_ok(), "应能从 body 内的 trailer 帧解析状态码");
+    assert_eq!(result.unwrap(), b"hello".to_vec());
+}
+
+/// 服务端把 `grpc-status: 7` 放在 body 内的 trailer 帧里 → 必须报错。
+#[tokio::test]
+async fn unary_propagates_status_from_body_trailer_frame() {
+    let (addr, _handle) = spawn_server(|_payload| {
+        let mut body = data_frame(b"hello".to_vec().as_slice());
+        body.extend(trailer_frame(b"grpc-status: 7\r\ngrpc-message: denied\r\n"));
+        (body, Vec::new())
+    })
+    .await;
+
+    let transport = GrpcNativeTransport::tcp(&addr);
+    let result = transport
+        .unary("/test.Service/Method", b"ping".to_vec(), None)
+        .await;
+
+    let err = result.expect_err("非零 grpc-status 必须报错");
+    let text = format!("{:?}", err);
+    assert!(text.contains("7"), "错误信息应带上状态码，实际：{}", text);
+}

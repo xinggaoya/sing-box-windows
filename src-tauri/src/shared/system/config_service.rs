@@ -9,6 +9,7 @@ use singbox_core::config::common::{
 };
 use singbox_core::config::config_generator;
 use singbox_core::model::state_model::AppConfig;
+use singbox_core::platform::{Platform, PlatformProfile};
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -99,6 +100,45 @@ fn normalize_active_config_local_path(raw_path: Option<&str>) -> (PathBuf, bool)
     }
 }
 
+/// 当前运行平台的配置 profile。
+///
+/// 平台差异只在这里**一处**落地：移动端不写 `services: [api]`
+/// （安卓上 127.0.0.1 是跨应用共享的 loopback，写一个无鉴权的 gRPC 控制端口
+/// 等于把内核的切出站 / 改配置能力开放给设备上任意应用）。
+///
+/// 桌面端返回 [`PlatformProfile::desktop`]，配置输出与整合前**逐字节相同**。
+pub fn platform_profile() -> PlatformProfile {
+    platform_profile_for(current_platform())
+}
+
+/// 按平台取配置 profile。
+///
+/// 拆出这个纯函数是为了让「移动端不写 api service」这条契约
+/// 能在桌面 CI 上被测试到（桌面 CI 编译不出 Android target）。
+pub fn platform_profile_for(platform: Platform) -> PlatformProfile {
+    match platform {
+        Platform::Android => PlatformProfile::mobile(Platform::Android),
+        Platform::Ios => PlatformProfile::mobile(Platform::Ios),
+        Platform::Desktop => PlatformProfile::desktop(),
+    }
+}
+
+/// 当前编译目标的平台。
+fn current_platform() -> Platform {
+    #[cfg(target_os = "android")]
+    {
+        Platform::Android
+    }
+    #[cfg(target_os = "ios")]
+    {
+        Platform::Ios
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        Platform::Desktop
+    }
+}
+
 fn write_default_config(path: &Path, app_config: &AppConfig) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         if !parent.exists() {
@@ -107,7 +147,11 @@ fn write_default_config(path: &Path, app_config: &AppConfig) -> Result<(), Strin
     }
 
     // 不再依赖打包资源中的 template.json：这里直接生成一份通用配置骨架。
-    let config = config_generator::generate_base_config(app_config, &default_gen_paths());
+    let config = config_generator::generate_base_config_with_profile(
+        app_config,
+        &default_gen_paths(),
+        &platform_profile(),
+    );
     let content =
         serde_json::to_string_pretty(&config).map_err(|e| format!("序列化默认配置失败: {}", e))?;
     fs::write(path, content).map_err(|e| format!("写入默认配置失败: {}", e))?;
@@ -433,3 +477,39 @@ fn ensure_private_ip_rule(rules: &mut Vec<Value>) {
 #[cfg(test)]
 #[path = "config_service.tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod platform_profile_tests {
+    use super::*;
+    use singbox_core::config::config_intent::ConfigIntent;
+
+    #[test]
+    fn mobile_profile_does_not_write_api_service() {
+        // 安卓上 127.0.0.1 是跨应用共享的 loopback，
+        // 写一个无鉴权的 gRPC 控制端口等于把内核控制能力开放给设备上任意应用。
+        for platform in [Platform::Android, Platform::Ios] {
+            let profile = platform_profile_for(platform);
+            assert!(
+                !profile.writes_api_service(),
+                "移动端 profile 不应写 api service"
+            );
+
+            // 补丁路径同样不能写
+            let intent =
+                ConfigIntent::from_app_config(&AppConfig::default()).with_platform(&profile);
+            assert!(
+                !intent.write_api_service,
+                "移动端 intent 不应写 api service"
+            );
+        }
+    }
+
+    #[test]
+    fn desktop_profile_writes_api_service() {
+        let profile = platform_profile_for(Platform::Desktop);
+        assert!(profile.writes_api_service());
+
+        let intent = ConfigIntent::from_app_config(&AppConfig::default()).with_platform(&profile);
+        assert!(intent.write_api_service, "桌面端必须保留 api service");
+    }
+}

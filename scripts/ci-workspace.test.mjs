@@ -229,10 +229,18 @@ test('cargo 门禁必须作用于整个 workspace', () => {
   assert.ok(tests.length >= 1, 'ci.yml 应至少有一条 cargo test 命令')
   for (const raw of tests) {
     const command = stripShellComment(raw)
-    assert.ok(
-      /(^|\s)--workspace(\s|$|"|\)|'|")/.test(command),
-      `cargo test 必须带 --workspace，否则共享核心 crate 的测试（含黄金样本守护）不会跑：${command}`,
-    )
+    const isWorkspace = /(^|\s)--workspace(\s|$|"|\)|'|")/.test(command)
+    if (!isWorkspace) {
+      // 例外：针对**单个 crate** 且显式带 feature 的测试。
+      // 有些用例在默认 feature 下根本不编译（例如移动端专用的原生 gRPC 传输，
+      // 它的守护测试挂在 `grpc-native` feature 后面），必须单独跑一次。
+      // 约束是：必须显式声明 feature，否则等于悄悄缩小了测试范围。
+      assert.ok(
+        /(^|\s)--features\s+\S+/.test(command),
+        `cargo test 不带 --workspace 时必须显式指定 --features，否则测试范围被悄悄缩小：${command}`,
+      )
+      continue
+    }
     assertNoWeakening(command)
   }
 

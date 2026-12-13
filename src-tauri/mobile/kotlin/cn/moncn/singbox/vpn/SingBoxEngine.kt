@@ -36,7 +36,52 @@ object SingBoxEngine {
     @Volatile
     private var callbacks: CoreServerCallbacks? = null
 
-    val isRunning: Boolean get() = server != null
+    /**
+     * 内核实例（box）是否在跑。
+     *
+     * 与 [isServiceRunning]（命令服务是否在）**必须区分**：
+     * 断开连接时只关闭内核实例、保留命令服务以便下次复用，
+     * 若把两者混为一谈，Rust 侧会误判「内核还在跑」而走重载分支，
+     * 在没有 TUN 的情况下把内核拉起来。
+     */
+    @Volatile
+    private var coreRunning = false
+
+    /** 命令服务（gRPC daemon）是否还在 */
+    val isServiceRunning: Boolean get() = server != null
+
+    /** 内核实例是否在跑 */
+    val isCoreRunning: Boolean get() = coreRunning
+
+    /**
+     * 内核生命周期操作的**串行执行器**。
+     *
+     * 断开（关闭内核）与连接（启动内核）都可能是阻塞的 native 调用，
+     * 且必须**严格按调用顺序**执行：用户「断开后立刻连接」时，
+     * 若关闭排在启动之后，刚起来的内核会被立刻关掉，表现为「点了连接没反应」。
+     * 单线程执行器保证提交顺序 = 执行顺序。
+     */
+    private val lifecycle = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "singbox-lifecycle").apply { isDaemon = true }
+    }
+
+    /** 把一个内核生命周期操作排进串行队列 */
+    fun submit(action: () -> Unit) {
+        lifecycle.execute {
+            runCatching { action() }
+                .onFailure { Log.e(TAG, "lifecycle action failed", it) }
+        }
+    }
+
+    /**
+     * 断开时**同步**标记内核已停。
+     *
+     * 真正的关闭是阻塞 native 调用，放后台线程做；但「已断开」这个状态
+     * 必须立刻生效，否则用户紧接着点连接会被守卫挡下（静默失败）。
+     */
+    fun markStopped() {
+        coreRunning = false
+    }
 
     /**
      * 启动内核。
@@ -75,6 +120,7 @@ object SingBoxEngine {
             val existing = server
             if (existing != null) {
                 existing.startOrReloadService(configJson, OverrideOptions())
+                coreRunning = true
                 return CoreStartResult(ok = true)
             }
 
@@ -84,6 +130,7 @@ object SingBoxEngine {
             // 启动内核
             instance.startOrReloadService(configJson, OverrideOptions())
             server = instance
+            coreRunning = true
             CoreStartResult(ok = true)
         } catch (error: Exception) {
             Log.e(TAG, "core start failed", error)
@@ -93,6 +140,7 @@ object SingBoxEngine {
             runCatching { instance?.close() }
                 .onFailure { Log.w(TAG, "close command server failed", it) }
             server = null
+            coreRunning = false
             this.callbacks = null
             CoreStartResult(ok = false, error = error.message ?: "core start failed")
         }
@@ -105,6 +153,7 @@ object SingBoxEngine {
      * 彻底释放命令服务请使用 [release]。
      */
     fun stop() {
+        coreRunning = false
         val instance = server ?: return
         runCatching { instance.closeService() }
             .onFailure { Log.w(TAG, "close service failed", it) }
@@ -116,6 +165,7 @@ object SingBoxEngine {
     fun release() {
         val instance = server
         server = null
+        coreRunning = false
         callbacks = null
         if (instance == null) return
         runCatching { instance.closeService() }

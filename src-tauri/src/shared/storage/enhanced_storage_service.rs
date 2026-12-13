@@ -48,7 +48,9 @@ fn sync_settings_to_config_file(
 ) -> Result<(), String> {
     use crate::shared::system::gen_paths::default_gen_paths;
     use singbox_core::config::config_intent::ConfigIntent;
-    use singbox_core::config::settings_patch::{apply_intent_to_config, apply_port_settings_only};
+    use singbox_core::config::settings_patch::{
+        apply_intent_to_config, apply_port_settings_only_with_intent,
+    };
 
     // 读取现有配置
     let content =
@@ -58,13 +60,19 @@ fn sync_settings_to_config_file(
     let mut config: serde_json::Value =
         serde_json::from_str(&content).map_err(|e| format!("解析配置文件失败: {}", e))?;
 
-    // 应用全局设置
+    // 应用全局设置。
+    //
+    // 带上平台 profile：移动端不能写 `services: [api]`——
+    // 安卓上 127.0.0.1 是跨应用共享的 loopback，写一个无鉴权的
+    // gRPC 控制端口等于把内核的切出站 / 改配置能力开放给设备上任意应用。
+    let intent = ConfigIntent::from_app_config(app_config)
+        .with_platform(&crate::shared::system::config_service::platform_profile());
+
     match patch_mode {
         ConfigPatchMode::Full => {
-            let intent = ConfigIntent::from_app_config(app_config);
             apply_intent_to_config(&mut config, &intent, ownership, &default_gen_paths());
         }
-        ConfigPatchMode::PortsOnly => apply_port_settings_only(&mut config, app_config),
+        ConfigPatchMode::PortsOnly => apply_port_settings_only_with_intent(&mut config, &intent),
     }
 
     // 内容无变化时跳过写盘，避免重复同步设置时反复改写配置文件（mtime 变化）

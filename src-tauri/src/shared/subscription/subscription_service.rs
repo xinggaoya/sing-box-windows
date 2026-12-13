@@ -27,7 +27,7 @@ use serde::Serialize;
 use serde_json::Value;
 use singbox_core::config::config_generator;
 use singbox_core::config::ownership::{self, Ownership};
-use singbox_core::config::settings_patch::apply_port_settings_only;
+use singbox_core::config::settings_patch::apply_port_settings_only_with_intent;
 use singbox_core::model::state_model::AppConfig;
 use singbox_core::subscription::parser::{
     collect_unconvertible_clash_proxy_types, extract_nodes_from_subscription,
@@ -942,7 +942,10 @@ fn process_original_config(
     info!("处理原始订阅配置，仅调整端口");
 
     let mut config: Value = serde_json::from_str(content)?;
-    apply_port_settings_only(&mut config, app_config);
+    // 带上平台 profile：移动端不写 `services: [api]`（见 config_service::platform_profile）
+    let intent = singbox_core::config::config_intent::ConfigIntent::from_app_config(app_config)
+        .with_platform(&crate::shared::system::config_service::platform_profile());
+    apply_port_settings_only_with_intent(&mut config, &intent);
 
     info!("正在保存配置到: {:?}", target_path);
 

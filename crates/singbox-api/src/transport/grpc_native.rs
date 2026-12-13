@@ -219,6 +219,57 @@ impl GrpcNativeTransport {
     }
 
     /// 从 HTTP/2 trailing HEADERS 里取 gRPC 状态。
+    /// 发起一次 unary 调用并读完整个响应体。
+    ///
+    /// 独立成函数是为了让 `?` 运算符有明确的返回类型可推。
+    async fn unary_call(&self, method: &str, body: Vec<u8>) -> ApiResult<Vec<u8>> {
+        let mut stream = self.send(method, body).await?;
+        Self::read_unary_body(&mut stream).await
+    }
+
+    /// 读完整个 unary 响应体，解析 gRPC 帧并校验状态码。
+    ///
+    /// 单独成函数是为了让返回类型明确（async block 里的 `?` 需要知道
+    /// 结果类型，否则类型推断会失败）。
+    async fn read_unary_body(stream: &mut h2::RecvStream) -> ApiResult<Vec<u8>> {
+        let mut buffer: Vec<u8> = Vec::new();
+        let mut out: Vec<u8> = Vec::new();
+        while let Some(chunk) = stream.data().await {
+            let chunk = chunk.map_err(|e| ApiError::Transport(format!("读取响应失败: {}", e)))?;
+            buffer.extend_from_slice(&chunk);
+            // 逐帧拆解：data 帧拼进 out，trailer 帧记状态
+            let mut pos = 0usize;
+            while let Some((frame, next)) = crate::client::read_frame(&buffer, pos) {
+                match frame {
+                    crate::client::GrpcFrame::Data(payload) => out.extend_from_slice(payload),
+                    crate::client::GrpcFrame::Trailer(payload) => {
+                        if let Some((status, message)) = Self::status_from_frame_trailer(payload) {
+                            if status != 0 {
+                                return Err(ApiError::Grpc { status, message });
+                            }
+                        }
+                    }
+                }
+                pos = next;
+            }
+            buffer.drain(..pos);
+        }
+
+        // 标准 gRPC 的状态在 HTTP/2 trailing HEADERS 里
+        let trailers = stream
+            .trailers()
+            .await
+            .map_err(|e| ApiError::Transport(format!("读取 trailer 失败: {}", e)))?;
+        if let Some(trailers) = trailers {
+            let (status, message) = Self::status_from_trailers(&trailers);
+            if status != 0 {
+                return Err(ApiError::Grpc { status, message });
+            }
+        }
+
+        Ok(out)
+    }
+
     fn status_from_trailers(trailers: &HeaderMap) -> (i32, String) {
         let status = trailers
             .get("grpc-status")
@@ -262,53 +313,21 @@ impl GrpcTransport for GrpcNativeTransport {
         // method 转为 owned，避免 async block 的生命周期与入参借用纠缠
         let method = method.to_string();
         Box::pin(async move {
-            let call = self.send(&method, body);
-            let mut stream = match timeout {
-                Some(t) => tokio::time::timeout(t, call)
-                    .await
-                    .map_err(|_| ApiError::Transport(format!("{} 调用超时", method)))??,
-                None => call.await?,
-            };
-
-            let mut buffer: Vec<u8> = Vec::new();
-            let mut out: Vec<u8> = Vec::new();
-            while let Some(chunk) = stream.data().await {
-                let chunk =
-                    chunk.map_err(|e| ApiError::Transport(format!("读取响应失败: {}", e)))?;
-                buffer.extend_from_slice(&chunk);
-                // 逐帧拆解：data 帧拼进 out，trailer 帧记状态
-                let mut pos = 0usize;
-                while let Some((frame, next)) = crate::client::read_frame(&buffer, pos) {
-                    match frame {
-                        crate::client::GrpcFrame::Data(payload) => out.extend_from_slice(payload),
-                        crate::client::GrpcFrame::Trailer(payload) => {
-                            if let Some((status, message)) =
-                                Self::status_from_frame_trailer(payload)
-                            {
-                                if status != 0 {
-                                    return Err(ApiError::Grpc { status, message });
-                                }
-                            }
-                        }
-                    }
-                    pos = next;
+            // 超时必须覆盖**整个**请求（含 body 下载），不只是「拿到响应头」。
+            //
+            // 只给 `send` 加超时是不够的：内核发了响应头却迟迟不发 body（或 body
+            // 半截停住）时，调用方会永久挂起——事件中继任务与状态轮询一起卡死。
+            // 桌面端的 gRPC-Web 传输用 `reqwest` 的 `RequestBuilder::timeout`，
+            // 覆盖的是整个请求；这里必须等价。
+            match timeout {
+                Some(t) => {
+                    let call = self.unary_call(&method, body);
+                    tokio::time::timeout(t, call)
+                        .await
+                        .map_err(|_| ApiError::Transport(format!("{} 调用超时", method)))?
                 }
-                buffer.drain(..pos);
+                None => self.unary_call(&method, body).await,
             }
-
-            // 标准 gRPC 的状态在 HTTP/2 trailing HEADERS 里
-            let trailers = stream
-                .trailers()
-                .await
-                .map_err(|e| ApiError::Transport(format!("读取 trailer 失败: {}", e)))?;
-            if let Some(trailers) = trailers {
-                let (status, message) = Self::status_from_trailers(&trailers);
-                if status != 0 {
-                    return Err(ApiError::Grpc { status, message });
-                }
-            }
-
-            Ok(out)
         })
     }
 

@@ -247,6 +247,19 @@ pub fn run() {
                             outcome.errors
                         );
                     }
+
+                    // 旧应用的 SharedPreferences 设置（语言 / 深色模式 / 强调色 /
+                    // 紧凑模式）。这些存在 Android 的私有 XML 里，Rust 读不了，
+                    // 必须通过 Kotlin 插件读出来再落库。
+                    //
+                    // 放在迁移之后：文件迁移失败时至少设置还能迁过来。
+                    match crate::mobile::commands::mobile_import_legacy_settings(app_handle.clone())
+                        .await
+                    {
+                        Ok(true) => tracing::info!("旧设置迁移完成"),
+                        Ok(false) => tracing::info!("旧应用没有可迁移的设置"),
+                        Err(e) => tracing::warn!("旧设置迁移失败: {}", e),
+                    }
                 }
 
                 match crate::shared::system::startup_restore_service::prepare_startup_restore(
@@ -465,15 +478,15 @@ pub fn run() {
             crate::shared::proxy_service::route_rule_reader::get_route_rules,
             // 移动端内核控制（进程内 libbox；桌面端用上面的外置进程命令）
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_start_kernel,
+            crate::mobile::commands::mobile_start_kernel,
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_stop_kernel,
+            crate::mobile::commands::mobile_stop_kernel,
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_kernel_status,
+            crate::mobile::commands::mobile_kernel_status,
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_reload_if_requested,
+            crate::mobile::commands::mobile_reload_if_requested,
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_import_legacy_settings,
+            crate::mobile::commands::mobile_import_legacy_settings,
             // Tray commands
             #[cfg(desktop)]
             crate::desktop::tray::commands::tray_sync_state,

@@ -13,7 +13,6 @@
 
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::{AppHandle, Manager, Runtime};
 
@@ -31,39 +30,9 @@ pub const PLUGIN_CLASS: &str = "cn.moncn.singbox.vpn.VpnPlugin";
 /// Kotlin 插件类名（`register_android_plugin` 的第二个参数）。
 pub const PLUGIN_CLASS_NAME: &str = "VpnPlugin";
 
-/// Kotlin 侧汇报的运行信息。
-#[derive(Debug, Clone, Deserialize)]
-pub struct VpnInfo {
-    /// VPN 状态：`idle` / `connecting` / `connected` / `error`
-    #[serde(default)]
-    pub state: String,
-    /// 上一次错误信息
-    #[serde(default)]
-    pub last_error: Option<String>,
-    /// 应用私有文件目录（libbox 的 `basePath`）
-    #[serde(default)]
-    pub files_dir: String,
-    /// 内核命令 socket 路径
-    #[serde(default)]
-    pub command_socket: String,
-    /// 内核是否已启动
-    #[serde(default)]
-    pub kernel_running: bool,
-}
-
-/// 启动参数。
-#[derive(Debug, Clone, Serialize)]
-pub struct StartArgs {
-    /// Rust 侧生成的配置文件绝对路径
-    pub config_path: String,
-}
-
-/// 重载参数。
-#[derive(Debug, Clone, Serialize)]
-pub struct ReloadArgs {
-    /// 新的 sing-box 配置内容
-    pub config_json: String,
-}
+// 数据契约（VpnInfo / StartArgs / ReloadArgs / LegacySettings）定义在
+// `plugin_contract` 模块 —— 那里有把 Rust 与 Kotlin 字段名逐字比对的守护测试。
+pub use super::plugin_contract::{LegacySettings, ReloadArgs, StartArgs, VpnInfo};
 
 /// 注册安卓插件。
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
@@ -280,7 +249,6 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
 /// 桌面端对应的是 `kernel_start_enhanced`（外置进程），
 /// 两者的**配置生成逻辑完全共用**（`shared::system::config_service`），
 /// 差别只在最后一步「谁来启动内核」。
-#[tauri::command]
 pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
     // 1) 生成并落盘配置（共享逻辑，与桌面端同一条路径）
     let config_path = prepare_config(&app).await?;
@@ -324,13 +292,11 @@ async fn reload_kernel(app: &AppHandle) -> Result<(), String> {
 }
 
 /// 移动端的「断开」命令。
-#[tauri::command]
 pub async fn mobile_stop_kernel(app: AppHandle) -> Result<(), String> {
     stop(&app)
 }
 
 /// 移动端的内核运行状态（供前端展示）。
-#[tauri::command]
 pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, String> {
     let info = info(&app)?;
     Ok(serde_json::json!({
@@ -349,7 +315,6 @@ pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, S
 /// 由这里在轮询时消费并真正执行重载。
 ///
 /// 返回是否执行了重载。
-#[tauri::command]
 pub async fn mobile_reload_if_requested(app: AppHandle) -> Result<bool, String> {
     if !consume_reload_request(&app) {
         return Ok(false);
@@ -367,18 +332,19 @@ pub async fn mobile_reload_if_requested(app: AppHandle) -> Result<bool, String> 
 ///
 /// Android 的私有 XML 格式只有 Kotlin 侧读得稳，因此由插件取出，
 /// 再交给 Rust 落库。
-pub fn read_legacy_settings(app: &AppHandle) -> Result<String, String> {
+pub fn read_legacy_settings(app: &AppHandle) -> Result<LegacySettings, String> {
     let handle = plugin_handle(app)?;
+    // 必须用结构体接收：Kotlin 侧 resolve 的是 JSON **对象**，
+    // 用 `String` 接收会报 `invalid type: map, expected a string`。
     handle
-        .run_mobile_plugin::<String>("readLegacySettings", serde_json::json!({}))
+        .run_mobile_plugin::<LegacySettings>("readLegacySettings", serde_json::json!({}))
         .map_err(|e| format!("读取旧设置失败: {}", e))
 }
 
 /// 把旧设置导入本应用的数据库。
-#[tauri::command]
 pub async fn mobile_import_legacy_settings(app: AppHandle) -> Result<bool, String> {
     let settings = read_legacy_settings(&app)?;
-    if settings.trim().is_empty() {
+    if settings.is_empty() {
         return Ok(false);
     }
     crate::mobile::legacy_migration::apply_legacy_settings(&app, &settings).await?;

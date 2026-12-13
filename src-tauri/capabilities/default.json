@@ -18,6 +18,6 @@
     "core:window:allow-maximize",
     "core:window:allow-set-always-on-top",
     "core:window:allow-set-focus",
-    "core:window:allow-unminimize"
+    "core:window:allow-unmaximize"
   ]
 }
