@@ -7,7 +7,7 @@
 //! 设计要点：
 //! - **可降级**：内核二进制不存在时只打 warn、返回 `Ok(Skipped)`，不阻塞用户。
 //! - **可中断**：通过自实现的 50ms 轮询限制 5s，避免大配置卡住 UI 线程。
-//! - **跨平台**：Windows 下复用 `platform::configure_std_command` 避免弹黑窗。
+//! - **跨平台**：Windows 下复用 `utils::process_util::configure_std_command` 避免弹黑窗。
 //! - **错误信息友好化**：把 sing-box 英文报错翻译成用户能看的中文提示。
 //!
 //! 流程：
@@ -77,7 +77,7 @@ pub fn validate_singbox_config(config_path: &Path) -> Result<ValidationOutcome, 
 
     // Windows 下隐藏黑窗
     #[cfg(target_os = "windows")]
-    crate::desktop::platform::configure_std_command(&mut cmd);
+    crate::shared::utils::process_util::configure_std_command(&mut cmd);
 
     let output = match run_with_timeout(cmd, SINGBOX_CHECK_TIMEOUT) {
         Ok(output) => output,

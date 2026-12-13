@@ -482,5 +482,5 @@ impl KernelRuntimeConfig {
 }
 
 #[cfg(test)]
-#[path = "state.tests.rs"]
+#[path = "kernel_state.tests.rs"]
 mod tests;

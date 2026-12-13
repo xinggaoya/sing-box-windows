@@ -1,4 +1,4 @@
-use crate::desktop::inbound_writer::ProxyRuntimeState;
+use crate::shared::system::proxy_runtime::ProxyRuntimeState;
 use crate::shared::utils::app_util::get_work_dir_sync;
 use singbox_core::model::state_model::AppConfig;
 use singbox_core::tun_profile::TunProxyOptions;

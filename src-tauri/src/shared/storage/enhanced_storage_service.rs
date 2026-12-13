@@ -1,7 +1,7 @@
 use super::database::DatabaseService;
-use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules;
 use crate::shared::storage::error::{StorageError, StorageResult};
+use crate::shared::system::kernel_runtime::auto_manage_kernel;
 use singbox_core::config::ownership::{self, Ownership};
 use singbox_core::model::state_model::{
     AppConfig, LocaleConfig, StartupPreferences, Subscription, ThemeConfig, UpdateConfig,
@@ -46,7 +46,7 @@ fn sync_settings_to_config_file(
     patch_mode: ConfigPatchMode,
     ownership: &Ownership,
 ) -> Result<(), String> {
-    use crate::desktop::gen_paths::default_gen_paths;
+    use crate::shared::system::gen_paths::default_gen_paths;
     use singbox_core::config::config_intent::ConfigIntent;
     use singbox_core::config::settings_patch::{apply_intent_to_config, apply_port_settings_only};
 
@@ -191,7 +191,7 @@ pub(crate) async fn apply_runtime_config_update(
         }
     }
 
-    auto_manage_with_saved_config(app, force_restart, reason).await;
+    auto_manage_kernel(app, force_restart, reason).await;
 }
 
 /// 获取数据库服务的辅助函数（单例初始化）

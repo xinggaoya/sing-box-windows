@@ -1,7 +1,7 @@
 use crate::constants::paths;
-use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
+use crate::shared::system::kernel_runtime::auto_manage_kernel;
 use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use singbox_core::model::state_model::{
@@ -609,7 +609,7 @@ async fn apply_snapshot(
         .map_err(|e| format!("恢复激活订阅索引失败: {}", e))?;
 
     // 恢复后按最新配置尝试同步运行态（不会强制重启内核）。
-    auto_manage_with_saved_config(app, false, "backup-restore").await;
+    auto_manage_kernel(app, false, "backup-restore").await;
 
     Ok(warnings)
 }

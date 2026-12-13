@@ -2,7 +2,6 @@ use crate::constants::{common::messages, paths};
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::utils::http_client;
 use serde::Deserialize;
-use serde_json;
 use std::process::Command;
 use tauri::AppHandle;
 use tracing::{info, warn};
@@ -131,58 +130,6 @@ pub(super) async fn get_kernel_releases(
     Err("所有 API 源都获取版本列表失败".into())
 }
 
-fn normalize_version_str(raw: &str) -> String {
-    let mut cleaned = raw.trim();
-    if cleaned.starts_with("sing-box") {
-        cleaned = cleaned.trim_start_matches("sing-box").trim();
-    }
-    if cleaned.is_empty() {
-        return String::new();
-    }
-
-    if let Some(token) = cleaned.split_whitespace().find(|part| {
-        part.chars()
-            .all(|c| c.is_ascii_digit() || c == '.' || c == 'v')
-    }) {
-        return token.trim_start_matches('v').to_string();
-    }
-
-    cleaned.trim_start_matches('v').to_string()
-}
-
-pub(crate) fn extract_clean_version(output: &str) -> String {
-    let trimmed = output.trim();
-    if trimmed.is_empty() {
-        return String::new();
-    }
-
-    if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
-        if let Some(ver) = value.get("version").and_then(|v| v.as_str()) {
-            return normalize_version_str(ver);
-        }
-    }
-
-    if let Some(pos) = trimmed.find("version") {
-        let after_version = trimmed[pos + "version".len()..]
-            .trim_start_matches(|c: char| c == ':' || c.is_whitespace());
-
-        if let Some(token) = after_version.split_whitespace().next() {
-            if !token.is_empty() {
-                return normalize_version_str(token);
-            }
-        }
-    }
-
-    if let Some(token) = trimmed.split_whitespace().find(|part| {
-        part.chars()
-            .all(|c| c.is_ascii_digit() || c == '.' || c == 'v')
-    }) {
-        return normalize_version_str(token);
-    }
-
-    normalize_version_str(trimmed.split("Environment").next().unwrap_or(trimmed))
-}
-
 #[tauri::command]
 pub async fn check_kernel_version(app_handle: AppHandle) -> Result<String, String> {
     // 1) 文件不在时先尝试装内嵌内核 —— 这是「检查安装」按钮的**修复**语义：
@@ -195,9 +142,9 @@ pub async fn check_kernel_version(app_handle: AppHandle) -> Result<String, Strin
     // 2) 统一走安装态探测：文件在不在、版本读不读得到、历史上装过没有。
     //    与 `get_kernel_installation` 共用同一套判定，避免「两处结论互相矛盾」。
     let installation =
-        crate::desktop::kernel_service::installation::probe_installation(&app_handle).await;
+        crate::shared::system::kernel_installation::probe_installation(&app_handle).await;
 
-    use crate::desktop::kernel_service::installation::InstallState;
+    use crate::shared::system::kernel_installation::InstallState;
     match installation.state {
         InstallState::Installed => Ok(installation.version.unwrap_or_default()),
         // 文件在但跑不起来：把 stderr 带出去（多半是被安全软件拦截或文件损坏）

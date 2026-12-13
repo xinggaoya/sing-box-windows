@@ -23,10 +23,10 @@
 //!   仅在启动、下载完成后、以及用户手动点「检查安装」时调用。
 
 use crate::constants::{common::messages, paths};
-use crate::desktop::kernel_service::versioning::extract_clean_version;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
+use crate::shared::system::kernel_version::extract_clean_version;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use tauri::AppHandle;
@@ -238,5 +238,5 @@ pub async fn get_kernel_installation(app_handle: AppHandle) -> Result<KernelInst
 }
 
 #[cfg(test)]
-#[path = "installation.tests.rs"]
+#[path = "kernel_installation.tests.rs"]
 mod tests;

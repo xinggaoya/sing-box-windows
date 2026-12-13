@@ -1,6 +1,6 @@
 use crate::constants::paths;
-use crate::desktop::gen_paths::default_gen_paths;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules_to;
+use crate::shared::system::gen_paths::default_gen_paths;
 use serde_json::json;
 use serde_json::Map;
 use serde_json::Value;

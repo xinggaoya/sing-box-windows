@@ -1,7 +1,7 @@
 use super::{ProcessError, Result};
 use crate::constants::{messages, paths};
-use crate::desktop::kernel_service::state::KERNEL_STATE;
 use crate::desktop::utils::proxy_util::disable_system_proxy;
+use crate::shared::system::kernel_state::KERNEL_STATE;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};

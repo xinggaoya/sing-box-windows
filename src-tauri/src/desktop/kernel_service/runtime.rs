@@ -1,12 +1,8 @@
 use crate::constants::common::messages;
-use crate::desktop::inbound_writer::{
-    apply_os_proxy, apply_proxy_runtime_state, update_dns_strategy, write_inbounds_to_config,
-    ProxyRuntimeState,
-};
+use crate::desktop::inbound_writer::{apply_proxy_runtime_state, DesktopOsProxyController};
 use crate::desktop::kernel_service::event::{cleanup_event_relay_tasks, start_websocket_relay};
 use crate::desktop::kernel_service::guard::{disable_kernel_guard, enable_kernel_guard};
 use crate::desktop::kernel_service::orchestrator::execute_kernel_operation;
-use crate::desktop::kernel_service::state::{KernelState, KERNEL_STATE};
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
 use crate::desktop::kernel_service::utils::{
     emit_kernel_error_with_context, emit_kernel_started, emit_kernel_starting, emit_kernel_status,
@@ -15,6 +11,11 @@ use crate::desktop::kernel_service::utils::{
 use crate::desktop::kernel_service::PROCESS_MANAGER;
 use crate::shared::proxy_service::platform_policy;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::system::kernel_state::{KernelState, KERNEL_STATE};
+use crate::shared::system::os_proxy::OsProxyController;
+use crate::shared::system::proxy_runtime::{
+    update_dns_strategy, write_inbounds_to_config, ProxyRuntimeState,
+};
 use futures::FutureExt;
 use serde_json::json;
 use singbox_core::tun_profile::TunProxyOptions;
@@ -308,7 +309,7 @@ pub(super) async fn start_kernel_impl(
     let _attempt_id = KERNEL_STATE.begin_attempt("kernel-start");
     KERNEL_STATE.set_state(KernelState::Starting);
     KERNEL_STATE.update_readiness(|readiness| {
-        *readiness = crate::desktop::kernel_service::state::KernelReadinessSnapshot::default();
+        *readiness = crate::shared::system::kernel_state::KernelReadinessSnapshot::default();
     });
 
     info!(
@@ -391,7 +392,7 @@ pub(super) async fn start_kernel_impl(
             readiness.relay_ready = true;
         });
         // 内核已在运行（端口已监听），安全地应用 OS 代理设置。
-        apply_os_proxy(&resolved.proxy);
+        DesktopOsProxyController.apply(&resolved.proxy);
         if reactivate_guard {
             enable_kernel_guard(
                 app_handle.clone(),
@@ -529,7 +530,7 @@ pub(super) async fn start_kernel_impl(
 
             // 稳定性校验通过（含 proxy_port 连通校验），此时端口已就绪，
             // 安全地开启 OS 系统代理，避免代理指向尚未监听的端口。
-            apply_os_proxy(&resolved.proxy);
+            DesktopOsProxyController.apply(&resolved.proxy);
 
             // 恢复持久化的代理模式（gRPC SetClashMode，带重试；失败仅告警）
             crate::shared::subscription::subscription_service::mode::apply_persisted_clash_mode(
@@ -815,7 +816,9 @@ pub async fn apply_proxy_settings(
 
     let resolved = resolve_proxy_runtime_state(&app_handle, overrides).await?;
 
-    if let Err(e) = apply_proxy_runtime_state(&app_handle, &resolved.proxy).await {
+    if let Err(e) =
+        apply_proxy_runtime_state(&app_handle, &resolved.proxy, &DesktopOsProxyController).await
+    {
         return Ok(json!({
             "success": false,
             "message": format!("应用代理配置失败: {}", e)

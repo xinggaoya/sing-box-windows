@@ -34,8 +34,8 @@ pub async fn network_quality_test(
 pub async fn kernel_get_status_enhanced_v2(
     app_handle: AppHandle,
 ) -> Result<serde_json::Value, String> {
-    use crate::desktop::kernel_service::health;
-    use crate::desktop::kernel_service::state::KERNEL_STATE;
+    use crate::shared::system::kernel_health as health;
+    use crate::shared::system::kernel_state::KERNEL_STATE;
     use std::time::Duration;
 
     // 0) binary 版本戳 —— 用户可凭此确认 Rust 后端是否真的更新
@@ -62,37 +62,32 @@ pub async fn kernel_get_status_enhanced_v2(
         };
 
     // 2) 统一健康探测（端口 > 托管句柄 > 平台扫描）
-    //    见 kernel_service::health：此前本命令用「纯 TCP 端口」而托盘/守护用
+    //    见 kernel_health：此前本命令用「纯 TCP 端口」而托盘/守护用
     //    「进程句柄」，两套结论会矛盾（前端显示已停止但内核其实在跑）。
-    let managed_running = crate::desktop::kernel_service::PROCESS_MANAGER
-        .is_running()
-        .await;
-    let platform_scanned = crate::desktop::platform::is_process_running(
-        crate::desktop::platform::get_kernel_executable_name(),
-    )
-    .await
-    .unwrap_or(false);
-
-    let health = health::probe_kernel(
-        api_port,
-        proxy_port,
-        health::TcpPortProbe,
-        managed_running,
-        platform_scanned,
-    )
-    .await;
+    //    平台特有证据（托管句柄 / 进程扫描）由平台壳注入的 KernelRuntime 提供。
+    let health = match crate::shared::system::kernel_runtime::kernel_runtime(&app_handle) {
+        Ok(runtime) => runtime.health(&app_handle).await,
+        Err(e) => {
+            tracing::warn!("status_v2: 取内核运行时失败: {}", e);
+            None
+        }
+    }
+    .unwrap_or(health::KernelHealth {
+        process_running: false,
+        api_ready: false,
+        proxy_port_open: false,
+        source: health::HealthSource::None,
+    });
 
     let process_running = health.is_running();
     let api_port_open = health.api_ready;
     let proxy_port_open = health.proxy_port_open;
     tracing::info!(
-        "[STATUS_V2_BUILD] api_port={} open={} | proxy_port={} open={} | managed={} | scanned={} | process_running={} | source={}",
+        "[STATUS_V2_BUILD] api_port={} open={} | proxy_port={} open={} | process_running={} | source={}",
         api_port,
         api_port_open,
         proxy_port,
         proxy_port_open,
-        managed_running,
-        platform_scanned,
         process_running,
         health.source.as_str()
     );
@@ -157,7 +152,7 @@ pub async fn kernel_get_status_enhanced_v2(
     //    - `installed` / `installed_version`：内核文件在不在、已安装版本是多少；
     //    - `startup_diagnosis`：上次启动失败的具体归因（此前只有事件路径带，
     //      轮询路径丢了这个字段，页面一刷新就看不到失败原因了）。
-    let installation = crate::desktop::kernel_service::installation::probe_installation_light_with(
+    let installation = crate::shared::system::kernel_installation::probe_installation_light_with(
         recorded_kernel_version,
     );
 

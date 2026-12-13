@@ -2,10 +2,10 @@ use crate::desktop::kernel_service::log_rotation;
 use crate::desktop::kernel_service::runtime::{
     resolve_proxy_runtime_state, start_kernel_impl, ProxyOverrides,
 };
-use crate::desktop::kernel_service::state::KERNEL_STATE;
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
 use crate::desktop::kernel_service::utils::{emit_kernel_error_with_context, emit_kernel_stopped};
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::shared::system::kernel_state::KERNEL_STATE;
 use crate::singbox_api::client::ApiError;
 use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};

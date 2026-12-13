@@ -140,12 +140,4 @@ pub async fn platform_get_system_uptime_ms() -> Result<u64, String> {
     }
 }
 
-/// 配置 tokio 进程命令（macOS - 无操作）
-pub fn platform_configure_process_command(_command: &mut tokio::process::Command) {
-    // macOS 不需要特殊配置
-}
-
-/// 配置标准库进程命令（macOS - 无操作）
-pub fn platform_configure_std_command(_command: &mut std::process::Command) {
-    // macOS 不需要特殊配置
-}
+// 进程命令的平台化配置已迁到 `shared::utils::process_util`（桌面与安卓共用）。

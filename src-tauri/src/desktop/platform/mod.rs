@@ -71,12 +71,6 @@ pub async fn get_system_uptime_ms() -> Result<u64, String> {
     platform_get_system_uptime_ms().await
 }
 
-/// 为 tokio 进程命令设置平台特定的配置（如隐藏窗口）
-pub fn configure_process_command(command: &mut tokio::process::Command) {
-    platform_configure_process_command(command);
-}
-
-/// 为标准库进程命令设置平台特定的配置
-pub fn configure_std_command(command: &mut std::process::Command) {
-    platform_configure_std_command(command);
-}
+// 进程命令的平台化配置已下沉到共享层（桌面与安卓都要起 sing-box 子进程）。
+// 这里保留重导出，桌面内部调用点无需改动。
+pub use crate::shared::utils::process_util::{configure_process_command, configure_std_command};

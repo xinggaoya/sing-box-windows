@@ -233,7 +233,7 @@ proxies:
 
             let mut command = std::process::Command::new(&kernel);
             command.arg("check").arg("-c").arg(&config_path);
-            crate::desktop::platform::configure_std_command(&mut command);
+            crate::shared::utils::process_util::configure_std_command(&mut command);
             let output = command.output().expect("failed to run sing-box check");
 
             assert!(

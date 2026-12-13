@@ -115,7 +115,7 @@ async fn auto_manage_kernel_internal(
     options: AutoManageOptions,
 ) -> Result<AutoManageResult, String> {
     let _attempt_id =
-        crate::desktop::kernel_service::state::KERNEL_STATE.begin_attempt("kernel-auto-manage");
+        crate::shared::system::kernel_state::KERNEL_STATE.begin_attempt("kernel-auto-manage");
 
     if let Err(err) = ensure_embedded_kernel(&app_handle).await {
         warn!("安装内嵌内核失败，继续按现有逻辑处理: {}", err);

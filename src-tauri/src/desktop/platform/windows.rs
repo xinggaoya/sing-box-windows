@@ -1,8 +1,6 @@
 //! Windows 平台实现
 
-#[cfg(target_os = "windows")]
-use std::os::windows::process::CommandExt;
-
+use crate::shared::utils::process_util::{configure_process_command, configure_std_command};
 use tracing::{info, warn};
 
 /// 检测进程是否运行（Windows）
@@ -18,7 +16,7 @@ pub async fn platform_is_process_running(process_name: &str) -> Result<bool, Str
         "CSV",
         "/NH",
     ]);
-    platform_configure_process_command(&mut cmd);
+    configure_process_command(&mut cmd);
 
     if let Ok(output) = cmd.output().await {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -56,7 +54,7 @@ pub async fn platform_is_process_running(process_name: &str) -> Result<bool, Str
             process_name.trim_end_matches(".exe"),
         ),
     ]);
-    platform_configure_process_command(&mut cmd);
+    configure_process_command(&mut cmd);
 
     if let Ok(output) = cmd.output().await {
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -73,7 +71,7 @@ pub async fn platform_is_process_running(process_name: &str) -> Result<bool, Str
 pub async fn platform_kill_processes_by_name(process_name: &str) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new("taskkill");
     cmd.args(["/F", "/IM", process_name]);
-    platform_configure_process_command(&mut cmd);
+    configure_process_command(&mut cmd);
 
     match cmd.output().await {
         Ok(output) => {
@@ -97,7 +95,7 @@ pub async fn platform_kill_processes_by_name(process_name: &str) -> Result<(), S
 pub fn platform_kill_process_by_pid(pid: u32) -> Result<(), String> {
     let mut cmd = std::process::Command::new("taskkill");
     cmd.args(["/F", "/PID", &pid.to_string()]);
-    platform_configure_std_command(&mut cmd);
+    configure_std_command(&mut cmd);
 
     let output = cmd
         .output()
@@ -159,7 +157,7 @@ pub async fn platform_get_system_uptime_ms() -> Result<u64, String> {
         "-Command",
         "(Get-Date) - (Get-CimInstance -ClassName Win32_OperatingSystem).LastBootUpTime | Select-Object -ExpandProperty TotalMilliseconds"
     ]);
-    platform_configure_process_command(&mut cmd);
+    configure_process_command(&mut cmd);
 
     match cmd.output().await {
         Ok(output) => {
@@ -185,18 +183,4 @@ pub async fn platform_get_system_uptime_ms() -> Result<u64, String> {
     }
 }
 
-/// 配置 tokio 进程命令（Windows）
-pub fn platform_configure_process_command(command: &mut tokio::process::Command) {
-    #[cfg(target_os = "windows")]
-    {
-        command.creation_flags(crate::constants::process::CREATE_NO_WINDOW);
-    }
-}
-
-/// 配置标准库进程命令（Windows）
-pub fn platform_configure_std_command(command: &mut std::process::Command) {
-    #[cfg(target_os = "windows")]
-    {
-        command.creation_flags(crate::constants::process::CREATE_NO_WINDOW);
-    }
-}
+// 进程命令的平台化配置已迁到 `shared::utils::process_util`（桌面与安卓共用）。

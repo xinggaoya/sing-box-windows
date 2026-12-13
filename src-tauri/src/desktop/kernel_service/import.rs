@@ -3,11 +3,11 @@ use crate::constants::paths;
 use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::desktop::kernel_service::runtime::stop_kernel;
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
-use crate::desktop::kernel_service::versioning::extract_clean_version;
 use crate::desktop::kernel_service::PROCESS_MANAGER;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
+use crate::shared::system::kernel_version::extract_clean_version;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

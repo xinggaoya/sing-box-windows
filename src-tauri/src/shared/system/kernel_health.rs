@@ -172,5 +172,5 @@ pub async fn probe_kernel<P: PortProbe + Clone + 'static>(
 }
 
 #[cfg(test)]
-#[path = "health.tests.rs"]
+#[path = "kernel_health.tests.rs"]
 mod tests;

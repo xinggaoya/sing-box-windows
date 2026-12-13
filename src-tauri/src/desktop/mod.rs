@@ -7,9 +7,9 @@
 //! 平台差异（Windows / Linux / macOS）在本层的 `platform` 子模块里实现，
 //! 共享层通过参数（而不是条件编译）接收差异。
 
-pub mod gen_paths;
 pub mod inbound_writer;
 pub mod kernel_auto_manage;
+pub mod kernel_runtime;
 pub mod kernel_service;
 pub mod platform;
 pub mod process;

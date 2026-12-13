@@ -13,13 +13,10 @@ pub mod download;
 pub mod embedded;
 pub mod event;
 pub mod guard;
-pub mod health;
 pub mod import;
-pub mod installation;
 pub mod log_rotation;
 pub mod orchestrator;
 pub mod runtime;
-pub mod state;
 pub mod status;
 pub mod utils;
 pub mod versioning;
@@ -33,7 +30,10 @@ pub use runtime::{
     resolve_proxy_runtime_state, start_kernel_with_state, stop_kernel, ProxyOverrides,
     ResolvedProxyState,
 };
-pub use state::{KernelRuntimeConfig, KernelState, KernelStateManager, KERNEL_STATE};
+// 内核状态机是平台无关的业务逻辑（启动尝试 / 就绪状态 / 诊断归因），已下沉到共享层。
+pub use crate::shared::system::kernel_state::{
+    KernelRuntimeConfig, KernelState, KernelStateManager, KERNEL_STATE,
+};
 pub use status::{
     get_system_uptime, is_kernel_running, is_kernel_running_ref, kernel_check_health,
     kernel_check_health_ref,

@@ -249,6 +249,42 @@ flowchart TB
 **② 开工前必须解耦**，否则安卓目标会连带编译 `desktop/`（托盘 / 窗口装饰 / 外置内核 / 提权 /
 Windows 平台扫描），与 D10「依赖按平台拆分」冲突。改造方向：抽成 trait，由各平台壳注入实现。
 
+#### ② 已完成：18 处依赖全部解耦，`shared/` 对 `desktop/` 零引用
+
+解耦分三条路径，**没有新增条件编译**：
+
+**1. 纯判定逻辑下沉（平台无关，直接搬家）**
+
+| 原位置 | 新位置 | 理由 |
+| --- | --- | --- |
+| `desktop/gen_paths.rs` | `shared/system/gen_paths.rs` | 只依赖 `constants::paths` + `rule_set_cache_service` |
+| `desktop/platform::configure_std_command` | `shared/utils/process_util.rs` | 「起子进程别弹黑窗」是跨平台需求，安卓端同样要起 `sing-box check` |
+| `desktop/kernel_service/health.rs` | `shared/system/kernel_health.rs` | 存活判定只依赖 tokio + std |
+| `desktop/kernel_service/installation.rs` | `shared/system/kernel_installation.rs` | 安装态只依赖文件与数据库 |
+| `desktop/kernel_service/state.rs` | `shared/system/kernel_state.rs` | 状态机只依赖 serde + `singbox_core` |
+| `desktop/kernel_service/versioning.rs` 的版本提取 | `shared/system/kernel_version.rs` | 纯函数 |
+| `desktop/inbound_writer.rs` 的生成与写盘部分 | `shared/system/proxy_runtime.rs` | 「怎么生成 inbound」平台无关 |
+
+**2. trait 注入（需要宿主能力的动作）**
+
+| trait | 职责 | 桌面实现 | 安卓实现（②） |
+| --- | --- | --- | --- |
+| `shared/system/kernel_runtime.rs` → `KernelRuntime` | 内核怎么跑：健康快照 / 安装态 / 自动管理 | `desktop/kernel_runtime.rs`（外置进程 + 端口探测 + 进程扫描） | 进程内 libbox |
+| `shared/system/os_proxy.rs` → `OsProxyController` | 系统代理怎么开关 | `desktop/inbound_writer.rs`（Windows 注册表 / macOS 网络设置） | 空实现（VPN 接管全部流量） |
+
+实现由平台壳在 `setup` 里 `app.manage(...)` 注册，共享层通过
+`app.try_state::<SharedKernelRuntime>()` 取用——**取不到时给出明确错误而不是静默降级**。
+
+**3. 整块移到桌面层（安卓不适用）**
+
+| 原位置 | 新位置 | 理由 |
+| --- | --- | --- |
+| `shared/system/background_tasks.rs` | `desktop/system/background_tasks.rs` | 应用内更新（安卓走应用商店）+ 外置进程健康巡检 |
+
+**结果**：`grep -rn "crate::desktop::" src-tauri/src/shared/` → **0 处**。
+共享层与桌面层之间只剩三条**受控**通道：`GenPaths` / `PlatformProfile` 参数、
+两个 trait、以及 `singbox_core` / `singbox_api` 两个 crate。
+
 > 注：真正**平台中立**的部分是 `crates/singbox-core`（纯逻辑）与 `crates/singbox-api`
 > （协议层 + 可替换传输层）——这两个 crate 已由**仓库外的独立 crate** 实测可复用。
 > `src-tauri/src/shared/` 带 `tauri`/`sqlx`，只能在**本仓库内**被安卓层复用。

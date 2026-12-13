@@ -136,6 +136,19 @@ pub fn run() {
                 log_util::spawn_log_cleanup_task(dir);
             }
 
+            // 平台能力注入：共享层通过这两个 trait 与平台解耦。
+            // - KernelRuntime：内核怎么跑（桌面端 = 外置进程；安卓端 = 进程内 libbox）
+            // - OsProxyController：系统代理怎么开关（安卓端为空实现）
+            // 必须在任何共享层业务被调用之前注册。
+            app.manage(
+                Arc::new(crate::desktop::kernel_runtime::DesktopKernelRuntime)
+                    as crate::shared::system::kernel_runtime::SharedKernelRuntime,
+            );
+            app.manage(
+                Arc::new(crate::desktop::inbound_writer::DesktopOsProxyController)
+                    as crate::shared::system::os_proxy::SharedOsProxyController,
+            );
+
             // 重新启用增强版存储服务（数据库）
             let enhanced_storage: Arc<OnceCell<Arc<EnhancedStorageService>>> =
                 Arc::new(OnceCell::const_new());
@@ -217,7 +230,7 @@ pub fn run() {
                 }
 
                 // 启动后台任务（自动更新检查、健康巡检等）
-                crate::shared::system::background_tasks::start_background_tasks(&app_handle).await;
+                crate::desktop::system::background_tasks::start_background_tasks(&app_handle).await;
                 // 启动订阅自动刷新
                 crate::shared::subscription::subscription_service::auto_update::start_subscription_auto_update(
                     &app_handle,
@@ -264,7 +277,7 @@ pub fn run() {
             crate::desktop::kernel_service::versioning::get_latest_kernel_version_cmd,
             crate::desktop::kernel_service::versioning::get_kernel_releases_cmd,
             crate::desktop::kernel_service::versioning::check_kernel_version,
-            crate::desktop::kernel_service::installation::get_kernel_installation,
+            crate::shared::system::kernel_installation::get_kernel_installation,
             crate::desktop::kernel_service::status::is_kernel_running,
             crate::desktop::kernel_service::status::get_system_uptime,
             // Core - Kernel service commands (enhanced)

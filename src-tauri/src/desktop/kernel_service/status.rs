@@ -1,7 +1,7 @@
 use crate::constants::paths;
-use crate::desktop::kernel_service::health;
 use crate::desktop::kernel_service::PROCESS_MANAGER;
 use crate::desktop::platform;
+use crate::shared::system::kernel_health as health;
 use crate::shared::utils::http_client;
 use std::time::Duration;
 use tracing::info;

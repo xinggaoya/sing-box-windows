@@ -6,9 +6,6 @@ pub mod mode;
 mod parser_kernel_check;
 
 use crate::constants::{messages, paths};
-use crate::desktop::gen_paths::default_gen_paths;
-use crate::desktop::inbound_writer::apply_proxy_runtime_state;
-use crate::desktop::kernel_auto_manage::auto_manage_with_saved_config;
 use crate::shared::config_validator::{self, ValidationOutcome};
 use crate::shared::proxy_service::custom_rule_crud::{
     reapply_custom_rules, reapply_custom_rules_to,
@@ -17,6 +14,10 @@ use crate::shared::storage::enhanced_storage_service::{
     apply_runtime_config_update, db_get_app_config, db_get_subscriptions,
     db_save_app_config_internal, db_save_subscriptions, get_enhanced_storage,
 };
+use crate::shared::system::gen_paths::default_gen_paths;
+use crate::shared::system::kernel_runtime::auto_manage_kernel;
+use crate::shared::system::os_proxy::os_proxy_controller_opt;
+use crate::shared::system::proxy_runtime::write_inbounds_to_config;
 use crate::shared::utils::file_util::backup_existing_config;
 use crate::shared::utils::http_client;
 use base64::{engine::general_purpose, Engine as _};
@@ -500,15 +501,19 @@ pub async fn download_subscription(
         }
 
         let runtime_state = runtime_state_from_config(&app_config);
-        if let Err(e) = apply_proxy_runtime_state(app_handle, &runtime_state).await {
+        if let Err(e) = write_inbounds_to_config(app_handle, &runtime_state).await {
             warn!("应用代理配置失败: {}", e);
+        }
+        // 系统代理开关是平台能力：桌面端改操作系统设置，安卓端为空实现。
+        if let Some(controller) = os_proxy_controller_opt(app_handle) {
+            controller.apply(&runtime_state);
         }
         // 活动配置刚被"设置补丁 + 入站改写"连续写过 → 再补一次自定义规则注入兜底。
         // 放在内核重启之前，保证重启读到的配置里带着规则。
         if let Err(e) = reapply_custom_rules(app_handle).await {
             warn!("重新应用自定义规则失败（不影响订阅应用）: {}", e);
         }
-        auto_manage_with_saved_config(app_handle, true, "subscription-download").await;
+        auto_manage_kernel(app_handle, true, "subscription-download").await;
     }
 
     if let Err(e) =
@@ -580,14 +585,18 @@ pub async fn add_manual_subscription(
         }
 
         let runtime_state = runtime_state_from_config(&app_config);
-        if let Err(e) = apply_proxy_runtime_state(app_handle, &runtime_state).await {
+        if let Err(e) = write_inbounds_to_config(app_handle, &runtime_state).await {
             warn!("应用代理配置失败: {}", e);
+        }
+        // 系统代理开关是平台能力：桌面端改操作系统设置，安卓端为空实现。
+        if let Some(controller) = os_proxy_controller_opt(app_handle) {
+            controller.apply(&runtime_state);
         }
         // 同上：活动配置被连续改写后，补一次自定义规则注入兜底（在内核重启之前）。
         if let Err(e) = reapply_custom_rules(app_handle).await {
             warn!("重新应用自定义规则失败（不影响订阅应用）: {}", e);
         }
-        auto_manage_with_saved_config(app_handle, true, "subscription-manual").await;
+        auto_manage_kernel(app_handle, true, "subscription-manual").await;
     }
 
     let (validated, validation_skip_reason) = summarize_validation(&validation_outcome);
