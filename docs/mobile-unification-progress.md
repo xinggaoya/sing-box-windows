@@ -754,3 +754,71 @@ pnpm tauri android build --target aarch64 x86_64
 | `pnpm test:i18n` | ✅ 573 keys |
 | `src/types/generated` | ✅ 内容零变化 |
 | 工作区 | ✅ clean |
+
+---
+
+## 第六轮：并发复评（两条窄口径）与 4 个 Critical 修复
+
+上一轮的长跑复评中途失联，改为拆成两条互斥范围并行：
+前端/脚本一条、Rust/Kotlin 一条。两条都返回了实质结论。
+
+### 前端/脚本复评
+
+| 级别 | 问题 | 处理 |
+| --- | --- | --- |
+| **Critical** | `MainLayout.onMounted` 先调 `loadWindowChrome()` 再「发起」能力探测，而子组件 onMounted 早于 `App.onMounted` 的 bootstrap → 判断时能力还没到，移动端每次启动都会调桌面专属的 `get_window_control_mode`，失败后模式被粘成 `custom`，顶栏出现点不动的窗口按钮 | ✅ `useWindowChrome.load()` 内部先 `await` 探测；`MainLayout.onMounted` 也改成顺序 await |
+| Important | 启动链读 `supportsTray` 时探测尚未完成（竞态）；探测失败时桌面端会丢托盘/内核/更新入口 | ✅ `initialize()` 开头 `await` 探测；兜底改为「按桌面端处理」（桌面是主平台，探测失败只可能是 IPC 异常） |
+| Important | 守护脚本写错文件名（`LogsView.vue`）且 `existsSync` 静默跳过 → 整个日志页从没被扫过；正则要求方法名前有 `.` → 解构后的 `checkAdmin()` 看不见 | ✅ 路径不存在直接抛错；扫描范围改为 `views/` + `components/` 目录递归；正则同时覆盖 `obj.method()` 与裸调用 |
+| Important | 白名单只比对调用点集合，无法发现「守卫被删、白名单还在」 | ✅ 每条白名单增加机器可判定的 `guard{file,text}`，并新增「守卫仍然存在」测试 |
+| Minor | 扫描器遇到未闭合的串/注释会静默吞掉后续代码 | ✅ 三种情况改为直接抛错，并补 4 条自检用例 |
+
+### Rust/Kotlin 复评
+
+| 级别 | 问题 | 处理 |
+| --- | --- | --- |
+| **Critical** | **安卓端 VPN 不接管任何流量**：配置里没有 `tun` inbound（默认关闭 + 移动端 UI 隐藏开关）→ libbox 不回调 `openTun` → `VpnService` 从不 `establish()` | ✅ `PlatformProfile::requires_tun()` + `ConfigIntent::with_platform()` 强制 TUN；`ensure_tun_inbound` 覆盖外来订阅配置；`normalize_mobile_config` 覆盖启动清洗与 `.bak` 恢复；4 条测试守护 |
+| **Critical** | `reload` 在 Android 主线程上 `future.get(30s)` → ANR；超时不取消任务 → 前端报失败但内核随后真的重载 | ✅ 改为回调式（`whenComplete` + 回主线程 resolve），超时只由 Rust 侧负责；`start` 单独给 10 分钟（等 VPN 授权），`reload` 90 秒 |
+| **Critical** | `startTunnel` 的守卫在 `startForeground()` 之前 → 重复点击连接时漏掉 FGS 调用，Android 12+ 直接杀进程 | ✅ `startForeground()` 提到所有守卫之前 |
+| **Critical** | 「连接中 → 立刻断开」：迟到的启动在断开之后才建 TUN，`stopTunnel` 当时看到的是空句柄 → TUN fd 泄漏 / 无人读取的隧道 | ✅ 代次不匹配且状态为 IDLE 时回滚（关 TUN + 停内核）；`openTunForCore` 在 IDLE 时拒绝建立；`onDestroy` 兜底关闭 |
+| Important | 排在 stop 之后的 reload 会把内核重新拉起，撤销用户的「断开」 | ✅ `reload()` 在内核已停时直接返回失败 |
+| Important | 服务实例被系统重建后复用旧 CommandServer → `openTun` 打到已销毁的旧 Service | ✅ 记录 `boundPlatform`，身份不同则重建；启动守卫容忍「内核属于旧实例」 |
+| Important | 内核崩溃后没有自愈路径，用户必须手动断开再连 | ✅ 复用失败时彻底释放并**重建一次**再试 |
+| Important | `START_STICKY` + null intent 重启 → 空壳服务，状态停在「已连接」 | ✅ 改 `START_NOT_STICKY`；null intent 直接 `stopSelf()` |
+| Important | 首次 VPN 授权弹窗可能超过 35s → 前端报超时，用户授权后却真的连上了 | ✅ `start` 使用独立的长超时（10 分钟） |
+| Minor | 用户从系统设置撤销 VPN 后状态不更新 | ✅ 补 `onRevoke()` |
+| Minor | `read_legacy_settings` 用同步无超时调用，会永久占住 tokio worker | ✅ 改异步 + 超时 |
+
+### 复评确认无问题的部分
+
+- **跨语言字段契约**：Rust `StartArgs{config_path}` / `ReloadArgs{config_json}` /
+  `VpnInfo{state,last_error,files_dir,command_socket,kernel_running}` /
+  `LegacySettings` 与 Kotlin 字段逐字一致；把字段改名后守护测试确实会红。
+- **桌面端零变化**：4 份黄金样本逐字节未变；`PlatformProfile::desktop()` 输出与
+  引入平台抽象前逐字段相同；`shared/` 下没有真实的 `crate::desktop::` 引用。
+- **cfg 分派**：桌面命令与移动命令各自 `#[cfg]` 注册，无缺口、无重复。
+- **扫描器**：对合法 Rust（原始字符串、字节串、生命周期、嵌套块注释、注释里
+  不成对引号、字符串里的 `//`）均不吞代码。
+
+### 门禁（本轮后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **435 passed** |
+| `cargo test -p singbox-core` | ✅ **188 passed**（含 4 组黄金样本 + 4 条 TUN 守护） |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `cargo ndk -t arm64-v8a check` | ✅ 0 错误 0 警告 |
+| Kotlin `:app:compileUniversalDebugKotlin` | ✅ BUILD SUCCESSFUL |
+| `pnpm lint` / `type-check` / `format:check` | ✅ |
+| `pnpm test` | ✅ **255 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **44 passed**（新增 2 条） |
+| `pnpm test:i18n` | ✅ |
+| `src/types/generated` | ✅ 内容零变化 |
+
+### 仍需真机确认（本机无设备，如实记录）
+
+1. `command.sock` 的实际文件名。Rust 侧按 `filesDir/command.sock` 连接，
+   libbox 侧由 `basePath=filesDir` + `commandServerListenPort=0` 生成。
+   仓库文档一致这么写，但无法从 AAR 侧核对。装到设备后 `ls filesDir` 确认一次。
+2. 真实代理链路：导入订阅 → 连接 → 访问站点，确认流量确实经过 TUN。
+3. 首次 VPN 授权弹窗 + 长时间等待的交互（本轮只改了超时策略，未能在设备上验证）。
