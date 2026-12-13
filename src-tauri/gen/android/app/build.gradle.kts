@@ -35,7 +35,9 @@ android {
     }
     // 发布签名：从 keystore.properties 读取（该文件与 .jks 都不入库）。
     // 覆盖升级要求**同包名 + 同签名**，因此必须沿用旧安卓应用的 release.jks。
-    // 缺少配置时不配置签名 —— debug 构建照常可用，release 会明确报「未配置签名」。
+    //
+    // 缺少配置时：debug 构建照常可用；release 构建**直接报错**——
+    // 静默产出一个未签名的 APK 只会让人在安装时才发现装不上。
     val keystorePropertiesFile = rootProject.file("keystore.properties")
     // 注意：这里不能用 `Properties().apply { ... }` —— apply 的 receiver 是 Properties，
     // 返回值却是 Unit，赋值后 `keystoreProperties` 会被推断成 Unit。
@@ -44,6 +46,18 @@ android {
         keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
     }
     val hasReleaseSigning = keystoreProperties.containsKey("storeFile")
+
+    // release 任务且没有签名配置 → 立即失败，给出可操作的提示。
+    val isReleaseBuild = gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true)
+    }
+    if (isReleaseBuild && !hasReleaseSigning) {
+        throw GradleException(
+            "发布构建缺少签名配置：请在 gen/android/ 下放置 keystore.properties，" +
+                "内容需含 storeFile / storePassword / keyAlias / keyPassword，" +
+                "且 storeFile 指向的 .jks 存在。覆盖升级要求与旧安卓应用同签名。"
+        )
+    }
 
     signingConfigs {
         if (hasReleaseSigning) {

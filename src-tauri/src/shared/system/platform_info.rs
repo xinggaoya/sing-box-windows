@@ -111,16 +111,57 @@ mod tests {
     }
 
     #[test]
-    fn capabilities_are_consistent() {
+    fn desktop_capabilities_are_all_available() {
+        // 桌面端应当拥有全部桌面能力。
+        //
+        // 这里断言的是**具体平台的期望值**，而不是「等于取反后的 is_mobile」——
+        // 后者与构造逻辑同义，恒真，测不出任何东西。
         let info = current_platform_info();
-        // 移动端一律不支持：系统代理 / 提权 / 托盘 / 窗口按钮
-        assert_eq!(info.supports_system_proxy, !info.is_mobile);
-        assert_eq!(info.supports_privilege_escalation, !info.is_mobile);
-        assert_eq!(info.supports_tray, !info.is_mobile);
-        assert_eq!(info.supports_window_controls, !info.is_mobile);
-        assert_eq!(info.supports_kernel_management, !info.is_mobile);
-        // 应用内更新当前只有 Windows 支持
-        assert_eq!(info.supports_in_app_update, info.platform == "windows");
-        assert_eq!(info.supports_update_check, !info.is_mobile);
+        if info.is_mobile {
+            // 移动端由 VPN 接管全部流量，没有系统代理、没有提权、没有托盘
+            assert!(!info.supports_system_proxy, "移动端不应有系统代理");
+            assert!(!info.supports_privilege_escalation, "移动端不应提权");
+            assert!(!info.supports_tray, "移动端不应有托盘");
+            assert!(!info.supports_window_controls, "移动端不应有窗口按钮");
+            assert!(!info.supports_kernel_management, "移动端不应能下载内核");
+            assert!(!info.supports_update_check, "移动端不显示更新板块");
+        } else {
+            assert!(info.supports_system_proxy, "桌面端应有系统代理");
+            assert!(info.supports_privilege_escalation, "桌面端应支持提权");
+            assert!(info.supports_tray, "桌面端应有托盘");
+            assert!(info.supports_window_controls, "桌面端应有窗口按钮");
+            assert!(info.supports_kernel_management, "桌面端应能下载内核");
+            assert!(info.supports_update_check, "桌面端应能检查更新");
+        }
+    }
+
+    #[test]
+    fn in_app_update_only_on_windows() {
+        // 「能否下载并安装更新」只有 Windows 有安装器；
+        // 「能否检查更新」所有桌面平台都有（见上一个用例）。
+        let info = current_platform_info();
+        assert_eq!(
+            info.supports_in_app_update,
+            info.platform == "windows",
+            "只有 Windows 支持下载安装更新"
+        );
+        if info.platform != "windows" && !info.is_mobile {
+            assert!(
+                info.supports_update_check,
+                "非 Windows 桌面端仍应能检查更新"
+            );
+        }
+    }
+
+    #[test]
+    fn platform_identifier_is_known() {
+        // 平台标识必须落在已知集合里——未知平台会让前端的能力开关全关，
+        // 表现为「功能凭空消失」，很难排查。
+        let platform = platform_identifier();
+        assert!(
+            ["windows", "macos", "linux", "android", "ios"].contains(&platform),
+            "未知的平台标识：{}",
+            platform
+        );
     }
 }

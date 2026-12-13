@@ -8,6 +8,13 @@ import { fileURLToPath } from 'node:url'
  * 这些断言不渲染组件（渲染要挂载 naive-ui 与路由，成本高且脆弱），
  * 而是直接读源码检查关键接线点是否存在——它们的失效方式都是
  * 「有人在重构时把某条接线删掉了」，读源码比渲染更直接。
+ *
+ * ## 为什么用正则而不是 `toContain`
+ *
+ * 早先用 `expect(source).toContain('v-if="!isMobile"')` 这类断言，
+ * 只要源码**任意位置**出现该字符串就通过——接线被拆掉（比如条件改成
+ * `v-if="false"`）测试依然绿。这里改为**在元素标签附近匹配属性**，
+ * 让断言真正绑定到那一个元素上。
  */
 
 const read = (relative: string) =>
@@ -17,11 +24,36 @@ const layoutSource = read('./MainLayout.vue')
 const homeSource = read('../../views/HomeView.vue')
 const tabBarSource = read('./MobileTabBar.vue')
 
+/**
+ * 取某个标签起始处往后 `window` 个字符的片段。
+ *
+ * 用来把断言限定在「这个元素上」，而不是整份文件。
+ */
+const near = (source: string, tag: string, window = 400): string => {
+  const index = source.indexOf(tag)
+  expect(index, `源码里应存在 ${tag}`).toBeGreaterThan(-1)
+  return source.slice(index, index + window)
+}
+
 describe('移动端布局接线', () => {
   it('主布局在移动端隐藏侧栏并渲染底部 Tab', () => {
-    expect(layoutSource).toContain('v-if="!isMobile"')
-    expect(layoutSource).toContain('<AppSidebar')
-    expect(layoutSource).toContain('<MobileTabBar v-if="isMobile"')
+    // 侧栏：条件里必须含 isMobile，且是「非移动端才显示」
+    const sidebar = near(layoutSource, '<AppSidebar')
+    expect(sidebar).toMatch(/v-if="[^"]*!isMobile[^"]*"/)
+
+    // 底部 Tab：条件里必须含 isMobile
+    const tabBar = near(layoutSource, '<MobileTabBar')
+    expect(tabBar).toMatch(/v-if="[^"]*isMobile[^"]*"/)
+  })
+
+  it('平台能力探测失败时不渲染任何平台特定导航', () => {
+    // 探测失败时 isMobile 是兜底值（false），据此渲染桌面侧栏会让移动端
+    // 出现一排点了没反应的桌面按钮。因此两种导航都要等探测成功。
+    const sidebar = near(layoutSource, '<AppSidebar')
+    expect(sidebar).toMatch(/v-if="[^"]*capabilitiesLoaded[^"]*"/)
+
+    const tabBar = near(layoutSource, '<MobileTabBar')
+    expect(tabBar).toMatch(/v-if="[^"]*capabilitiesLoaded[^"]*"/)
   })
 
   it('主布局加载平台能力', () => {
@@ -42,7 +74,12 @@ describe('移动端布局接线', () => {
   })
 
   it('首页在移动端隐藏系统代理与 TUN 卡片（VPN 接管全部流量）', () => {
-    expect(homeSource).toContain('v-if="supportsSystemProxy"')
+    // 两张卡片都要按能力隐藏：系统代理与 TUN 在移动端都由 VPN 接管。
+    const controlCards = homeSource.match(/<div[^>]*class="control-card"[^>]*>/g) || []
+    expect(controlCards.length).toBeGreaterThanOrEqual(2)
+
+    const gated = controlCards.filter((card) => /v-if="[^"]*supportsSystemProxy[^"]*"/.test(card))
+    expect(gated.length).toBe(2)
   })
 
   it('首页主操作在移动端走 VPN 连接 / 断开', () => {

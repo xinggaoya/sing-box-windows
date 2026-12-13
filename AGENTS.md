@@ -24,9 +24,12 @@
 │   └── src/
 │       ├── shared/          # 桌面与安卓共用层（storage/subscription/proxy_service/system/utils）
 │       ├── desktop/         # 桌面专属层（kernel_service/tray/platform/process/system/utils）
+│       ├── mobile/          # 移动端层（commands 跨平台门面 / android 安卓实现 / legacy_migration 旧数据迁移）
 │       ├── constants/       # 应用常量
-│       ├── lib.rs           # 命令注册入口（88 个命令）
+│       ├── lib.rs           # 命令注册入口（桌面 89 个 / 移动端 55 个）
 │       └── main.rs          # 进程入口（逻辑薄）
+│   └── mobile/             # 安卓手写源码的事实来源（Kotlin + AndroidManifest）
+│                          # setup-android-project.mjs 把它注入 gen/android/（gen/ 是 Tauri 生成物，init 会重建）
 ├── docs/                # 开发文档（development/i18n/release-playbook/automation/CHANGELOG 等）
 │                       # + gap-analysis-vs-mature-projects（竞品对标与改进批次建议）
 │                       # + implementation-plan-2026-10（存量接线 + 配置双模型收敛实施方案）
@@ -48,6 +51,7 @@
 | 用户可见功能变化（含 fix）       | `docs/CHANGELOG.md` 的 `[未发布]` 段                                                       |
 | 构建脚本、依赖、npm scripts、CI  | 根 AGENTS.md 与 CLAUDE.md 的 COMMANDS 段；发布相关加 `docs/release-playbook.md`            |
 | 目录结构、模块职责、启动链调整   | 对应层级 AGENTS.md 的 STRUCTURE / CODE MAP / WHERE TO LOOK                                 |
+| 移动端平台新增 / 边界调整        | `docs/mobile-platform-extension.md`（iOS 落点）+ `scripts/mobile-platform-boundaries.test.mjs` |
 | i18n 新增语言或键结构调整        | `docs/i18n.md`                                                                             |
 
 纯 fix 且不改变行为/接口时可不改结构文档，但仍建议补 CHANGELOG `[未发布]` 条目。
@@ -76,7 +80,10 @@
 | 内核安装态判定       | `src-tauri/src/shared/system/kernel_installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
 | 内核运行时能力抽象   | `src-tauri/src/shared/system/kernel_runtime.rs`   | `KernelRuntime` trait：桌面注入 `DesktopKernelRuntime`，安卓注入进程内 libbox 实现 |
 | 系统代理能力抽象     | `src-tauri/src/shared/system/os_proxy.rs`         | `OsProxyController` trait：桌面改注册表，安卓为空实现（VPN 接管全部流量） |
-| 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `gen/android/app/src/main/java/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
+| 移动端命令门面       | `src-tauri/src/mobile/commands.rs` | 命令名与语义固定，平台实现按 `target_os` 分派；iOS 只需实现自己的分支 |
+| 跨语言数据契约       | `src-tauri/src/mobile/plugin_contract.rs` | Rust ↔ Kotlin 的字段名**逐字比对**的守护测试；字段名漂移在桌面 CI 上就能发现 |
+| 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `src-tauri/mobile/kotlin/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
+| 平台边界守护         | `scripts/mobile-platform-boundaries.test.mjs` | 共享层不得直接引用平台模块（否则 iOS target 编译不过）；`shared/` 不得引用 `crate::desktop::*` |
 | 旧安卓数据迁移       | `src-tauri/src/mobile/legacy_migration.rs` | 同一个 `applicationId` → 数据原地保留；迁移 `singbox.json` / `subscriptions.json` 与 SharedPreferences |
 | 平台能力开关（后端） | `src-tauri/src/shared/system/platform_info.rs` | 系统代理 / 提权 / 托盘 / 窗口按钮 / 下载内核 / 应用内更新的开关集合 |
 | 平台能力开关（前端） | `src/composables/usePlatformCapabilities.ts` | 模块级单例；前端只按开关显隐，不写平台分支 |
@@ -158,7 +165,7 @@ pnpm kernel:fetch       # 首次构建前必须；--all 为全平台（stable/ol
 pnpm tauri dev
 
 # 安卓（Tauri 移动目标）
-pnpm android:setup      # 初始化 / 重建 Android 工程（固化 Gradle 补丁，init 可重复执行）
+pnpm android:setup      # 初始化 / 重建 Android 工程（固化 Gradle 补丁 + 注入 Kotlin 源码与 Manifest，init 可重复执行）
 pnpm android:libbox     # 从源码构建 libbox.aar（Linux/macOS 宿主；产物约 300 MB，不入库）
 pnpm android:build      # 构建 APK / AAB（--target aarch64 x86_64，两个 ABI 都出 Rust 库）
 pnpm android:dev        # 连真机调试

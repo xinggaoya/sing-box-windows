@@ -487,10 +487,55 @@ write_metadata() {
 EOF
 }
 
+# 校验 AAR 里的 native 库按 16 KB 页对齐（Android 15 要求）。
+#
+# Android 15 的 16 KB 页设备要求 ELF 的 LOAD 段在文件内按 16 KB 对齐，
+# 否则 dlopen 会失败（"has load bias" / "cannot locate symbol"）。
+# 应用自身的 Rust 产物由 src-tauri/build.rs 保证；libbox 是 Go 产物，
+# 这里**自动断言**，不靠一次性的人工结论。
+verify_16kb_alignment() {
+    local aar="$1"
+    local tmp
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' RETURN
+
+    unzip -o -q "$aar" 'jni/*/*.so' -d "$tmp" || die "解包 AAR 失败: $aar"
+
+    local readelf=""
+    local candidate
+    for candidate in "${ANDROID_NDK_ROOT:-}/toolchains/llvm/prebuilt"/*/bin/llvm-readelf         "$(command -v llvm-readelf 2>/dev/null)" "$(command -v readelf 2>/dev/null)"; do
+        [[ -n "$candidate" && -x "$candidate" ]] && { readelf="$candidate"; break; }
+    done
+    if [[ -z "$readelf" ]]; then
+        log "警告：找不到 readelf，跳过 16 KB 对齐校验"
+        return 0
+    fi
+
+    local so align failed=0
+    while IFS= read -r so; do
+        # 取 LOAD 段的 Align 列（第 3 个字段，如 0x4000）
+        align="$("$readelf" -l "$so" 2>/dev/null | awk '$1 == "LOAD" { getline; print $NF; exit }')"
+        if [[ -z "$align" ]]; then
+            log "警告：无法解析 LOAD 段对齐: $so"
+            failed=1
+            continue
+        fi
+        if (( align < 0x4000 )); then
+            log "错误：$so 的 LOAD 段对齐为 $align，小于 16 KB（0x4000）"
+            failed=1
+        else
+            log "16 KB 对齐 OK: $(basename "$so") → $align"
+        fi
+    done < <(find "$tmp" -name '*.so' -type f)
+
+    (( failed == 0 )) || die "libbox 的 native 库未按 16 KB 页对齐（Android 15 会无法加载）"
+}
+
 copy_outputs() {
     [[ -f "${SING_BOX_DIR}/libbox.aar" ]] || die "构建成功但未找到 libbox.aar"
     mkdir -p "$(dirname "$OUTPUT_AAR")"
     install -m 0644 "${SING_BOX_DIR}/libbox.aar" "$OUTPUT_AAR"
+    verify_16kb_alignment "$OUTPUT_AAR"
 
     if [[ "$INCLUDE_LEGACY" -eq 1 ]]; then
         [[ -f "${SING_BOX_DIR}/libbox-legacy.aar" ]] || die "缺少 libbox-legacy.aar"

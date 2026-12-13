@@ -109,6 +109,14 @@ export function usePlatformCapabilities() {
   return {
     capabilities,
     loaded,
+    /**
+     * 平台能力是否已成功探测。
+     *
+     * 探测失败时 `isMobile` 会是 `false`（兜底值）——此时**不能**据此渲染
+     * 桌面侧栏：移动端探测失败会渲染出一排点了没反应的桌面按钮。
+     * 调用方应据此「不渲染任何平台特定导航」。
+     */
+    capabilitiesLoaded: computed(() => loaded.value),
     isMobile: computed(() => capabilities.value.is_mobile),
     supportsInAppUpdate: computed(() => capabilities.value.supports_in_app_update),
     /** 能否检查更新（桌面端通用；移动端隐藏整个更新板块） */

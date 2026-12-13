@@ -42,6 +42,37 @@
 | 平台能力开关 | `src-tauri/src/shared/system/platform_info.rs` | 加 `ios` 分支即可 |
 | 前端能力开关 | `src/composables/usePlatformCapabilities.ts` | 前端**不需要任何改动**——只认后端给的开关 |
 | 事件中继 | `src-tauri/src/shared/proxy_service/event_relay.rs` | 与传输无关，iOS 直接复用 |
+| 移动端命令门面 | `src-tauri/src/mobile/commands.rs` | 命令名与语义已固定，平台实现按 `target_os` 分派——iOS 只需实现自己的分支 |
+| 平台边界守护 | `scripts/mobile-platform-boundaries.test.mjs` | 阻止共享层直接引用平台模块，保证 iOS target 能编译 |
+
+### 跨平台门面（`mobile/commands.rs`）
+
+移动端命令不再直接注册平台实现，而是注册**门面**：
+
+```rust
+// src-tauri/src/mobile/commands.rs
+#[tauri::command]
+pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    { crate::mobile::android::mobile_start_kernel(app).await }
+    #[cfg(not(target_os = "android"))]
+    { Err(unsupported_platform("启动内核")) }
+}
+```
+
+这样做的意义：
+
+- **iOS target 始终能编译**——门面里的 iOS 分支返回明确错误而不是编译失败；
+- 命令集与前端**不需要为新平台改动**；
+- 共享层拿传输层也走门面（`mobile::commands::native_transport`），
+  不再出现「共享层引用 `crate::mobile::android::`」这类把 iOS 挡在门外的写法。
+
+守护测试会检查：共享层与 `lib.rs` 里**不允许**出现未按 `target_os` 分派的
+平台模块引用。
+
+> 注：完整编译 iOS target 需要 macOS 的 Xcode 工具链（C 依赖 `ring` / `objc2`），
+> Windows 主机上无法交叉编译，因此 iOS 的编译验证目前靠**静态边界守护**，
+> 真正的 `cargo check --target aarch64-apple-ios` 需要在 macOS 上跑一次。
 
 ## iOS 需要新增的东西
 

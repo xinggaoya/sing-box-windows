@@ -19,8 +19,10 @@
       <!-- 侧栏 + 内容 -->
       <div class="app-body">
         <!-- 桌面端用侧栏；移动端屏幕放不下 8 个入口，改用底部 Tab -->
+        <!-- 平台能力探测失败时不渲染任何平台特定导航：
+             此时无法判断自己在桌面端还是移动端，渲染哪一边都是错的。 -->
         <AppSidebar
-          v-if="!isMobile"
+          v-if="capabilitiesLoaded && !isMobile"
           :collapsed="collapsed"
           :current-menu="currentMenu"
           :menu-items="menuItems"
@@ -42,7 +44,11 @@
       </div>
 
       <!-- 移动端底部导航 -->
-      <MobileTabBar v-if="isMobile" :current-menu="currentMenu" @select="onSelect" />
+      <MobileTabBar
+        v-if="capabilitiesLoaded && isMobile"
+        :current-menu="currentMenu"
+        @select="onSelect"
+      />
     </div>
 
     <!-- 更新弹窗 -->
@@ -105,7 +111,7 @@ const message = useMessage()
 const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
 
 // 平台能力开关：移动端用底部 Tab 导航，并隐藏桌面专属入口
-const { isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
+const { capabilitiesLoaded, isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
 
 onMounted(() => {
   void loadWindowChrome()
