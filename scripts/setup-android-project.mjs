@@ -44,6 +44,8 @@ const KOTLIN_SOURCE = join(REPO_ROOT, 'src-tauri', 'mobile', 'kotlin', 'cn', 'mo
 const KOTLIN_TARGET = join(APP_ROOT, 'src', 'main', 'java', 'cn', 'moncn', 'singbox')
 const MANIFEST_SOURCE = join(REPO_ROOT, 'src-tauri', 'mobile', 'AndroidManifest.xml')
 const MANIFEST_TARGET = join(APP_ROOT, 'src', 'main', 'AndroidManifest.xml')
+const ANDROID_RES_SOURCE = join(REPO_ROOT, 'src-tauri', 'mobile', 'android-res')
+const ANDROID_RES_TARGET = join(APP_ROOT, 'src', 'main', 'res')
 
 const log = (message) => console.log(`[android:setup] ${message}`)
 
@@ -85,6 +87,48 @@ function syncAndroidManifest() {
   mkdirSync(dirname(MANIFEST_TARGET), { recursive: true })
   writeFileSync(MANIFEST_TARGET, readFileSync(MANIFEST_SOURCE, 'utf8'), 'utf8')
   log('AndroidManifest 已注入（VPN 权限 + AppVpnService 声明）')
+}
+
+/**
+ * 把本仓库维护的 Android 图标注入到 Tauri 生成的工程里。
+ *
+ * `tauri android init` 会放一套 **Tauri 默认图标**（黄蓝双环），
+ * 与本项目的树形 Logo 完全无关 —— 用户装了之后桌面图标还是 Tauri 的。
+ * 图标由 `pnpm tauri icon src/assets/icon.png -o <tmp>` 生成后固化到
+ * `src-tauri/mobile/android-res/`：它是构建产物目录之外的事实来源，
+ * 重跑 init 后由本脚本恢复。
+ *
+ * 同时删掉 Tauri 遗留的两份矢量默认图标：adaptive icon 走
+ * `@mipmap/ic_launcher_foreground`，而残留的 `drawable-v24/..._foreground.xml`
+ * 在部分 ROM 上会被优先解析，导致图标时好时坏。
+ */
+function syncAndroidResources() {
+  if (!existsSync(ANDROID_RES_SOURCE)) {
+    throw new Error(`Android 资源目录不存在：${ANDROID_RES_SOURCE}`)
+  }
+
+  const junk = [
+    join(ANDROID_RES_TARGET, 'drawable', 'ic_launcher_background.xml'),
+    join(ANDROID_RES_TARGET, 'drawable-v24', 'ic_launcher_foreground.xml'),
+  ]
+  for (const file of junk) {
+    rmSync(file, { force: true })
+  }
+
+  for (const entry of readdirSync(ANDROID_RES_SOURCE)) {
+    const source = join(ANDROID_RES_SOURCE, entry)
+    const target = join(ANDROID_RES_TARGET, entry)
+    if (!existsSync(target)) {
+      cpSync(source, target, { recursive: true, force: true })
+      continue
+    }
+    // 只覆盖同名文件，不清空目标目录（Tauri 自己生成的
+    // values/colors.xml、字符串等资源还要留着）。
+    for (const name of readdirSync(source)) {
+      cpSync(join(source, name), join(target, name), { recursive: true, force: true })
+    }
+  }
+  log('Android 图标已注入（树形 Logo + adaptive icon）')
 }
 
 /** 幂等地把一段文本插入到锚点之后（锚点不存在则抛错）。 */
@@ -250,6 +294,7 @@ function main() {
 
   syncKotlinSources()
   syncAndroidManifest()
+  syncAndroidResources()
 
   const original = readFileSync(GRADLE_FILE, 'utf8')
   const patched = [
