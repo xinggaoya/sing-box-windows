@@ -692,3 +692,65 @@ pnpm tauri android build --target aarch64 x86_64
 | 命令集 | desktop **89**（整合前 88 + 显式登记 1）/ mobile **57** |
 | `shared/` 层 `crate::desktop::` 真实引用 | ✅ **0**（2 处均为约束说明的文档注释） |
 | release APK | ✅ 211 MB，双 ABI，已签名（与旧应用同密钥），`zipalign -P 16` 通过 |
+
+
+---
+
+## 第五轮：窄屏实测（390px）与功能可达性
+
+用浏览器在 **390×844** 视口逐页核对（首页 / 订阅 / 代理 / 连接 / 日志 / 设置）。
+
+### 实测结论：窄屏基础设施本就完备
+
+| 页面 | 窄屏表现 | 依据 |
+| --- | --- | --- |
+| 连接 | 宽表横向滚动 | `.connection-table-wrap { overflow-x: auto }` + `min-width: 1200px` |
+| 日志 | 宽表横向滚动 | `.log-table-wrap { overflow-x: auto }` + `min-width: 860px` |
+| 代理 | 分栏变纵排 | `@media (max-width: 960px) { .split-view { flex-direction: column } }` |
+| 页面骨架 | 两级断点 | `@media (max-width: 768px / 600px)` |
+| 底部导航 | 触控目标 56px | 满足 44px 最小触控尺寸 |
+
+因此 B3 计划的「宽表转卡片」**不做**：收益只是观感（横向滚动已能让内容可达），
+而成本是**在无真机的情况下盲改视觉**（浏览器只能连到桌面后端，
+返回桌面端能力，无法真实复现移动端布局）。风险大于收益。
+
+### 发现并修复：功能可达性
+
+移动端底部 Tab 只有 6 个高频页面，「出站」与「规则」**没有任何入口**
+→ 这两个页面在移动端**功能不可达**。
+
+修法：从代理页工具栏进入（它们本就是「代理」的子概念），桌面端侧栏保持原样。
+新增守护测试锁住这两个入口。
+
+### 发现并修复：能力探测的语义
+
+`usePlatformCapabilities` 里 `loaded` 在探测**失败**时也会置 true，
+于是「探测成功才渲染导航」的条件形同虚设（M8 的修复实际没生效）。
+
+拆成两个状态：
+- `loaded`：探测**结束**（用于「别再重复请求」）
+- `probed`：探测**成功**（能力开关是后端给的真实值，不是兜底值）
+
+导航改回按 `isMobile` 切，不依赖探测是否成功 —— 探测失败实际只发生在
+「浏览器直连调试但桌面应用没启动」这类场景，那时保持导航可用比切换到
+错误的导航更重要；反过来若加 `probed &&`，桌面端探测失败时会连侧栏都没有，
+用户无法在页面间导航 —— 那是更严重的功能不可达。
+
+能力类 UI（系统代理卡片、TUN 卡片、更新板块）仍按 `supports_*` 显隐，
+探测失败时全为 false → 隐藏，符合「不知道就不显示」。
+
+### 门禁（本轮后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **431 passed** |
+| `cargo test -p singbox-core` | ✅ **184 passed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `cargo ndk -t arm64-v8a check` | ✅ |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **254 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **42 passed** |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+| 工作区 | ✅ clean |
