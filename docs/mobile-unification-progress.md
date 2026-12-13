@@ -1,10 +1,3 @@
-# 实施台账：安卓端并入本仓库
-
-> **这份台账记录每一步的完成情况、门禁基线与评审结论。**
-> 目标与方案见 `docs/mobile-unification-design.md`，
-> 任务分解见 `docs/mobile-unification-implementation-plan-2.md`，
-> 与计划的差异见该文档的「实施结果对照」一节。
-
 # SDD ledger — plan: docs/mobile-unification-implementation-plan.md
 
 Spec: docs/mobile-unification-design.md
@@ -599,5 +592,60 @@ pnpm tauri android build --target aarch64 x86_64
 | `pnpm lint` / `type-check` / `format` | ✅ |
 | `pnpm test` | ✅ **253 passed** / 22 files |
 | `pnpm test:scripts` | ✅ **36 passed**（新增 2 条 stripComments 自检） |
+| `pnpm test:i18n` | ✅ 573 keys |
+| `src/types/generated` | ✅ 内容零变化 |
+
+
+---
+
+## 第三轮复评（独立评审代理）
+
+复评范围：`7311390..6eb3b08`，结论 **Changes requested**。
+
+判定：上一轮的 C-1 **主路径**已修好，但「启动恢复」路径没覆盖 → Critical 的
+**危害本身**仍然活着（受影响用户升级后端口仍开着）；I-5 的 CONNECTED 守卫
+**没覆盖它声称的场景**；I-2 的顺序调换**引入了另一种静默失效**。
+
+### 本轮修复
+
+| 编号 | 严重度 | 问题 | 修复 |
+| --- | --- | --- | --- |
+| C-1 残留 | 🔴 Critical | **启动恢复路径不清洗历史脏配置** —— `ensure_singbox_config` 在「配置已存在且合法」时直接返回，整条补丁链都不跑；从 `.bak` 恢复也是逐字复制。对上一轮 build 写出过 `services:[api]` 的用户：升级后若订阅刷新失败（离线 / 无活动订阅），**无鉴权的 127.0.0.1:12081 控制端口仍然开着** | 启动时（配置已存在 / 从 .bak 恢复后）做平台感知的清洗；「只改端口」补丁路径同样清洗（第三方配置里就可能带着）；`remove_api_service_entry` 提到 crate 公开 API；补 2 条守护用例 |
+| I-5 残留 | 🟠 Important | CONNECTED 守卫用的是**服务实例代次**，而它只在 `onCreate` 变化 →「同一实例内连接中→断开→再连」时代次不变，过期回调照样写 CONNECTED → `state=connected` 而 `kernel_running=false` | 引入**启动代次**（`startTunnel` 递增、`stopTunnel` 作废进行中的启动），与实例代次双判据 |
+| Important-2 | 🟠 Important | 剥离顺序调换引入新的静默失效：注释 / char 字面量 / 原始字符串里**一个不成对的引号**会让字符串正则跨行吞代码。实测本仓库已有 2 个文件踩中（`update_service.rs` 44%→11%，238 行被吞） | 改成**单趟词法扫描器**（`scripts/strip-rust-comments.mjs`）：按词法跳过行注释、块注释（可嵌套）、普通字符串、原始字符串、字符字面量，并区分生命周期标注；守护补 6 条（含「剥离不会吞掉 `crate::` 引用」的兜底） |
+| Important-3 | 🟠 Important | `submit` 重构成走 `submitAsync` 后异常被 `completeExceptionally` 吞掉且没人 `get()` → 生命周期动作失败时日志里什么都没有 | 用 `whenComplete` 显式打日志 |
+| Important-4 | 🟠 Important | Rust 侧 `run_mobile_plugin` 内部是**无超时**的阻塞等待 → Kotlin 卡住就永久挂住并占住一个 tokio worker | 改用 `run_mobile_plugin_async` + Rust 侧超时（35s > Kotlin 侧重载的 30s） |
+| Minor-1 | Minor | setup 脚本 `readdirSync` 早于 `mkdirSync` → 半初始化状态 ENOENT 崩 | 调整顺序 |
+| Minor-2 | Minor | 注释称 Tauri 的 `generated/`「不在拷贝目标内」——**与事实不符**（它在 `cn/moncn/singbox/generated`，**在**目标目录内） | 清理改用**白名单**（只删 `vpn/` 与顶层 `*.kt`），明确排除 `generated/` |
+| Minor-3 | Minor | epoch 注释说「启动也推进」，实际只有创建实例与成功释放推进 | 修正注释，并注明代次**不覆盖**「同实例重连」（那是启动代次的职责） |
+| Minor-4 | Minor | `SingBoxEngine.start()` 复用分支失败时 native 句柄泄漏（catch 只关局部 instance，此分支为 null） | 复用分支失败时也关掉老的 CommandServer |
+| Minor-5 | Minor | `apply_app_settings_to_config` 是无 profile 的公开 API（footgun） | 改为必须显式传 `&PlatformProfile` |
+
+### 复评确认已修好的
+
+- **C-1 主路径**：`generate_config_with_nodes` 的 profile 是**必填形参**，
+  编译器强制 4 个调用点全部传；`ensure_api_service` 的调用点在
+  `if ownership.managed` **之外** → 外来配置也会被清理。
+- **守护用例有效性**：复评推演了「`services: []` 空数组」的情形——
+  `services_of` 返回 `Some(&[])` → `is_none()` 为 false → 断言**变红**，
+  即断言比预期更严；桌面端正向对照让「生成器整体不写 services」会 panic，
+  不可能恒真。
+- **I-1 契约字段派生**：结构体加字段 → 字面量编译错误 + 集合不等，**双向漂移都抓住**。
+- **epoch 守卫不泄漏**：命令服务是全局单例，新实例会复用它 →
+  「常驻复用避免 Go 堆增长」的设计意图反而被保住了。
+- **桌面端零行为变化**：黄金样本 + `desktop_profile_output_matches_legacy_default` 全绿；
+  `src/types/generated` numstat 全 0/0。
+
+### 门禁（第三轮修复后）
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo fmt` / `clippy -D warnings` | ✅ |
+| `cargo test --workspace` | ✅ **431 passed** |
+| `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed** |
+| `cargo test -p singbox-core` | ✅ **184 passed**（含 4 条黄金样本守护） |
+| `pnpm lint` / `type-check` / `format` | ✅ |
+| `pnpm test` | ✅ **253 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **40 passed** |
 | `pnpm test:i18n` | ✅ 573 keys |
 | `src/types/generated` | ✅ 内容零变化 |
