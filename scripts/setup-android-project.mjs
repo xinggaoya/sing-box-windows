@@ -130,7 +130,9 @@ function patchSigningConfig(content) {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                // storeFile 相对 **rootProject**（gen/android/）解析，
+                // 不是相对 app 模块 —— 否则会拼成 app/app/signing/...。
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
