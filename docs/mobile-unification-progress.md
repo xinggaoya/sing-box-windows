@@ -782,7 +782,7 @@ pnpm tauri android build --target aarch64 x86_64
 | **Critical** | 「连接中 → 立刻断开」：迟到的启动在断开之后才建 TUN，`stopTunnel` 当时看到的是空句柄 → TUN fd 泄漏 / 无人读取的隧道 | ✅ 代次不匹配且状态为 IDLE 时回滚（关 TUN + 停内核）；`openTunForCore` 在 IDLE 时拒绝建立；`onDestroy` 兜底关闭 |
 | Important | 排在 stop 之后的 reload 会把内核重新拉起，撤销用户的「断开」 | ✅ `reload()` 在内核已停时直接返回失败 |
 | Important | 服务实例被系统重建后复用旧 CommandServer → `openTun` 打到已销毁的旧 Service | ✅ 记录 `boundPlatform`，身份不同则重建；启动守卫容忍「内核属于旧实例」 |
-| Important | 内核崩溃后没有自愈路径，用户必须手动断开再连 | ✅ 复用失败时彻底释放并**重建一次**再试 |
+| Important | 内核崩溃后没有自愈路径，用户必须手动断开再连 | ✅ 复用失败时彻底释放并**重建一次**再试；`reload` 失败时回写 `coreRunning=false`，让 `info` 报「内核未运行」，下一次管理动作就会走 start 并触发重建 |
 | Important | `START_STICKY` + null intent 重启 → 空壳服务，状态停在「已连接」 | ✅ 改 `START_NOT_STICKY`；null intent 直接 `stopSelf()` |
 | Important | 首次 VPN 授权弹窗可能超过 35s → 前端报超时，用户授权后却真的连上了 | ✅ `start` 使用独立的长超时（10 分钟） |
 | Minor | 用户从系统设置撤销 VPN 后状态不更新 | ✅ 补 `onRevoke()` |

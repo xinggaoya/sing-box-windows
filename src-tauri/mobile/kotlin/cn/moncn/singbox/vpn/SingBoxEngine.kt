@@ -317,6 +317,16 @@ object SingBoxEngine {
             return Result.failure(IllegalStateException("内核未运行"))
         }
         return runCatching { instance.startOrReloadService(configJson, OverrideOptions()) }
+            .onFailure { error ->
+                Log.e(TAG, "reload failed, marking core as stopped", error)
+                // 重载失败通常意味着内核实例已经不在了（Go 侧崩溃 / native
+                // 句柄失效）。若继续报 `coreRunning = true`，Rust 侧的
+                // auto_manage 会永远走 reload 分支、永远失败，用户只能手动
+                // 「断开 → 连接」。置为 false 后 `info` 会报「内核未运行」，
+                // 下一次管理动作会走 start —— 而 start 的复用分支失败时会
+                // 彻底重建命令服务（见 start()），自愈链路才闭合。
+                coreRunning = false
+            }
     }
 
     private val handler = object : CommandServerHandler {
