@@ -115,10 +115,14 @@ pub struct PlatformProfile {
     /// 桌面端需要（外置内核靠它提供 gRPC-Web）；移动端不需要
     /// （进程内 libbox 自带 `CommandServer`，走 `command.sock`）。
     pub write_api_service: bool,
-    /// TUN 适配器的接口名。
+    /// TUN 适配器的接口名（平台提示）。
     ///
-    /// 桌面端由系统分配（`None` → sing-box 自行选择）；
-    /// 移动端必须显式指定（`VpnService` / NetworkExtension 建立的接口名固定）。
+    /// ⚠️ 当前配置生成器**不消费**这个字段：桌面端由 `TunProfile` 自己
+    /// 决定（Windows/Linux 固定 `singbox_tun`、macOS 交给系统）；
+    /// 移动端写不写都行 —— libbox / NetworkExtension 由系统创建接口
+    /// （`tun0` / `utunN`），会忽略 `interface_name`。
+    ///
+    /// 保留它只是为了给后续平台（如需要显式命名接口的实现）一个落点。
     pub tun_interface_name: Option<String>,
 }
 
@@ -138,8 +142,8 @@ impl PlatformProfile {
 
     /// 移动端 profile 的默认值（进程内内核）。
     ///
-    /// `tun_interface_name` 由调用方按 `VpnService` 实际建立的接口名填入，
-    /// 这里留 `None`（由 `with_tun_interface_name` 设置）。
+    /// `tun_interface_name` 留 `None`：接口由系统创建，名字由系统决定，
+    /// 配置里的 `interface_name` 会被 libbox 忽略。
     pub fn mobile(platform: Platform) -> Self {
         Self {
             platform,
