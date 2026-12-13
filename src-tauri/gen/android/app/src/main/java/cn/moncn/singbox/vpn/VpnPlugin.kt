@@ -1,0 +1,166 @@
+package cn.moncn.singbox.vpn
+
+import android.app.Activity
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
+import androidx.activity.result.ActivityResult
+import androidx.core.content.ContextCompat
+import app.tauri.annotation.ActivityCallback
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+
+/**
+ * 安卓端 Tauri 插件：VPN 与进程内内核的控制面。
+ *
+ * ## 职责边界
+ *
+ * 这个插件只负责**系统层**与**内核进程**的操作：
+ *
+ * - 申请 VPN 权限、建立 / 关闭 TUN；
+ * - 启停进程内 libbox（`CommandServer`）；
+ * - 汇报内核命令通道（unix socket）的位置。
+ *
+ * **所有数据都不经过这里**——状态、连接、日志、代理组都由 Rust 侧通过
+ * `command.sock` 的原生 gRPC 直接读取（见 `crates/singbox-api` 的 `grpc_native`）。
+ * 旧安卓项目里那份 Kotlin 版 gRPC 客户端（`DefaultCoreGateway`，约 400 行）
+ * 因此被整体删除。
+ *
+ * ## 通信方向
+ *
+ * Tauri 的安卓插件只有 **Rust → Kotlin** 单向调用（`run_mobile_plugin`），
+ * 没有反向消息通道。因此内核发起「重载配置」这类 Kotlin → Rust 的诉求，
+ * 采用**标记 + Rust 轮询**：`[VpnConfigProvider]` 记录请求，Rust 在状态轮询
+ * 时顺带消费。
+ */
+@TauriPlugin
+class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
+
+    // Plugin 基类的 activity 是 private，子类无法访问；这里自己留一份。
+    private val activity: Activity = appActivity
+
+    @InvokeArg
+    class StartArgs {
+        /** Rust 侧生成的配置文件绝对路径 */
+        lateinit var configPath: String
+    }
+
+    @InvokeArg
+    class ReloadArgs {
+        /** 新配置内容 */
+        lateinit var configJson: String
+    }
+
+    /**
+     * 启动 VPN 与内核。
+     *
+     * 先申请 VPN 权限（用户可见的系统授权弹窗），授权通过后再拉起
+     * `AppVpnService`，由它建立 TUN 并启动进程内 libbox。
+     */
+    @Command
+    fun start(invoke: Invoke) {
+        val args = invoke.parseArgs(StartArgs::class.java)
+        val prepareIntent = VpnService.prepare(activity)
+        if (prepareIntent != null) {
+            // 需要用户授权：走 Activity 回调，授权结果回来后继续
+            pendingConfigPath = args.configPath
+            startActivityForResult(invoke, prepareIntent, "onVpnPermissionResult")
+            return
+        }
+        launchService(args.configPath)
+        invoke.resolve()
+    }
+
+    /** 用户授权结果 */
+    @ActivityCallback
+    fun onVpnPermissionResult(invoke: Invoke, result: ActivityResult) {
+        if (result.resultCode == Activity.RESULT_OK) {
+            val path = pendingConfigPath
+            pendingConfigPath = null
+            if (path.isNullOrBlank()) {
+                invoke.reject("缺少配置文件路径")
+                return
+            }
+            launchService(path)
+            invoke.resolve()
+        } else {
+            invoke.reject("用户未授予 VPN 权限")
+        }
+    }
+
+    /** 关闭 VPN 与内核 */
+    @Command
+    fun stop(invoke: Invoke) {
+        val intent = Intent(activity, AppVpnService::class.java).apply {
+            action = AppVpnService.ACTION_STOP
+        }
+        runCatching { activity.startService(intent) }
+            .onFailure {
+                // 服务未在运行时 startService 会抛 IllegalStateException，属正常情况
+            }
+        invoke.resolve()
+    }
+
+    /**
+     * 用新配置重载内核（不重建 TUN）。
+     *
+     * 由 Rust 侧在「订阅更新 / 设置变更 / 内核请求重载」时调用。
+     */
+    @Command
+    fun reload(invoke: Invoke) {
+        val args = invoke.parseArgs(ReloadArgs::class.java)
+        val result = SingBoxEngine.reload(args.configJson)
+        if (result.isFailure) {
+            invoke.reject("重载内核失败：${result.exceptionOrNull()?.message}")
+            return
+        }
+        invoke.resolve()
+    }
+
+    /**
+     * 汇报当前运行状态与内核命令通道的位置。
+     *
+     * Rust 侧据此构造原生 gRPC 传输（unix socket）。
+     */
+    @Command
+    fun info(invoke: Invoke) {
+        val filesDir = activity.filesDir.absolutePath
+        val payload = JSObject()
+            .put("state", VpnStateStore.state.name.lowercase())
+            .put("lastError", VpnStateStore.lastError)
+            .put("filesDir", filesDir)
+            .put("commandSocket", "$filesDir/command.sock")
+            .put("kernelRunning", SingBoxEngine.isRunning)
+        invoke.resolve(payload)
+    }
+
+    /**
+     * 消费「内核请求重载配置」的标记。
+     *
+     * 返回 true 表示内核请求过重载，Rust 侧应重新生成配置并调用 [reload]。
+     */
+    @Command
+    fun consumeReloadRequest(invoke: Invoke) {
+        // resolve 只接受对象；布尔值用 resolveObject 走通用序列化
+        invoke.resolveObject(VpnConfigProvider.consumeReloadRequested())
+    }
+
+    private fun launchService(configPath: String) {
+        val intent = Intent(activity, AppVpnService::class.java).apply {
+            action = AppVpnService.ACTION_START
+            putExtra(AppVpnService.EXTRA_CONFIG_PATH, configPath)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(activity, intent)
+        } else {
+            activity.startService(intent)
+        }
+    }
+
+    /** 等待 VPN 授权期间暂存的配置路径 */
+    private var pendingConfigPath: String? = null
+}

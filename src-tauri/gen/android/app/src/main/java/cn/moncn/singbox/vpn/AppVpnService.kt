@@ -1,0 +1,401 @@
+package cn.moncn.singbox.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.net.ProxyInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
+import androidx.core.app.NotificationCompat
+import cn.moncn.singbox.MainActivity
+import cn.moncn.singbox.R
+import io.nekohasekai.libbox.Notification as LibboxNotification
+import io.nekohasekai.libbox.RoutePrefixIterator
+import io.nekohasekai.libbox.TunOptions
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+
+class AppVpnService : android.net.VpnService() {
+    private var vpnInterface: android.os.ParcelFileDescriptor? = null
+    private val platform by lazy { PlatformInterfaceBridge(this, this) }
+    val wifiManager: WifiManager? by lazy { getSystemService(WifiManager::class.java) }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * 关闭内核专用的作用域。
+     *
+     * 内核关闭（`closeService` 内含 `runtimeDebug.FreeOSMemory`）是阻塞调用，
+     * 放在主线程会有 ANR 风险；同时它不能随着 [serviceScope] 一起被取消，
+     * 否则 `stopSelf()` 触发的 `onDestroy()` 会把正在进行的关闭流程打断。
+     */
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val isStarting = AtomicBoolean(false)
+
+    /** 最近一次准备好的运行配置，供内核发起重载时同步取用 */
+    @Volatile
+    private var preparedConfig: String? = null
+
+    /** Rust 侧生成的配置文件路径（由 VpnPlugin 通过 Intent 传入） */
+    @Volatile
+    private var pendingConfigPath: String? = null
+
+    override fun onBind(intent: Intent?): IBinder? {
+        return super.onBind(intent)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        LibboxBootstrap.initialize(this)
+        DefaultNetworkMonitor.initialize(this)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        serviceScope.cancel()
+        // 兜底：服务被系统销毁时内核也必须关闭，否则下次无法重新启动 VPN。
+        shutdownScope.launch {
+            // 服务销毁 = 进程内不再需要内核，彻底释放命令服务
+            runCatching { SingBoxEngine.release() }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_START -> {
+                pendingConfigPath = intent.getStringExtra(EXTRA_CONFIG_PATH)
+                startTunnel()
+            }
+            ACTION_STOP -> stopTunnel()
+        }
+        return START_STICKY
+    }
+
+    private fun startTunnel() {
+        if (vpnInterface != null || SingBoxEngine.isRunning || isStarting.get()) {
+            return
+        }
+        if (!isStarting.compareAndSet(false, true)) {
+            return
+        }
+        VpnStateStore.update(VpnState.CONNECTING)
+        val notification = buildNotification("连接中")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        // 首次启动可能伴随规则下载，放到后台避免阻塞 UI。
+        serviceScope.launch {
+            val result = try {
+                // 配置由 Rust 侧生成并落盘（共享的配置生成逻辑只有一份），
+                // 这里只负责读文件并交给内核。
+                val configPath = pendingConfigPath
+                if (configPath.isNullOrBlank()) {
+                    error("缺少配置文件路径")
+                }
+                val appliedConfig = java.io.File(configPath).readText()
+                preparedConfig = appliedConfig
+                SingBoxEngine.start(appliedConfig, platform, serverCallbacks)
+            } catch (error: Exception) {
+                CoreStartResult(
+                    ok = false,
+                    error = error.message ?: "core start failed"
+                )
+            }
+            mainHandler.post {
+                isStarting.set(false)
+                if (!result.ok) {
+                    VpnStateStore.update(VpnState.ERROR, result.error)
+                    stopTunnel(resetState = false)
+                    return@post
+                }
+                VpnStateStore.update(VpnState.CONNECTED)
+                notifyStatus("已连接")
+            }
+        }
+    }
+
+    private fun stopTunnel(resetState: Boolean = true) {
+        isStarting.set(false)
+        // 关闭内核是阻塞 native 调用，必须离开主线程；
+        // 且使用 shutdownScope，避免被 onDestroy 的 serviceScope.cancel() 打断。
+        shutdownScope.launch {
+            // 命令通道由 Rust 侧自行管理（原生 gRPC），这里只需关掉内核实例
+            runCatching { SingBoxEngine.stop() }
+        }
+        vpnInterface?.close()
+        vpnInterface = null
+        preparedConfig = null
+        if (resetState) {
+            VpnStateStore.update(VpnState.IDLE)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /**
+     * 内核命令服务回调。
+     *
+     * 内核侧发起「停止服务 / 重载配置」时，通过该桥接回到应用层执行。
+     */
+    private val serverCallbacks = object : CoreServerCallbacks {
+        override fun onStopRequested() {
+            mainHandler.post { stopTunnel() }
+        }
+
+        override fun onReloadRequested(): String? {
+            // 该回调运行在内核的 Go 线程上，不能在这里做阻塞 IO；
+            // 直接返回已缓存的配置，并把刷新动作放到后台线程。
+            // 内核线程要求同步返回配置：先给当前缓存配置（内核立即用旧配置继续跑），
+            // 同时打标记让 Rust 侧重新生成配置后再重载一次。
+            val cached = preparedConfig
+            VpnConfigProvider.markReloadRequested()
+            return cached
+        }
+    }
+
+    private fun buildNotification(status: String): Notification {
+        val channelId = ensureChannel()
+        val intent = Intent(this, MainActivity::class.java)
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pendingIntent = PendingIntent.getActivity(this, 0, intent, flags)
+        return NotificationCompat.Builder(this, channelId)
+            .setContentTitle("SingBox VPN")
+            .setContentText(status)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .build()
+    }
+
+    private fun notifyStatus(status: String) {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager?.notify(NOTIFICATION_ID, buildNotification(status))
+    }
+
+    private fun ensureChannel(): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = getSystemService(NotificationManager::class.java)
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "VPN",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            manager?.createNotificationChannel(channel)
+        }
+        return CHANNEL_ID
+    }
+
+    fun openTunForCore(options: TunOptions): Int {
+        vpnInterface?.close()
+        vpnInterface = null
+
+        val builder = Builder()
+            .setSession(VpnDefaults.SESSION_NAME)
+            .setMtu(options.mtu)
+
+        var addressCount = 0
+        var tunInet4Address: String? = null
+        var tunInet4Prefix = VpnDefaults.PREFIX
+        val inet4 = options.inet4Address
+        while (inet4.hasNext()) {
+            val prefix = inet4.next()
+            builder.addAddress(prefix.address(), prefix.prefix())
+            addressCount++
+            if (tunInet4Address == null) {
+                tunInet4Address = prefix.address()
+                tunInet4Prefix = prefix.prefix()
+            }
+        }
+        addressCount += addAddresses(builder, options.inet6Address)
+        if (addressCount == 0) {
+            builder.addAddress(VpnDefaults.ADDRESS, VpnDefaults.PREFIX)
+            tunInet4Address = VpnDefaults.ADDRESS
+            tunInet4Prefix = VpnDefaults.PREFIX
+        }
+
+        // DNS 服务器地址：内核按「TUN 地址 + 1」派生，对 /30 前缀恰好落在子网广播地址上，
+        // 而 Linux 会丢弃发往广播地址的报文 —— 系统 DNS 查询根本进不了 TUN，
+        // 表现为 WiFi「无网络」感叹号、所有应用无法联网、域名分流全部失效。
+        // 这里基于实际下发的 TUN 地址重新推导一个可用的主机地址。
+        val suggestedDns = runCatching {
+            val iterator = options.getDNSServerAddress()
+            val candidates = mutableListOf<String>()
+            while (iterator.hasNext()) {
+                candidates.add(iterator.next())
+            }
+            // 优先选 IPv4 地址：IPv6 在多数移动网络下不可用
+            candidates.firstOrNull { TunAddressPlan.parseIpv4(it) != null }
+                ?: candidates.firstOrNull()
+        }.getOrNull()
+        val dnsPlan = TunAddressPlan.resolveDnsAddress(tunInet4Address, tunInet4Prefix, suggestedDns)
+        val dnsAddress = dnsPlan.address.ifBlank { VpnDefaults.DNS }
+        builder.addDnsServer(dnsAddress)
+        if (dnsPlan.hostRouteRequired) {
+            // 前缀 >= 31 时子网内没有第二个主机位，只能显式补一条主机路由
+            runCatching { builder.addRoute(dnsAddress, 32) }
+                .onFailure { Log.w(TAG, "add dns host route failed", it) }
+        }
+
+        var routeCount = 0
+        routeCount += addRoutes(builder, options.inet4RouteAddress)
+        routeCount += addRoutes(builder, options.inet6RouteAddress)
+        routeCount += addRoutes(builder, options.inet4RouteRange)
+        routeCount += addRoutes(builder, options.inet6RouteRange)
+        if (routeCount == 0) {
+            builder.addRoute("0.0.0.0", 0)
+            builder.addRoute("::", 0)
+        }
+
+        logRouteExcludes(options)
+        applyPackageRules(builder, options)
+        applyHttpProxy(builder, options)
+        applyUnderlyingNetworks(builder)
+
+        vpnInterface = builder.establish()
+        if (vpnInterface == null) {
+            error("vpn establish failed")
+        }
+
+        return vpnInterface?.fd ?: error("tun fd unavailable")
+    }
+
+    fun notifyCoreNotification(notification: LibboxNotification) {
+        Log.i("Libbox", "notification: ${notification.title} ${notification.body}")
+    }
+
+    /** 取消内核下发的通知（Android 端目前不落地内核通知，仅记录） */
+    fun cancelCoreNotification(identifier: String, typeID: Int) {
+        Log.i("Libbox", "cancel notification: $identifier (type=$typeID)")
+    }
+
+    private fun addAddresses(builder: Builder, iterator: RoutePrefixIterator): Int {
+        var count = 0
+        while (iterator.hasNext()) {
+            val prefix = iterator.next()
+            builder.addAddress(prefix.address(), prefix.prefix())
+            count++
+        }
+        return count
+    }
+
+    private fun addRoutes(builder: Builder, iterator: RoutePrefixIterator): Int {
+        var count = 0
+        while (iterator.hasNext()) {
+            val prefix = iterator.next()
+            builder.addRoute(prefix.address(), prefix.prefix())
+            count++
+        }
+        return count
+    }
+
+    private fun logRouteExcludes(options: TunOptions) {
+        val entries = mutableListOf<String>()
+        val ipv4 = options.inet4RouteExcludeAddress
+        while (ipv4.hasNext()) {
+            entries.add(ipv4.next().string())
+        }
+        val ipv6 = options.inet6RouteExcludeAddress
+        while (ipv6.hasNext()) {
+            entries.add(ipv6.next().string())
+        }
+        if (entries.isNotEmpty()) {
+            Log.i("AppVpnService", "route excludes: ${entries.joinToString()}")
+        }
+    }
+
+    private fun applyPackageRules(builder: Builder, options: TunOptions) {
+        val include = options.includePackage
+        if (include.hasNext()) {
+            while (include.hasNext()) {
+                runCatching { builder.addAllowedApplication(include.next()) }
+                    .onFailure { Log.w("AppVpnService", "allow app failed", it) }
+            }
+            return
+        }
+
+        // 排除自身进程，避免核心连接被 VPN 回环捕获导致无法联网。
+        runCatching { builder.addDisallowedApplication(packageName) }
+            .onFailure { Log.w("AppVpnService", "disallow self failed", it) }
+
+        val exclude = options.excludePackage
+        while (exclude.hasNext()) {
+            runCatching { builder.addDisallowedApplication(exclude.next()) }
+                .onFailure { Log.w("AppVpnService", "disallow app failed", it) }
+        }
+    }
+
+    private fun applyHttpProxy(builder: Builder, options: TunOptions) {
+        if (!options.isHTTPProxyEnabled) {
+            return
+        }
+        val host = options.httpProxyServer
+        val port = options.httpProxyServerPort
+        if (host.isNullOrBlank() || port <= 0) {
+            return
+        }
+
+        val bypass = mutableListOf<String>()
+        val bypassIterator = options.httpProxyBypassDomain
+        while (bypassIterator.hasNext()) {
+            bypass.add(bypassIterator.next())
+        }
+
+        val proxy = ProxyInfo.buildDirectProxy(host, port, bypass)
+        builder.setHttpProxy(proxy)
+    }
+
+    private fun applyUnderlyingNetworks(builder: Builder) {
+        // setUnderlyingNetworks 需要 API 33（Android 13），低版本调用会抛
+        // UnsupportedOperationException，导致 VPN 直接起不来。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return
+        }
+        val connectivity = getSystemService(ConnectivityManager::class.java) ?: return
+        val networks = connectivity.allNetworksCompat().filter { network ->
+            val caps = connectivity.getNetworkCapabilities(network) ?: return@filter false
+            !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        }
+        if (networks.isNotEmpty()) {
+            runCatching { builder.setUnderlyingNetworks(networks.toTypedArray()) }
+                .onFailure { Log.w(TAG, "set underlying networks failed", it) }
+        }
+    }
+
+    companion object {
+        const val ACTION_START = "cn.moncn.singbox.vpn.ACTION_START"
+        const val ACTION_STOP = "cn.moncn.singbox.vpn.ACTION_STOP"
+
+        /** Intent 附带的配置文件路径（Rust 侧生成） */
+        const val EXTRA_CONFIG_PATH = "cn.moncn.singbox.vpn.CONFIG_PATH"
+        private const val TAG = "AppVpnService"
+        private const val CHANNEL_ID = "singbox_vpn"
+        private const val NOTIFICATION_ID = 2001
+    }
+}

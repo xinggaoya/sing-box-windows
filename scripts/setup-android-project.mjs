@@ -1,0 +1,151 @@
+#!/usr/bin/env node
+/**
+ * 初始化 / 重建 Tauri Android 工程。
+ *
+ * `pnpm tauri android init` 生成的是**骨架**，本工程还需要在骨架上叠加：
+ *
+ * 1. `tauri.android.conf.json`：移动端专属配置（identifier / 窗口尺寸 / CSP）；
+ * 2. Gradle：`libbox.aar` 依赖、ABI 限定、minSdk、**applicationId 保持旧包名**；
+ * 3. Kotlin 源码：`vpn/` 包（VPN service + Tauri 插件 + libbox 桥接）；
+ * 4. AndroidManifest：VPN 权限与 `AppVpnService` 声明。
+ *
+ * 其中 3、4 的源码**在本仓库内**（`src-tauri/gen/android/app/src/main/`），
+ * 只有 Gradle 配置会被 `init` 覆盖，因此这里把补丁固化成脚本，
+ * 保证任何人重跑 init 后都能得到同样的工程。
+ */
+
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(SCRIPT_DIR, '..')
+const GRADLE_FILE = join(
+  REPO_ROOT,
+  'src-tauri',
+  'gen',
+  'android',
+  'app',
+  'build.gradle.kts',
+)
+
+const log = (message) => console.log(`[android:setup] ${message}`)
+
+/** 幂等地把一段文本插入到锚点之后（锚点不存在则抛错）。 */
+function insertAfter(content, anchor, addition) {
+  if (!content.includes(anchor)) {
+    throw new Error(`Gradle 补丁锚点不存在：${anchor}`)
+  }
+  if (content.includes(addition.trim())) {
+    return content
+  }
+  return content.replace(anchor, `${anchor}\n${addition}`)
+}
+
+/**
+ * applicationId 必须保持旧安卓应用的包名 `cn.moncn.sing_box_windows`。
+ *
+ * 覆盖升级要求「同包名 + 同签名」，这样用户的订阅、配置与数据库能原地保留。
+ * 而 Tauri 的 identifier 不允许下划线，所以源码包名（namespace）是
+ * `cn.moncn.singbox`，两者不同是 Android 允许的。
+ */
+function patchApplicationId(content) {
+  const legacy = 'cn.moncn.sing_box_windows'
+  if (content.includes(`applicationId = "${legacy}"`)) {
+    return content
+  }
+  return content.replace(
+    /applicationId = "[^"]*"/,
+    `applicationId = "${legacy}"`,
+  )
+}
+
+function patchNamespace(content) {
+  const target = 'cn.moncn.singbox'
+  if (content.includes(`namespace = "${target}"`)) {
+    return content
+  }
+  return content.replace(/namespace = "[^"]*"/, `namespace = "${target}"`)
+}
+
+function patchMinSdk(content) {
+  if (content.includes('minSdk = 29')) {
+    return content
+  }
+  return content.replace(/minSdk = \d+/, 'minSdk = 29')
+}
+
+function patchAbiFilters(content) {
+  if (content.includes('abiFilters')) {
+    return content
+  }
+  return insertAfter(
+    content,
+    '        targetSdk = 37',
+    `        // libbox.aar 含 4 个 ABI（约 300 MB），不限定会让 APK 体积翻数倍。
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }`,
+  )
+}
+
+function patchLibboxDependency(content) {
+  if (content.includes('libs/libbox.aar')) {
+    return content
+  }
+  return insertAfter(
+    content,
+    'dependencies {',
+    `    // 进程内 sing-box 内核（gomobile 预编译产物，约 300 MB，不入库）。
+    // 由 \`pnpm android:libbox\` 构建到 app/libs/。
+    implementation(files("libs/libbox.aar"))`,
+  )
+}
+
+function patchCoroutines(content) {
+  if (content.includes('kotlinx-coroutines-android')) {
+    return content
+  }
+  return insertAfter(
+    content,
+    '    implementation("androidx.lifecycle:lifecycle-process:2.10.0")',
+    `    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")`,
+  )
+}
+
+function main() {
+  if (!existsSync(GRADLE_FILE)) {
+    log('未找到 Android 工程，先执行 `pnpm tauri android init`')
+    execFileSync('pnpm', ['tauri', 'android', 'init', '--ci'], {
+      cwd: REPO_ROOT,
+      stdio: 'inherit',
+      env: process.env,
+    })
+  }
+
+  const original = readFileSync(GRADLE_FILE, 'utf8')
+  const patched = [
+    patchApplicationId,
+    patchNamespace,
+    patchMinSdk,
+    patchAbiFilters,
+    patchLibboxDependency,
+    patchCoroutines,
+  ].reduce((content, patch) => patch(content), original)
+
+  if (patched !== original) {
+    writeFileSync(GRADLE_FILE, patched, 'utf8')
+    log('Gradle 配置已补丁：applicationId / namespace / minSdk / abiFilters / libbox 依赖')
+  } else {
+    log('Gradle 配置无需补丁')
+  }
+}
+
+try {
+  main()
+} catch (error) {
+  console.error(`[android:setup][ERROR] ${error.message}`)
+  process.exit(1)
+}

@@ -1,4 +1,6 @@
 use crate::constants::common::log as log_constants;
+// 移动端不落文件日志，用不到工作目录。
+#[cfg(desktop)]
 use crate::shared::utils::app_util::get_work_dir_sync;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,6 +15,10 @@ use tracing_appender::{
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::{fmt, EnvFilter};
 
+// 移动端不落文件日志，这个 guard 也就用不上。
+#[cfg(desktop)]
+// 移动端不落文件日志，这个 guard 也就用不上。
+#[cfg(desktop)]
 static FILE_GUARD: OnceLock<WorkerGuard> = OnceLock::new();
 static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 const CLEANUP_INTERVAL_HOURS: u64 = 24;
@@ -48,6 +54,16 @@ pub fn create_log_sink_in(dir: PathBuf) -> io::Result<(LogSink, WorkerGuard)> {
 ///
 /// guard 存入模块级 OnceLock，保证进程存活期写入线程不被回收。
 pub fn create_log_sink() -> Option<LogSink> {
+    // 移动端（安卓 / iOS）不落文件日志：日志走 logcat（stdout），
+    // 避免在应用私有目录里留下用户无法取出的文件，也省掉目录清理任务。
+    // 桌面端维持原有的文件日志行为。
+    #[cfg(mobile)]
+    {
+        let _ = ();
+        return None;
+    }
+    #[cfg(desktop)]
+    {
     let dir = match prepare_log_dir() {
         Ok(dir) => dir,
         Err(e) => {
@@ -70,6 +86,7 @@ pub fn create_log_sink() -> Option<LogSink> {
     }
     let _ = LOG_DIR.set(dir);
     Some(sink)
+    }
 }
 
 /// 当前日志目录（供定时清理任务使用）
@@ -141,6 +158,8 @@ fn build_env_filter() -> EnvFilter {
     })
 }
 
+#[cfg(desktop)]
+#[cfg(desktop)]
 fn prepare_log_dir() -> io::Result<PathBuf> {
     let base = PathBuf::from(get_work_dir_sync());
     let log_dir = base.join(log_constants::DEFAULT_DIR);

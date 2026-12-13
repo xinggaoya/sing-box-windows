@@ -1,14 +1,21 @@
 use crate::shared::utils::log_util;
 use shared::storage::enhanced_storage_service::EnhancedStorageService;
 use std::sync::Arc;
+#[cfg(desktop)]
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+#[cfg(not(desktop))]
+use tauri::Manager;
+#[cfg(desktop)]
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
 
 // 桌面与安卓共用层（子项目②起安卓端直接引用）
 pub mod shared;
-// 桌面专属层
+// 桌面专属层（移动端不编译：托盘 / 窗口装饰 / 外置内核 / 提权）
+#[cfg(desktop)]
 pub mod desktop;
+// 移动端专属层（安卓 / 后续 iOS）
+pub mod mobile;
 // 应用常量（两端共用）
 pub mod constants;
 // sing-box 1.14+ 官方 gRPC API 客户端（独立 crate `singbox-api`）
@@ -16,11 +23,18 @@ pub use singbox_api;
 
 #[derive(Debug, Clone, Copy)]
 struct StartupLaunchContext {
+    #[cfg(desktop)]
     should_start_hidden: bool,
     should_start_lightweight: bool,
+    #[cfg(desktop)]
     close_behavior: crate::desktop::tray::TrayCloseBehavior,
 }
 
+/// 解析启动上下文（桌面端）。
+///
+/// 桌面端支持「自启时隐藏到托盘」与「轻量模式」，移动端没有托盘，
+/// 因此不需要这些状态——移动端见 `cfg(not(desktop))` 的同名函数。
+#[cfg(desktop)]
 fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> StartupLaunchContext {
     let args: Vec<String> = std::env::args().collect();
     let launched_via_autostart = args
@@ -43,6 +57,18 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> Sta
     }
 }
 
+/// 解析启动上下文（移动端）。
+///
+/// 移动端没有托盘与「自启隐藏」概念，启动时总是显示主界面。
+#[cfg(not(desktop))]
+fn resolve_startup_launch_context<R: tauri::Runtime>(
+    _app: &tauri::App<R>,
+) -> StartupLaunchContext {
+    StartupLaunchContext {
+        should_start_lightweight: false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 准备日志 sink（日志目录 + 非阻塞文件 writer）
@@ -56,7 +82,15 @@ pub fn run() {
     log_util::announce_log_dir();
 
     let builder = tauri::Builder::default();
-    builder
+    let builder = builder.plugin(tauri_plugin_os::init()); // 添加 OS 信息插件（两端共用）
+
+    // 平台专属插件：
+    // - 桌面端：托盘 / 自启 / 单实例 / 窗口状态 / 调试桥 / WebSocket
+    // - 移动端：安卓 VPN 插件（Rust → Kotlin 的控制面）
+    #[cfg(desktop)]
+    let builder = builder
+        // 统一打开外部版本页面（桌面端；移动端走系统浏览器由前端负责）
+        .plugin(tauri_plugin_opener::init())
         .on_window_event(|window, event| {
             if window.label() != "main" {
                 return;
@@ -70,8 +104,6 @@ pub fn run() {
             }
         })
         .plugin(tauri_plugin_websocket::init())
-        .plugin(tauri_plugin_os::init()) // 添加 OS 信息插件
-        .plugin(tauri_plugin_opener::init()) // 统一打开外部版本页面
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
             Some(vec!["--autostart"]),
@@ -84,8 +116,17 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         // 浏览器调试桥：让普通浏览器直连运行中的真实后端（release 构建自动跳过）
-        .plugin(tauri_plugin_web_dev_bridge::Builder::new().build())
+        .plugin(tauri_plugin_web_dev_bridge::Builder::new().build());
+
+    #[cfg(mobile)]
+    let builder = builder.plugin(crate::mobile::android::init());
+
+    builder
         .setup(move |app| {
+            // 桌面专属的启动期准备：窗口装饰状态、调试桥、托盘、隐藏窗口。
+            // 移动端没有托盘与窗口装饰，且工作目录规则不同（见下方 mobile 分支）。
+            #[cfg(desktop)]
+            {
             // 窗口按钮由系统提供（macOS 红绿灯）还是需要前端自绘：按窗口**实际**
             // 的装饰状态判定 —— macOS 的原生 Overlay 标题栏由构建期配置
             // `tauri.macos.conf.json` 决定（运行时切换样式有 GCD 延迟生效的竞态，
@@ -102,32 +143,29 @@ pub fn run() {
             // 调试桥必须在 setup 钩子里启动：`App<Wry>::invoke_key()`（合成 IPC 消息的必备
             // 参数）只在桌面运行时的 `App` 上公开，且此时窗口/webview 已创建完毕。
             tauri_plugin_web_dev_bridge::start(app)?;
-
-            // if cfg!(debug_assertions) {
-            //     app.handle().plugin(
-            //         tauri_plugin_log::Builder::default()
-            //             .level("debug")
-            //             .build(),
-            //     )?;
-            // }
-            let startup_context = resolve_startup_launch_context(app);
-            crate::desktop::tray::apply_startup_preferences(
-                startup_context.close_behavior,
-                !startup_context.should_start_hidden,
-            );
-
-            if startup_context.should_start_hidden {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Err(err) = window.hide() {
-                        tracing::warn!("启动时隐藏主窗口失败: {}", err);
-                    }
-                } else {
-                    tracing::warn!("启动时未找到 main 窗口");
-                }
             }
 
-            if let Err(err) = crate::desktop::tray::init_tray(app.handle()) {
-                tracing::error!("初始化托盘失败: {}", err);
+            let startup_context = resolve_startup_launch_context(app);
+            #[cfg(desktop)]
+            {
+                crate::desktop::tray::apply_startup_preferences(
+                    startup_context.close_behavior,
+                    !startup_context.should_start_hidden,
+                );
+
+                if startup_context.should_start_hidden {
+                    if let Some(window) = app.get_webview_window("main") {
+                        if let Err(err) = window.hide() {
+                            tracing::warn!("启动时隐藏主窗口失败: {}", err);
+                        }
+                    } else {
+                        tracing::warn!("启动时未找到 main 窗口");
+                    }
+                }
+
+                if let Err(err) = crate::desktop::tray::init_tray(app.handle()) {
+                    tracing::error!("初始化托盘失败: {}", err);
+                }
             }
 
             // 启动日志目录定时清理
@@ -140,14 +178,29 @@ pub fn run() {
             // - KernelRuntime：内核怎么跑（桌面端 = 外置进程；安卓端 = 进程内 libbox）
             // - OsProxyController：系统代理怎么开关（安卓端为空实现）
             // 必须在任何共享层业务被调用之前注册。
-            app.manage(
-                Arc::new(crate::desktop::kernel_runtime::DesktopKernelRuntime)
-                    as crate::shared::system::kernel_runtime::SharedKernelRuntime,
-            );
-            app.manage(
-                Arc::new(crate::desktop::inbound_writer::DesktopOsProxyController)
-                    as crate::shared::system::os_proxy::SharedOsProxyController,
-            );
+            #[cfg(desktop)]
+            {
+                app.manage(
+                    Arc::new(crate::desktop::kernel_runtime::DesktopKernelRuntime)
+                        as crate::shared::system::kernel_runtime::SharedKernelRuntime,
+                );
+                app.manage(
+                    Arc::new(crate::desktop::inbound_writer::DesktopOsProxyController)
+                        as crate::shared::system::os_proxy::SharedOsProxyController,
+                );
+            }
+            #[cfg(mobile)]
+            {
+                crate::mobile::android::setup(app.handle());
+                app.manage(
+                    Arc::new(crate::mobile::android::MobileKernelRuntime)
+                        as crate::shared::system::kernel_runtime::SharedKernelRuntime,
+                );
+                app.manage(
+                    Arc::new(crate::shared::system::os_proxy::NoopOsProxyController)
+                        as crate::shared::system::os_proxy::SharedOsProxyController,
+                );
+            }
 
             // 重新启用增强版存储服务（数据库）
             let enhanced_storage: Arc<OnceCell<Arc<EnhancedStorageService>>> =
@@ -198,6 +251,8 @@ pub fn run() {
                 }
 
                 // 启动时清理可能残留的内核进程，避免复用非本程序启动的内核实例。
+                // 移动端的内核在进程内，不存在残留进程，无需清理。
+                #[cfg(desktop)]
                 if let Err(e) = crate::desktop::process::manager::ProcessManager::new()
                     .kill_existing_processes(Some(&app_handle))
                     .await
@@ -216,27 +271,35 @@ pub fn run() {
                 .await;
 
                 // 后端启动后立即尝试自动管理内核（尊重 auto_start_kernel 设置）
-                crate::desktop::kernel_auto_manage::auto_manage_with_saved_config(
+                // 桌面端 = 拉起外置进程；移动端 = 交由 KernelRuntime 实现（进程内 libbox）。
+                crate::shared::system::kernel_runtime::auto_manage_kernel(
                     &app_handle,
                     false,
                     "app-start",
                 )
                 .await;
 
-                if let Err(err) =
-                    crate::desktop::tray::refresh_runtime_state_from_backend(&app_handle, true).await
+                #[cfg(desktop)]
                 {
-                    tracing::warn!("启动阶段刷新托盘运行态失败: {}", err);
-                }
+                    if let Err(err) =
+                        crate::desktop::tray::refresh_runtime_state_from_backend(&app_handle, true)
+                            .await
+                    {
+                        tracing::warn!("启动阶段刷新托盘运行态失败: {}", err);
+                    }
 
-                // 启动后台任务（自动更新检查、健康巡检等）
-                crate::desktop::system::background_tasks::start_background_tasks(&app_handle).await;
+                    // 启动后台任务（自动更新检查、健康巡检等）
+                    crate::desktop::system::background_tasks::start_background_tasks(&app_handle)
+                        .await;
+                }
                 // 启动订阅自动刷新
                 crate::shared::subscription::subscription_service::auto_update::start_subscription_auto_update(
                     &app_handle,
                 )
                 .await;
 
+                // 轻量模式（开机自启且隐藏到托盘）只存在于桌面端。
+                #[cfg(desktop)]
                 if should_start_lightweight {
                     if let Err(err) =
                         crate::desktop::tray::enter_startup_background_mode(&app_handle, true)
@@ -249,6 +312,8 @@ pub fn run() {
                         tracing::warn!("轻量模式启动后刷新托盘失败: {}", err);
                     }
                 }
+                #[cfg(not(desktop))]
+                let _ = should_start_lightweight;
             });
 
             Ok(())
@@ -271,21 +336,35 @@ pub fn run() {
             crate::shared::storage::enhanced_storage_service::db_save_active_subscription_index,
             // Core - Kernel service commands (legacy)
             // Core - Kernel service commands (legacy)
+            #[cfg(desktop)]
             crate::desktop::kernel_service::download::download_kernel,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::import::pick_kernel_import_file,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::import::import_kernel_executable,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::versioning::get_latest_kernel_version_cmd,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::versioning::get_kernel_releases_cmd,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::versioning::check_kernel_version,
             crate::shared::system::kernel_installation::get_kernel_installation,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::status::is_kernel_running,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::status::get_system_uptime,
             // Core - Kernel service commands (enhanced)
+            #[cfg(desktop)]
             crate::desktop::kernel_service::runtime::kernel_start_enhanced,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::runtime::kernel_stop_enhanced,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::runtime::kernel_restart_fast,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::status::kernel_check_health,
+            #[cfg(desktop)]
             crate::desktop::kernel_auto_manage::kernel_auto_manage,
+            #[cfg(desktop)]
             crate::desktop::kernel_service::runtime::apply_proxy_settings,
             // Core - gRPC API 交互（sing-box 1.14+ 官方 type: api）
             crate::shared::proxy_service::grpc_bridge::get_kernel_version,
@@ -314,30 +393,48 @@ pub fn run() {
             crate::shared::subscription::subscription_service::toggle_proxy_mode,
             crate::shared::subscription::subscription_service::get_current_proxy_mode,
             // System - System service commands
+            #[cfg(desktop)]
             crate::desktop::system::system_service::check_admin,
+            #[cfg(desktop)]
             crate::desktop::system::window_chrome::get_window_control_mode,
+            #[cfg(desktop)]
             crate::desktop::system::system_service::restart_as_admin,
+            #[cfg(desktop)]
             crate::desktop::system::system_service::check_network_connectivity,
+            #[cfg(desktop)]
             crate::desktop::system::system_service::wait_for_network_ready,
+            #[cfg(desktop)]
             crate::desktop::system::system_service::open_devtools,
             crate::shared::system::backup_service::backup_export_snapshot,
             crate::shared::system::backup_service::backup_import_snapshot,
             // System - Sudo service commands (Linux/macOS TUN 提权)
+            #[cfg(desktop)]
             crate::desktop::system::sudo_service::sudo_password_status,
+            #[cfg(desktop)]
             crate::desktop::system::sudo_service::sudo_set_password,
+            #[cfg(desktop)]
             crate::desktop::system::sudo_service::sudo_clear_password,
             // System - Update service commands
+            #[cfg(desktop)]
             crate::desktop::system::update_service::check_update,
+            #[cfg(desktop)]
             crate::desktop::system::update_service::download_update,
+            #[cfg(desktop)]
             crate::desktop::system::update_service::download_and_install_update,
+            #[cfg(desktop)]
             crate::desktop::system::update_service::get_platform_info,
+            #[cfg(desktop)]
             crate::desktop::system::update_service::get_detailed_platform_info,
             // System - Config service commands
             crate::shared::system::config_service::update_singbox_ports,
             // Core - Proxy service commands（inbound 写入 + 自定义规则）
+            #[cfg(desktop)]
             crate::desktop::inbound_writer::set_system_proxy,
+            #[cfg(desktop)]
             crate::desktop::inbound_writer::set_manual_proxy,
+            #[cfg(desktop)]
             crate::desktop::inbound_writer::set_tun_proxy,
+            #[cfg(desktop)]
             crate::desktop::inbound_writer::toggle_ip_version,
             crate::shared::proxy_service::grpc_bridge::get_api_token,
             // 自定义规则 CRUD（issue #62）
@@ -348,28 +445,50 @@ pub fn run() {
             crate::shared::proxy_service::custom_rule_crud::toggle_custom_rule,
             // 运行时路由规则（读活动配置文件的 route.rules；内核 gRPC 无 GetRules）
             crate::shared::proxy_service::route_rule_reader::get_route_rules,
+            // 移动端内核控制（进程内 libbox；桌面端用上面的外置进程命令）
+            #[cfg(not(desktop))]
+            crate::mobile::android::mobile_start_kernel,
+            #[cfg(not(desktop))]
+            crate::mobile::android::mobile_stop_kernel,
+            #[cfg(not(desktop))]
+            crate::mobile::android::mobile_kernel_status,
+            #[cfg(not(desktop))]
+            crate::mobile::android::mobile_consume_reload_request,
             // Tray commands
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_sync_state,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_set_last_visible_route,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_show_main_window,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_hide_main_window,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_close_main_window,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_consume_pending_restore_route,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_consume_pending_proxy_toggle,
+            #[cfg(desktop)]
             crate::desktop::tray::commands::tray_request_app_exit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|_, event| {
+            // 桌面端关闭主窗口后保留托盘与后台任务；移动端没有托盘，直接退出。
+            #[cfg(desktop)]
             if let RunEvent::ExitRequested { api, .. } = event {
                 if crate::desktop::tray::should_prevent_exit() {
                     tracing::info!("主窗口已销毁，保留托盘与后台任务，阻止应用退出");
                     api.prevent_exit();
                 }
             }
+            #[cfg(not(desktop))]
+            let _ = event;
         });
 }
 
+#[cfg(desktop)]
 #[allow(dead_code)]
 fn show_window(app: &AppHandle) {
     if let Err(err) = crate::desktop::tray::show_main_window(app, true) {

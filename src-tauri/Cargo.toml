@@ -23,7 +23,8 @@ default = []
 [dependencies]
 # 共享核心：模型 / TUN profile / 配置生成（与未来移动端共用）
 singbox-core = { path = "../crates/singbox-core" }
-singbox-api = { path = "../crates/singbox-api" }
+# singbox-api 的传输层按平台拆分（见下方 target 段）：
+# 桌面端 = gRPC-Web（TCP 端口），移动端 = 原生 gRPC（unix socket）。
 # 浏览器调试桥：让普通浏览器直连运行中的真实后端（dev-only，release 自动跳过）
 tauri-plugin-web-dev-bridge = { git = "https://github.com/xinggaoya/tauri-plugin-web-dev-bridge", rev = "0999686e67cb78e130758c25f33b563d3f41cf72" }
 # 使用最新稳定版本
@@ -42,11 +43,9 @@ serde_yaml = "0.9"
 
 # Tauri 2.0 最新版本
 tauri = { version = "2.13", features = ["tray-icon", "unstable", "devtools"] }
-reqwest = { version = "0.12", features = ["json", "stream", "native-tls-vendored"] }
 dirs = "5.0.1"
 tokio = { version = "1.48", features = ["full"] }
 futures = "0.3"
-tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
 # ⚠️ interprocess 2.4.6 / 2.4.7 是**坏发布**：其 `os/unix/` 模块调用了 tokio 中
 # 并不存在的 `AsyncFd::register_with_interest`（应为 `with_interest`），
 # 而该模块**只在 Linux 编译** —— Windows / macOS 完全察觉不到，
@@ -62,13 +61,14 @@ flate2 = "1.0"
 tar = "0.4"
 walkdir = "2.5"
 lazy_static = "1.5"
-sqlx = { version = "0.8.6", features = ["runtime-tokio-native-tls", "sqlite", "chrono", "uuid"] }
+# sqlite 不需要 TLS —— 去掉 native-tls 后 openssl 不再进入依赖树，
+# 这是移动端能在 Android 上编译的前提（openssl-sys 在 NDK 下无法构建）。
+sqlx = { version = "0.8.6", features = ["runtime-tokio", "sqlite", "chrono", "uuid"] }
 chrono = { version = "0.4.42", features = ["serde"] }
 # 自定义规则的 id 用真正的 UUID v4（随机数），不用时间戳 —— 同毫秒并发新增会撞 id。
 uuid = { version = "1", features = ["v4"] }
 thiserror = "2.0"
 tauri-plugin-os = "2.4"
-rfd = "0.15"
 aes-gcm = "0.10"
 rand = "0.8"
 
@@ -88,6 +88,22 @@ tauri-plugin-opener = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
 tauri-plugin-websocket = "2.5"
+# 桌面端内核走外置进程的 TCP 端口 + gRPC-Web。
+singbox-api = { path = "../crates/singbox-api", default-features = false, features = ["grpc-web"] }
+reqwest = { version = "0.12", features = ["json", "stream", "native-tls-vendored"] }
+tokio-tungstenite = { version = "0.28", features = ["native-tls"] }
+# 原生文件选择对话框（GTK / Win32 / Cocoa）——移动端没有对应后端，
+# 移动端的文件选择走 WebView 的 <input type="file">。
+rfd = "0.15"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+# 移动端内核在进程内（libbox），走 `command.sock` 的**原生 gRPC**；
+# TLS 改用 rustls —— native-tls 依赖的 openssl 在 Android NDK 下无法编译。
+singbox-api = { path = "../crates/singbox-api", default-features = false, features = ["grpc-native"] }
+# default-features = false 很关键：reqwest 的 default feature 含 default-tls
+# （native-tls → openssl），Cargo 会把同名依赖的 features 取并集，
+# 不关掉它就会把 openssl 拉回移动端的依赖树。
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.29", features = ["user"] }

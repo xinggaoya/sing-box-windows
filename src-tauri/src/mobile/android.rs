@@ -1,0 +1,285 @@
+//! 安卓端：Tauri 插件（Rust → Kotlin）+ 进程内内核控制。
+//!
+//! ## 分工
+//!
+//! | 方向 | 通道 | 用途 |
+//! | --- | --- | --- |
+//! | Rust → Kotlin | `PluginHandle::run_mobile_plugin` | 启停 VPN / 内核、重载配置、读状态 |
+//! | Rust → 内核 | unix socket 原生 gRPC | 全部数据（状态 / 连接 / 日志 / 代理组） |
+//! | Kotlin → Rust | 标记 + Rust 轮询 | 内核请求重载配置 |
+//!
+//! Kotlin 侧**没有任何 gRPC 客户端**——旧安卓项目那份约 400 行的
+//! `DefaultCoreGateway` 被整体删除，数据链路只剩一条。
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use tauri::plugin::{Builder, TauriPlugin};
+use tauri::{AppHandle, Manager, Runtime};
+
+use crate::shared::system::kernel_health::KernelHealth;
+use crate::shared::system::kernel_installation::{InstallState, KernelInstallation};
+use crate::shared::system::kernel_runtime::{BoxFuture, KernelRuntime};
+use crate::singbox_api::transport::grpc_native::{Endpoint, GrpcNativeTransport};
+
+/// 安卓插件名（Rust 与 Kotlin 两侧共用）。
+pub const PLUGIN_NAME: &str = "vpn";
+
+/// Kotlin 插件类的全限定名。
+pub const PLUGIN_CLASS: &str = "cn.moncn.singbox.vpn.VpnPlugin";
+
+/// Kotlin 插件类名（`register_android_plugin` 的第二个参数）。
+pub const PLUGIN_CLASS_NAME: &str = "VpnPlugin";
+
+/// Kotlin 侧汇报的运行信息。
+#[derive(Debug, Clone, Deserialize)]
+pub struct VpnInfo {
+    /// VPN 状态：`idle` / `connecting` / `connected` / `error`
+    #[serde(default)]
+    pub state: String,
+    /// 上一次错误信息
+    #[serde(default)]
+    pub last_error: Option<String>,
+    /// 应用私有文件目录（libbox 的 `basePath`）
+    #[serde(default)]
+    pub files_dir: String,
+    /// 内核命令 socket 路径
+    #[serde(default)]
+    pub command_socket: String,
+    /// 内核是否已启动
+    #[serde(default)]
+    pub kernel_running: bool,
+}
+
+/// 启动参数。
+#[derive(Debug, Clone, Serialize)]
+pub struct StartArgs {
+    /// Rust 侧生成的配置文件绝对路径
+    pub config_path: String,
+}
+
+/// 重载参数。
+#[derive(Debug, Clone, Serialize)]
+pub struct ReloadArgs {
+    /// 新的 sing-box 配置内容
+    pub config_json: String,
+}
+
+/// 注册安卓插件。
+pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    Builder::new(PLUGIN_NAME)
+        .setup(|app, api| {
+            // 注册安卓插件并保存句柄：Rust → Kotlin 的调用必须走这个句柄。
+            let handle = api.register_android_plugin(PLUGIN_CLASS, PLUGIN_CLASS_NAME)?;
+            app.manage(Arc::new(handle));
+            Ok(())
+        })
+        .build()
+}
+
+/// 拿到插件句柄。
+fn plugin_handle<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::plugin::PluginHandle<R>, String> {
+    app.try_state::<Arc<tauri::plugin::PluginHandle<R>>>()
+        .map(|state| Arc::clone(state.inner()).as_ref().clone())
+        .ok_or_else(|| "安卓 VPN 插件未注册".to_string())
+}
+
+/// 查询 VPN 与内核状态。
+pub fn info<R: Runtime>(app: &AppHandle<R>) -> Result<VpnInfo, String> {
+    let handle = plugin_handle(app)?;
+    handle
+        .run_mobile_plugin::<VpnInfo>("info", serde_json::json!({}))
+        .map_err(|e| format!("读取 VPN 状态失败: {}", e))
+}
+
+/// 启动 VPN 与内核（`config_path` 为 Rust 生成的配置文件路径）。
+pub fn start<R: Runtime>(app: &AppHandle<R>, config_path: &str) -> Result<(), String> {
+    let handle = plugin_handle(app)?;
+    handle
+        .run_mobile_plugin::<serde_json::Value>(
+            "start",
+            StartArgs {
+                config_path: config_path.to_string(),
+            },
+        )
+        .map(|_| ())
+        .map_err(|e| format!("启动 VPN 失败: {}", e))
+}
+
+/// 停止 VPN 与内核。
+pub fn stop<R: Runtime>(app: &AppHandle<R>) -> Result<(), String> {
+    let handle = plugin_handle(app)?;
+    handle
+        .run_mobile_plugin::<serde_json::Value>("stop", serde_json::json!({}))
+        .map(|_| ())
+        .map_err(|e| format!("停止 VPN 失败: {}", e))
+}
+
+/// 用新配置重载内核。
+pub fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result<(), String> {
+    let handle = plugin_handle(app)?;
+    handle
+        .run_mobile_plugin::<serde_json::Value>(
+            "reload",
+            ReloadArgs {
+                config_json: config_json.to_string(),
+            },
+        )
+        .map(|_| ())
+        .map_err(|e| format!("重载内核失败: {}", e))
+}
+
+/// 是否收到内核的「重载配置」请求。
+pub fn consume_reload_request<R: Runtime>(app: &AppHandle<R>) -> bool {
+    let Ok(handle) = plugin_handle(app) else {
+        return false;
+    };
+    handle
+        .run_mobile_plugin::<bool>("consumeReloadRequest", serde_json::json!({}))
+        .unwrap_or(false)
+}
+
+/// 按当前内核 socket 路径构造原生 gRPC 传输。
+///
+/// 桌面端用 gRPC-Web（TCP 端口），移动端用原生 gRPC（unix socket）——
+/// 协议层、方法名、订阅循环完全共用。
+pub fn native_transport(info: &VpnInfo) -> Result<GrpcNativeTransport, String> {
+    if info.command_socket.is_empty() {
+        return Err("内核命令 socket 路径为空".to_string());
+    }
+    Ok(GrpcNativeTransport::with_endpoint(Endpoint::Unix(
+        std::path::PathBuf::from(&info.command_socket),
+    )))
+}
+
+
+/// 移动端（安卓）的内核运行时实现。
+///
+/// 与桌面端的差别只有一处：**内核在进程内**（libbox），没有外置进程可管。
+/// 因此：
+/// - 健康快照来自 Kotlin 侧汇报的 VPN 状态 + 原生 gRPC 的端口探测；
+/// - 安装态永远是「已安装」（内核以 AAR 形式打进 APK，不存在「文件丢失」）；
+/// - 自动管理 = 让 Kotlin 侧启动 / 停止进程内内核。
+#[derive(Debug, Default, Clone, Copy)]
+pub struct MobileKernelRuntime;
+
+impl KernelRuntime for MobileKernelRuntime {
+    fn health(&self, app: &AppHandle) -> BoxFuture<'_, Option<KernelHealth>> {
+        // 克隆成 owned：future 不再借用入参，生命周期与 &self 解耦
+        let app = app.clone();
+        Box::pin(async move {
+            let info = info(&app).ok()?;
+            // 进程内内核没有「端口探测」这回事：进程内服务的可达性由
+            // Kotlin 侧汇报的状态 + gRPC 通道是否可用共同决定。
+            let connected = info.state == "connected" && info.kernel_running;
+            Some(KernelHealth {
+                process_running: connected,
+                api_ready: connected,
+                proxy_port_open: connected,
+                source: if connected {
+                    crate::shared::system::kernel_health::HealthSource::ManagedProcess
+                } else {
+                    crate::shared::system::kernel_health::HealthSource::None
+                },
+            })
+        })
+    }
+
+    fn installation(&self, _app: &AppHandle) -> BoxFuture<'_, KernelInstallation> {
+        Box::pin(async move {
+            // 内核以 AAR 形式打进 APK：不存在「文件被删了」「文件读不出版本」这两种状态。
+            KernelInstallation {
+                state: InstallState::Installed,
+                version: None,
+                detail: None,
+                kernel_path: "libbox.aar (进程内)".to_string(),
+            }
+        })
+    }
+
+    fn auto_manage(
+        &self,
+        _app: &AppHandle,
+        force_restart: bool,
+        reason: &str,
+    ) -> BoxFuture<'_, ()> {
+        let _ = (force_restart, reason);
+        Box::pin(async move {
+            // 移动端的内核启停由前端显式触发（用户点「连接」），
+            // 启动阶段不自动拉起——这与桌面端「尊重 auto_start_kernel」的语义一致，
+            // 由共享层根据 AppConfig 决定是否调用。
+        })
+    }
+}
+
+/// 移动端启动期准备：注入工作目录（应用私有目录）。
+///
+/// 桌面端用各平台自己的数据目录规则；安卓端必须用 `context.filesDir`，
+/// 否则会落到缓存目录，被系统清理后配置与数据库一起丢。
+pub fn setup<R: Runtime>(app: &AppHandle<R>) {
+    use tauri::Manager;
+
+    match app.path().app_data_dir() {
+        Ok(dir) => {
+            if crate::shared::utils::app_util::set_work_dir_override(dir.clone()) {
+                tracing::info!("移动端工作目录已注入: {}", dir.display());
+            } else {
+                tracing::warn!("移动端工作目录已被注入过，忽略本次设置: {}", dir.display());
+            }
+        }
+        Err(e) => {
+            tracing::error!("解析移动端应用数据目录失败: {}", e);
+        }
+    }
+}
+
+
+/// 移动端的「连接」命令：生成配置 → 让 Kotlin 建立 TUN 并启动进程内内核。
+///
+/// 桌面端对应的是 `kernel_start_enhanced`（外置进程），
+/// 两者的**配置生成逻辑完全共用**（`shared::system::config_service`），
+/// 差别只在最后一步「谁来启动内核」。
+#[tauri::command]
+pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
+    // 1) 生成并落盘配置（共享逻辑，与桌面端同一条路径）
+    crate::shared::system::config_service::ensure_singbox_config(&app).await?;
+
+    // 2) 取活动配置路径，交给 Kotlin
+    let app_config = crate::shared::storage::enhanced_storage_service::db_get_app_config(app.clone())
+        .await
+        .map_err(|e| format!("获取应用配置失败: {}", e))?;
+    let config_path = app_config
+        .active_config_path
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            crate::constants::paths::get_config_dir().join("config.json")
+        });
+
+    // 3) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
+    start(&app, &config_path.to_string_lossy())
+}
+
+/// 移动端的「断开」命令。
+#[tauri::command]
+pub async fn mobile_stop_kernel(app: AppHandle) -> Result<(), String> {
+    stop(&app)
+}
+
+/// 移动端的内核运行状态（供前端展示）。
+#[tauri::command]
+pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let info = info(&app)?;
+    Ok(serde_json::json!({
+        "state": info.state,
+        "last_error": info.last_error,
+        "kernel_running": info.kernel_running,
+        "command_socket": info.command_socket,
+        "files_dir": info.files_dir,
+    }))
+}
+
+/// 移动端是否收到内核的「重载配置」请求。
+#[tauri::command]
+pub async fn mobile_consume_reload_request(app: AppHandle) -> Result<bool, String> {
+    Ok(consume_reload_request(&app))
+}

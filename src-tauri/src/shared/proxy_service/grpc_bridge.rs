@@ -7,15 +7,37 @@ use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::singbox_api::{ApiClientConfig, ApiClientHandle, Groups};
 use tauri::AppHandle;
 
-/// 异步获取 gRPC 客户端句柄
+/// 异步获取 gRPC 客户端句柄。
+///
+/// ## 两端的差别只有「怎么建连」
+///
+/// - 桌面端：外置内核的 TCP 端口 + **gRPC-Web**（`ApiClientHandle::new`）；
+/// - 移动端：进程内 libbox 的 `command.sock` unix socket + **原生 gRPC**
+///   （`ApiClientHandle::with_transport` + `GrpcNativeTransport`）。
+///
+/// 方法名、protobuf 编解码、响应类型与订阅循环在两端**完全共用**——
+/// 这正是把传输层做成 trait 的收益。
 pub(super) async fn make_handle_async(
     app_handle: AppHandle,
 ) -> Result<(ApiClientHandle, ApiClientConfig), String> {
-    let app_config = db_get_app_config(app_handle)
+    let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
     let config = ApiClientConfig::localhost(app_config.api_port);
+
+    #[cfg(desktop)]
     let handle = ApiClientHandle::new(config.clone()).map_err(|e| e.to_string())?;
+
+    #[cfg(not(desktop))]
+    let handle = {
+        use std::sync::Arc;
+        // 移动端：向 Kotlin 侧问内核命令通道的位置，再走原生 gRPC 连上去。
+        let info = crate::mobile::android::info(&app_handle)?;
+        let transport = crate::mobile::android::native_transport(&info)?;
+        ApiClientHandle::with_transport(config.clone(), Arc::new(transport))
+            .map_err(|e| e.to_string())?
+    };
+
     Ok((handle, config))
 }
 

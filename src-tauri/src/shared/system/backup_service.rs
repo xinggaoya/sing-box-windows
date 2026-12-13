@@ -2,7 +2,6 @@ use crate::constants::paths;
 use crate::shared::proxy_service::custom_rule_crud::reapply_custom_rules_to;
 use crate::shared::storage::enhanced_storage_service::get_enhanced_storage;
 use crate::shared::system::kernel_runtime::auto_manage_kernel;
-use rfd::FileDialog;
 use serde::{Deserialize, Serialize};
 use singbox_core::model::state_model::{
     AppConfig, LocaleConfig, Subscription, ThemeConfig, UpdateConfig, WindowConfig,
@@ -104,13 +103,7 @@ fn resolve_export_path(file_path: Option<String>) -> Result<PathBuf, String> {
     }
 
     let default_name = format!("sing-box-windows-backup-{}.json", now_millis());
-    FileDialog::new()
-        .set_title("导出备份")
-        .set_file_name(&default_name)
-        .add_filter("JSON", &["json"])
-        .save_file()
-        .map(with_json_extension)
-        .ok_or_else(|| "已取消导出备份".to_string())
+    pick_save_path(&default_name)
 }
 
 fn resolve_import_path(file_path: Option<String>) -> Result<PathBuf, String> {
@@ -121,11 +114,49 @@ fn resolve_import_path(file_path: Option<String>) -> Result<PathBuf, String> {
         }
     }
 
+    pick_open_path()
+}
+
+/// 选择导出路径。
+///
+/// 桌面端用原生文件对话框（`rfd`）；移动端没有该后端，
+/// 由前端传入路径（WebView 的文件选择器）或导出到应用目录。
+#[cfg(desktop)]
+fn pick_save_path(default_name: &str) -> Result<PathBuf, String> {
+    use rfd::FileDialog;
+    FileDialog::new()
+        .set_title("导出备份")
+        .set_file_name(default_name)
+        .add_filter("JSON", &["json"])
+        .save_file()
+        .map(with_json_extension)
+        .ok_or_else(|| "已取消导出备份".to_string())
+}
+
+/// 选择导入路径。
+#[cfg(desktop)]
+fn pick_open_path() -> Result<PathBuf, String> {
+    use rfd::FileDialog;
     FileDialog::new()
         .set_title("导入备份")
         .add_filter("JSON", &["json"])
         .pick_file()
         .ok_or_else(|| "已取消导入备份".to_string())
+}
+
+/// 移动端：导出路径由调用方通过参数指定。
+#[cfg(not(desktop))]
+fn pick_save_path(default_name: &str) -> Result<PathBuf, String> {
+    Err(format!(
+        "移动端不支持原生文件对话框，请指定导出路径（默认文件名：{}）",
+        default_name
+    ))
+}
+
+/// 移动端：导入路径由调用方通过参数指定。
+#[cfg(not(desktop))]
+fn pick_open_path() -> Result<PathBuf, String> {
+    Err("移动端不支持原生文件对话框，请通过参数传入导入路径".to_string())
 }
 
 fn default_active_config_path() -> PathBuf {

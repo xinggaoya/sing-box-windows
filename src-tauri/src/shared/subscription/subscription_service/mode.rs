@@ -117,7 +117,20 @@ async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, Str
     let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    ApiClientHandle::new(ApiClientConfig::localhost(app_config.api_port)).map_err(|e| e.to_string())
+    let config = ApiClientConfig::localhost(app_config.api_port);
+
+    // 桌面端 = gRPC-Web（TCP 端口）；移动端 = 原生 gRPC（unix socket）。
+    #[cfg(desktop)]
+    {
+        ApiClientHandle::new(config).map_err(|e| e.to_string())
+    }
+    #[cfg(not(desktop))]
+    {
+        use std::sync::Arc;
+        let info = crate::mobile::android::info(app_handle)?;
+        let transport = crate::mobile::android::native_transport(&info)?;
+        ApiClientHandle::with_transport(config, Arc::new(transport)).map_err(|e| e.to_string())
+    }
 }
 
 async fn set_clash_mode_via_grpc(app_handle: &AppHandle, mode: &str) -> Result<(), String> {

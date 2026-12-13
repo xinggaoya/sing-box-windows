@@ -17,12 +17,7 @@
     "core:app:allow-default-window-icon",
     "core:window:allow-maximize",
     "core:window:allow-set-always-on-top",
-    "autostart:allow-enable",
-    "autostart:allow-disable",
-    "autostart:allow-is-enabled",
-    "opener:default",
     "core:window:allow-set-focus",
-    "core:window:allow-unmaximize",
-    "websocket:default"
+    "core:window:allow-unminimize"
   ]
 }
