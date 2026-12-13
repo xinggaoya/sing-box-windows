@@ -227,6 +227,8 @@ pnpm tauri build:linux:rpm
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
+- ⚠️ **移动端安全区的前提是 `viewport-fit=cover`**：`index.html` 的 viewport 必须带它，否则 edge-to-edge 下 `env(safe-area-inset-*)` 恒为 0 —— 顶栏压进状态栏、底部 Tab 被手势条盖住。顶栏高度写成 `calc(56px + env(safe-area-inset-top))`，底部 Tab 写成 `calc(56px + env(safe-area-inset-bottom))`；因为全局是 `box-sizing: border-box`，**不能**只加 `padding-bottom` 而不把高度补上（否则 padding 会吃掉内容区）。视口高度用 `100dvh`，不要用 `100vh`。
+- ⚠️ **移动端 Android 图标要单独维护**：`gen/android` 里的 mipmap 是 `tauri android init` 生成的 **Tauri 默认图标**。项目图标在 `src-tauri/mobile/android-res/`（由 `pnpm tauri icon src/assets/icon.png -o <tmp>` 生成后固化），`scripts/setup-android-project.mjs` 负责注入并删掉 Tauri 遗留的默认矢量图。
 - ⚠️ **Android 的两个路径事实（都踩过坑）**：
   1. `Api::register_android_plugin(name, class)` 的第一个参数是**包名**，Tauri 内部会拼 `"{name 里的点换成斜杠}/{class}"` 再 `Class.forName`。传全限定类名会得到 `...VpnPlugin/VpnPlugin`，App 启动即 `ClassNotFoundException`。
   2. `app_data_dir()` 在 Android 上是 **`<dataDir>`（`/data/user/0/<包名>`）**，不是 `filesDir`，也不是 `filesDir/{identifier}`；`filesDir` 是 `<dataDir>/files`，且由系统**惰性创建**（第一次 `Context.getFilesDir()` 才建）。首次启动时直接拿 `<dataDir>/files` 可能还不存在，必须主动 `create_dir_all`，否则会回落到 `<dataDir>`，令 libbox 的 `basePath` 与配置目录分家、旧应用放在 `files/` 根下的数据在迁移时看不见。
