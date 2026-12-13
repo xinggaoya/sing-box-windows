@@ -119,10 +119,11 @@ function patchSigningConfig(content) {
     '    buildTypes {',
     `    // 发布签名：密钥与口令都不入库，由维护者本地放置或 CI 注入。
     val keystorePropertiesFile = rootProject.file("keystore.properties")
-    val keystoreProperties = java.util.Properties().apply {
-        if (keystorePropertiesFile.exists()) {
-            keystorePropertiesFile.inputStream().use { load(it) }
-        }
+    // 注意：这里不能用 Properties().apply { ... } —— apply 的 receiver 是 Properties，
+    // 返回值却是 Unit，赋值后 keystoreProperties 会被推断成 Unit。
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
     }
     val hasReleaseSigning = keystoreProperties.containsKey("storeFile")
 
@@ -133,8 +134,8 @@ function patchSigningConfig(content) {
                 storePassword = keystoreProperties.getProperty("storePassword")
                 keyAlias = keystoreProperties.getProperty("keyAlias")
                 keyPassword = keystoreProperties.getProperty("keyPassword")
-                v1SigningEnabled = true
-                v2SigningEnabled = true
+                enableV1Signing = true
+                enableV2Signing = true
             }
         }
     }

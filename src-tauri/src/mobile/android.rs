@@ -216,17 +216,26 @@ impl KernelRuntime for MobileKernelRuntime {
         })
     }
 
-    fn auto_manage(
-        &self,
-        _app: &AppHandle,
-        force_restart: bool,
-        reason: &str,
-    ) -> BoxFuture<'_, ()> {
-        let _ = (force_restart, reason);
+    fn auto_manage(&self, app: &AppHandle, force_restart: bool, reason: &str) -> BoxFuture<'_, ()> {
+        let app = app.clone();
+        let reason = reason.to_string();
         Box::pin(async move {
-            // 移动端的内核启停由前端显式触发（用户点「连接」），
-            // 启动阶段不自动拉起——这与桌面端「尊重 auto_start_kernel」的语义一致，
-            // 由共享层根据 AppConfig 决定是否调用。
+            // 语义与桌面端一致：内核没跑就启动，跑着就按新配置重载。
+            // 桌面端是「拉起外置进程」，移动端是「进程内 libbox + VPN」。
+            let running = info(&app).map(|i| i.kernel_running).unwrap_or(false);
+
+            let result = if running {
+                // 内核已在跑：用新配置重载，不重建 TUN、不打断现有连接
+                reload_kernel(&app).await
+            } else {
+                // 内核没跑：完整启动（含 VPN 权限申请与 TUN 建立）
+                mobile_start_kernel(app.clone()).await
+            };
+
+            if let Err(e) = result {
+                tracing::warn!("内核自动管理({})失败: {}", reason, e);
+            }
+            let _ = force_restart;
         })
     }
 }
@@ -274,27 +283,44 @@ pub fn setup<R: Runtime>(app: &AppHandle<R>) {
 #[tauri::command]
 pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {
     // 1) 生成并落盘配置（共享逻辑，与桌面端同一条路径）
-    crate::shared::system::config_service::ensure_singbox_config(&app).await?;
+    let config_path = prepare_config(&app).await?;
 
-    // 2) 取活动配置路径，交给 Kotlin
-    let app_config =
-        crate::shared::storage::enhanced_storage_service::db_get_app_config(app.clone())
-            .await
-            .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let config_path = app_config
-        .active_config_path
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| crate::constants::paths::get_config_dir().join("config.json"));
-
-    // 3) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
+    // 2) 让 Kotlin 申请 VPN 权限、建立 TUN、启动内核
     start(&app, &config_path.to_string_lossy())?;
 
-    // 4) 启动事件中继：状态 / 日志 / 连接 / 代理组 → Tauri event（与桌面端同一份实现）
+    // 3) 启动事件中继：状态 / 日志 / 连接 / 代理组 → Tauri event（与桌面端同一份实现）
     //    内核刚起来时 socket 可能还没就绪，失败只告警——前端的状态轮询会兜底。
     if let Err(e) = start_event_relay(&app).await {
         tracing::warn!("启动事件中继失败（状态轮询仍可用）: {}", e);
     }
     Ok(())
+}
+
+/// 生成并落盘活动配置，返回配置路径。
+///
+/// 与桌面端同一条路径（`shared::system::config_service::ensure_singbox_config`），
+/// 因此两端生成的配置语义完全一致。
+async fn prepare_config(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    crate::shared::system::config_service::ensure_singbox_config(app).await?;
+
+    let app_config =
+        crate::shared::storage::enhanced_storage_service::db_get_app_config(app.clone())
+            .await
+            .map_err(|e| format!("获取应用配置失败: {}", e))?;
+    Ok(app_config
+        .active_config_path
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::constants::paths::get_config_dir().join("config.json")))
+}
+
+/// 用新配置**重载**运行中的内核（不重建 TUN，不打断现有连接）。
+///
+/// 订阅更新、设置变更、内核主动请求重载都走这里。
+async fn reload_kernel(app: &AppHandle) -> Result<(), String> {
+    let config_path = prepare_config(app).await?;
+    let content = std::fs::read_to_string(&config_path)
+        .map_err(|e| format!("读取配置失败 ({}): {}", config_path.display(), e))?;
+    reload(app, &content)
 }
 
 /// 移动端的「断开」命令。
@@ -316,10 +342,25 @@ pub async fn mobile_kernel_status(app: AppHandle) -> Result<serde_json::Value, S
     }))
 }
 
-/// 移动端是否收到内核的「重载配置」请求。
+/// 若内核请求过重载配置，就用新配置重载它。
+///
+/// 内核的 `serviceReload()` 回调运行在 Go 线程上且要求同步返回，
+/// 因此 Kotlin 侧只能**打标记**（`VpnConfigProvider.markReloadRequested`），
+/// 由这里在轮询时消费并真正执行重载。
+///
+/// 返回是否执行了重载。
 #[tauri::command]
-pub async fn mobile_consume_reload_request(app: AppHandle) -> Result<bool, String> {
-    Ok(consume_reload_request(&app))
+pub async fn mobile_reload_if_requested(app: AppHandle) -> Result<bool, String> {
+    if !consume_reload_request(&app) {
+        return Ok(false);
+    }
+    match reload_kernel(&app).await {
+        Ok(()) => Ok(true),
+        Err(e) => {
+            tracing::warn!("按内核请求重载配置失败: {}", e);
+            Ok(false)
+        }
+    }
 }
 
 /// 读取旧安卓应用的设置（SharedPreferences）。

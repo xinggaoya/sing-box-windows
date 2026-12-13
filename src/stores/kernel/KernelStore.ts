@@ -8,6 +8,8 @@ import {
   type KernelStatus,
 } from '@/services/kernel-service'
 import { useAppStore, type ProxyMode } from '../app/AppStore'
+import { mobileService } from '@/services/mobile-service'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import i18n from '@/locales'
 import { eventService } from '@/services/event-service'
 import type {
@@ -124,9 +126,17 @@ export const useKernelStore = defineStore('kernel', () => {
     }
   }
 
+  // 平台能力：移动端走进程内 libbox，桌面端走外置进程
+  const { isMobile } = usePlatformCapabilities()
+
   const refreshStatus = async () => {
     const startTime = Date.now()
     try {
+      // 移动端：内核可能主动请求重载配置（Kotlin 侧只能打标记，
+      // 因为内核的回调运行在 Go 线程上且要求同步返回）。
+      // 这里在轮询时顺带消费——用户不需要感知这个过程。
+      await syncMobileReloadRequest()
+
       const latest = await kernelService.getKernelStatus()
 
       // 如果在请求期间收到了事件更新，优先信任事件（因为它通常更新）
@@ -144,6 +154,21 @@ export const useKernelStore = defineStore('kernel', () => {
       const message = error instanceof Error ? error.message : '获取内核状态失败'
       lastError.value = message
       throw error
+    }
+  }
+
+  /**
+   * 移动端：消费内核的「重载配置」请求。
+   *
+   * 桌面端没有这个概念（外置进程可以直接重启），因此只在移动端调用，
+   * 且失败静默——这属于内核的内部协作，不该打扰用户。
+   */
+  const syncMobileReloadRequest = async () => {
+    if (!isMobile.value) return
+    try {
+      await mobileService.reloadIfRequested()
+    } catch {
+      // 静默失败：下次轮询会再试
     }
   }
 

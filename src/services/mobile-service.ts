@@ -49,9 +49,13 @@ export const mobileService = {
     })
   },
 
-  /** 是否收到内核的「重载配置」请求 */
-  consumeReloadRequest() {
-    return invokeWithAppContext<boolean>('mobile_consume_reload_request', undefined, {
+  /**
+   * 若内核请求过重载配置，就用新配置重载它。
+   *
+   * 返回是否执行了重载。轮询时顺带调用即可。
+   */
+  reloadIfRequested() {
+    return invokeWithAppContext<boolean>('mobile_reload_if_requested', undefined, {
       skipDataRestore: true,
     })
   },

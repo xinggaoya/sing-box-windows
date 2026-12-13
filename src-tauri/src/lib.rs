@@ -471,7 +471,7 @@ pub fn run() {
             #[cfg(not(desktop))]
             crate::mobile::android::mobile_kernel_status,
             #[cfg(not(desktop))]
-            crate::mobile::android::mobile_consume_reload_request,
+            crate::mobile::android::mobile_reload_if_requested,
             #[cfg(not(desktop))]
             crate::mobile::android::mobile_import_legacy_settings,
             // Tray commands

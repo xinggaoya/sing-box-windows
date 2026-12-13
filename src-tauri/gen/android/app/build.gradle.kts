@@ -33,6 +33,31 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // 发布签名：从 keystore.properties 读取（该文件与 .jks 都不入库）。
+    // 覆盖升级要求**同包名 + 同签名**，因此必须沿用旧安卓应用的 release.jks。
+    // 缺少配置时不配置签名 —— debug 构建照常可用，release 会明确报「未配置签名」。
+    val keystorePropertiesFile = rootProject.file("keystore.properties")
+    // 注意：这里不能用 `Properties().apply { ... }` —— apply 的 receiver 是 Properties，
+    // 返回值却是 Unit，赋值后 `keystoreProperties` 会被推断成 Unit。
+    val keystoreProperties = Properties()
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }
+    }
+    val hasReleaseSigning = keystoreProperties.containsKey("storeFile")
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+
     buildTypes {
         getByName("debug") {
             manifestPlaceholders["usesCleartextTraffic"] = "true"
@@ -47,6 +72,9 @@ android {
             }
         }
         getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }
