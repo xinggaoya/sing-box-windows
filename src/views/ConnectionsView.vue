@@ -113,7 +113,7 @@
       </template>
     </ToolbarBar>
 
-    <div v-if="groupedRows.length" class="table-card">
+    <div v-if="!isMobile && groupedRows.length" class="table-card">
       <div class="connection-table-wrap">
         <table class="connection-table">
           <thead>
@@ -182,6 +182,51 @@
           </tbody>
         </table>
       </div>
+    </div>
+
+    <!-- 移动端卡片列表：手机上横滚 9 列表格几乎不可读 -->
+    <div v-else-if="isMobile && groupedRows.length" class="connection-cards">
+      <template v-for="group in groupedRows" :key="group.key || 'all'">
+        <div v-if="group.key" class="group-head">
+          <span>{{ group.key }}</span>
+          <n-tag size="tiny" round>{{ group.count }}</n-tag>
+        </div>
+        <button
+          v-for="connection in group.items"
+          :key="connection.id"
+          type="button"
+          class="conn-card"
+          @click="selectedConnection = connection"
+        >
+          <span class="conn-card-top">
+            <span class="conn-dest">{{ getDestinationText(connection) }}</span>
+            <n-tag size="tiny" round :bordered="false" type="success">
+              ↓ {{ formatBytes(connection.download) }}
+            </n-tag>
+          </span>
+          <span class="conn-card-meta">
+            <span class="conn-source">{{ getSourceText(connection) }}</span>
+            <span class="conn-speed">
+              ↑ {{ formatSpeed(connection.uploadSpeed || 0) }} · ↓
+              {{ formatSpeed(connection.downloadSpeed || 0) }}
+            </span>
+          </span>
+          <span class="conn-card-foot">
+            <span class="conn-chain">{{ getChainText(connection) }}</span>
+            <span
+              v-if="connectionStore.activeTab === 'active'"
+              class="conn-close"
+              role="button"
+              tabindex="0"
+              :aria-label="proxyLabels.close"
+              @click.stop="closeOne(connection.id)"
+              @keydown.enter.stop="closeOne(connection.id)"
+            >
+              <n-icon :size="16"><CloseOutline /></n-icon>
+            </span>
+          </span>
+        </button>
+      </template>
     </div>
 
     <EmptyState
@@ -291,6 +336,7 @@ import ToolbarBar from '@/components/common/ToolbarBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useConnectionStore } from '@/stores/kernel/ConnectionStore'
 import { useSortableGroupedList } from '@/composables/useSortableGroupedList'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useI18n } from 'vue-i18n'
 
 /** 连接排序/分组字段（与 ConnectionStore 中持久化的 sortKey 取值一致） */
@@ -312,6 +358,7 @@ defineOptions({
 })
 
 const { t } = useI18n()
+const { isMobile } = usePlatformCapabilities()
 const message = useMessage()
 const connectionStore = useConnectionStore()
 const selectedConnection = ref<ConnectionItem | null>(null)
@@ -697,6 +744,105 @@ watch(
   word-break: break-all;
   font-size: var(--text-sm);
   color: var(--text-primary);
+}
+
+/* ---------- 移动端：卡片列表 ---------- */
+.connection-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-1) 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.conn-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  /* 整卡可点，触摸目标远大于 44px */
+  min-height: 76px;
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--radius-md);
+  background: var(--panel-bg);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.conn-card:active {
+  background: var(--bg-surface-2);
+}
+
+.conn-card-top,
+.conn-card-meta,
+.conn-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.conn-dest {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conn-card-meta {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.conn-source,
+.conn-chain {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conn-speed {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.conn-card-foot {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-color);
+}
+
+.conn-chain {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.conn-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -8px -8px -8px 0;
+  border-radius: var(--radius-sm);
+  color: var(--error-color);
+}
+
+.conn-close:active {
+  background: var(--red-500-soft);
 }
 
 @media (max-width: 960px) {

@@ -888,14 +888,26 @@ onUnmounted(() => {
   .settings-tabs {
     overflow-x: auto;
     flex-wrap: nowrap;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
   }
 
-  .settings-tab-label {
+  .settings-tabs::-webkit-scrollbar {
     display: none;
   }
 
+  /* 保留文字标签：纯图标在手机上辨识成本太高（「齿轮/地球/云」都可能是设置项） */
+  .settings-tab-label {
+    display: inline;
+    font-size: var(--text-xs);
+    white-space: nowrap;
+  }
+
   .settings-tab {
+    flex-shrink: 0;
+    gap: var(--space-2);
     padding: var(--space-2) var(--space-3);
+    min-height: 44px;
   }
 }
 </style>

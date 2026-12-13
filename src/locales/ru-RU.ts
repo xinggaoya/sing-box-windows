@@ -2,6 +2,8 @@ export default {
   // 通用词汇
   common: {
     appName: 'Sing-Box Windows',
+    /** 移动端顶栏：系统状态栏空间有限，且「Windows」在手机上无意义 */
+    appNameShort: 'Sing-Box',
     cancel: 'Отмена',
     save: 'Сохранить',
     saveSuccess: 'Сохранено успешно',
@@ -24,6 +26,13 @@ export default {
 
   // 导航菜单
   nav: {
+    // 底部 Tab 的短标签：窄屏每项只有 ~65px，完整词会被截成「Subscrip…」
+    homeShort: 'Главная',
+    subscriptionShort: 'Подписки',
+    proxyShort: 'Прокси',
+    connectionsShort: 'Связи',
+    logsShort: 'Логи',
+    settingsShort: 'Настройки',
     navigation: 'Навигация',
     home: 'Главная',
     proxy: 'Прокси',

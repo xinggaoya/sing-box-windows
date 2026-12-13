@@ -19,6 +19,7 @@ const baseProps = {
   uploadSpeed: 0,
   downloadSpeed: 0,
   connectionCount: 0,
+  isMobile: false,
 }
 
 describe('AppHeader 窗口按钮', () => {
@@ -44,6 +45,15 @@ describe('AppHeader 窗口按钮', () => {
 
   it('自绘模式不留白', () => {
     const wrapper = mount(AppHeader, { props: { ...baseProps, controlMode: 'custom' } })
+    expect(wrapper.attributes('style')).toContain('--traffic-light-inset: 0px')
+  })
+
+  it('移动端即便 controlMode 是 native 也不留红绿灯空白', () => {
+    // 移动端没有红绿灯，`native` 只表示「系统不提供窗口按钮」；
+    // 若沿用 macOS 的留白语义，标题会被平白挤掉一截。
+    const wrapper = mount(AppHeader, {
+      props: { ...baseProps, controlMode: 'native', isMobile: true },
+    })
     expect(wrapper.attributes('style')).toContain('--traffic-light-inset: 0px')
   })
 })

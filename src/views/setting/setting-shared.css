@@ -255,3 +255,52 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ============================================================
+ * 移动端：设置项改为纵向
+ *
+ * 桌面端是「左标签 + 右控件」的横排，控件一宽（主题三选一、主题色、
+ * 下拉框）就把左侧标签挤成三四行。手机上改为上下堆叠：
+ * 标签与说明占满整行，控件落到下一行。
+ * ============================================================ */
+@media (max-width: 720px) {
+  .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .setting-info {
+    flex: none;
+  }
+
+  .setting-control {
+    align-self: stretch;
+    width: 100%;
+  }
+
+  /* 开关/复选框这种小控件单独占一行太浪费：右对齐贴近说明文字 */
+  .setting-row > .n-switch,
+  .setting-row > .n-checkbox {
+    align-self: flex-end;
+    margin-top: calc(-1 * var(--space-1));
+  }
+
+  .setting-group-card .setting-row {
+    padding: var(--space-3);
+  }
+
+  /* 主题三选一：让三个按钮均分整行 */
+  .theme-toggle-group {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .theme-toggle-btn {
+    flex: 1;
+  }
+
+  .setting-card {
+    padding: var(--space-3);
+  }
+}

@@ -41,6 +41,7 @@
           :pagination="pagination"
           :bordered="false"
           :max-height="520"
+          :scroll-x="680"
           size="small"
         />
 

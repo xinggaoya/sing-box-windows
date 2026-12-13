@@ -63,7 +63,7 @@
       </template>
     </ToolbarBar>
 
-    <div v-if="groupedLogs.length" class="logs-card">
+    <div v-if="!isMobile && groupedLogs.length" class="logs-card">
       <div class="log-table-wrap">
         <table class="log-table">
           <thead>
@@ -105,6 +105,33 @@
           </tbody>
         </table>
       </div>
+    </div>
+
+    <!-- 移动端：卡片列表（4 列宽表在手机上要横滚，读日志很难受） -->
+    <div v-else-if="isMobile && groupedLogs.length" class="log-cards">
+      <template v-for="group in groupedLogs" :key="group.key || 'all'">
+        <div v-if="group.key" class="group-head">
+          <span>{{ group.key }}</span>
+          <n-tag size="tiny" round>{{ group.items.length }}</n-tag>
+        </div>
+        <button
+          v-for="log in group.items"
+          :key="log.seq"
+          type="button"
+          class="log-card"
+          :class="log.type"
+          @click="selectedLog = log"
+        >
+          <span class="log-card-head">
+            <n-tag size="tiny" round :bordered="false" :type="getLogTagType(log.type)">
+              {{ log.type.toUpperCase() }}
+            </n-tag>
+            <span class="log-time">{{ formatTime(log.timestamp) }}</span>
+            <span class="log-seq">#{{ log.seq }}</span>
+          </span>
+          <span class="log-payload">{{ log.payload }}</span>
+        </button>
+      </template>
     </div>
 
     <EmptyState v-else :title="t('log.noLogs')" :icon="DocumentTextOutline" />
@@ -151,6 +178,7 @@ import ToolbarBar from '@/components/common/ToolbarBar.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { useLogStore, type LogEntry } from '@/stores/kernel/LogStore'
 import { useSortableGroupedList } from '@/composables/useSortableGroupedList'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useI18n } from 'vue-i18n'
 import { formatDateTime, formatDate as formatLocalDate } from '@/utils'
 
@@ -162,6 +190,7 @@ defineOptions({
 })
 
 const { t } = useI18n()
+const { isMobile } = usePlatformCapabilities()
 const message = useMessage()
 const logStore = useLogStore()
 const selectedLog = ref<LogEntry | null>(null)
@@ -417,5 +446,87 @@ const formatDate = (timestamp: number) => formatLocalDate(timestamp)
   .detail-grid {
     grid-template-columns: 1fr;
   }
+}
+/* ---------- 移动端：日志卡片 ---------- */
+.log-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.group-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-1) 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+
+.log-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 64px;
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  border: 1px solid var(--panel-border);
+  border-left-width: 3px;
+  border-radius: var(--radius-md);
+  background: var(--panel-bg);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.log-card:active {
+  background: var(--bg-surface-2);
+}
+
+.log-card.error,
+.log-card.fatal {
+  border-left-color: var(--error-color);
+}
+
+.log-card.warn,
+.log-card.warning {
+  border-left-color: var(--warning-color);
+}
+
+.log-card.info {
+  border-left-color: var(--info-color);
+}
+
+.log-card.debug,
+.log-card.trace {
+  border-left-color: var(--text-tertiary);
+}
+
+.log-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+}
+
+.log-seq {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-payload {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  /* 长日志最多 4 行，详情里看全文 */
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-all;
 }
 </style>

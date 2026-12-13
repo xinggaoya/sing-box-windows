@@ -106,10 +106,46 @@ defineProps<{
   .page-header {
     align-items: flex-start;
     flex-direction: column;
+    gap: var(--space-3);
+    /* 手机上纵向空间很紧：标题区不占用过多首屏高度 */
+    margin-bottom: var(--space-3);
   }
 
   .header-right {
     width: 100%;
+  }
+
+  /* 副标题是桌面端的说明文案；手机上首屏更该留给内容 */
+  .header-subtitle {
+    display: none;
+  }
+
+  .header-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-md);
+  }
+
+  /* 操作按钮保持**一行**：换行会把首屏吃掉 100+px。
+     放不下时横向滑动，比堆成三四行更接近原生工具条。 */
+  .header-actions,
+  .header-extra {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .header-actions::-webkit-scrollbar,
+  .header-extra::-webkit-scrollbar {
+    display: none;
+  }
+
+  .header-actions > *,
+  .header-extra > * {
+    flex-shrink: 0;
   }
 }
 </style>

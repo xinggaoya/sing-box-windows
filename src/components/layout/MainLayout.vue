@@ -3,13 +3,14 @@
     <div class="app-layout">
       <!-- 顶栏 -->
       <AppHeader
-        :app-name="t('common.appName')"
+        :app-name="isMobile ? t('common.appNameShort') : t('common.appName')"
         :kernel-status-class="kernelStatusClass"
         :app-status-label="appStatusLabel"
         :upload-speed="trafficStore.traffic.up"
         :download-speed="trafficStore.traffic.down"
         :connection-count="connectionStore.activeConnections.length"
         :control-mode="windowControlMode"
+        :is-mobile="isMobile"
         @home="onSelect('home')"
         @minimize="windowStore.minimizeWindow"
         @toggle-maximize="windowStore.toggleMaximize"
@@ -244,10 +245,13 @@ const handleUpdateSkip = async () => {
 
 <style scoped>
 .app-layout {
+  /* `dvh` 跟随移动端实际可视区域（地址栏 / 手势区变化时不会裁掉底部） */
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg-base);
+  overflow: hidden;
 }
 
 .app-body {
