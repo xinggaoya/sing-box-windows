@@ -18,7 +18,9 @@
 
       <!-- 侧栏 + 内容 -->
       <div class="app-body">
+        <!-- 桌面端用侧栏；移动端屏幕放不下 8 个入口，改用底部 Tab -->
         <AppSidebar
+          v-if="!isMobile"
           :collapsed="collapsed"
           :current-menu="currentMenu"
           :menu-items="menuItems"
@@ -38,6 +40,9 @@
           </div>
         </main>
       </div>
+
+      <!-- 移动端底部导航 -->
+      <MobileTabBar v-if="isMobile" :current-menu="currentMenu" @select="onSelect" />
     </div>
 
     <!-- 更新弹窗 -->
@@ -82,8 +87,10 @@ import { useMessage } from 'naive-ui'
 import UpdateModal from '@/components/UpdateModal.vue'
 import AppHeader from './AppHeader.vue'
 import AppSidebar, { type NavItem } from './AppSidebar.vue'
+import MobileTabBar from './MobileTabBar.vue'
 import { useKernelStatus } from '@/composables/useKernelStatus'
 import { useWindowChrome } from '@/composables/useWindowChrome'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 defineOptions({
   name: 'MainLayout',
@@ -96,8 +103,13 @@ const message = useMessage()
 
 // 窗口按钮由系统提供（macOS 红绿灯）还是需要自绘，由后端在启动时决定
 const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
+
+// 平台能力开关：移动端用底部 Tab 导航，并隐藏桌面专属入口
+const { isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
+
 onMounted(() => {
   void loadWindowChrome()
+  void loadPlatformCapabilities()
 })
 
 // Stores

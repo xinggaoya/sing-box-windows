@@ -58,6 +58,10 @@ export default {
     nodeModeChangeSuccess: 'Node mode changed successfully',
     nodeModeChangeFailed: 'Node mode change failed',
     restartSuccess: 'Kernel restarted successfully.',
+    connectSuccess: 'VPN connected.',
+    disconnectSuccess: 'VPN disconnected.',
+    connectFailed: 'VPN connection failed',
+    disconnectFailed: 'VPN disconnection failed',
     memory: 'Memory Usage',
     wsStatus: {
       connected: 'Connected',

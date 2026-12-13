@@ -68,6 +68,10 @@ export default {
     nodeModeChangeSuccess: 'Смена режима узла выполнена успешно',
     nodeModeChangeFailed: 'Ошибка смены режима узла',
     restartSuccess: 'Ядро успешно перезапущено.',
+    connectSuccess: 'VPN подключён.',
+    disconnectSuccess: 'VPN отключён.',
+    connectFailed: 'Не удалось подключить VPN',
+    disconnectFailed: 'Не удалось отключить VPN',
     memory: 'Использование памяти',
 
     // WebSocket状态

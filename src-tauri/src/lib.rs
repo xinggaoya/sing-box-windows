@@ -419,8 +419,8 @@ pub fn run() {
             crate::desktop::system::update_service::download_update,
             #[cfg(desktop)]
             crate::desktop::system::update_service::download_and_install_update,
-            #[cfg(desktop)]
-            crate::desktop::system::update_service::get_platform_info,
+            crate::shared::system::platform_info::get_platform_info,
+            crate::shared::system::platform_info::get_platform_capabilities,
             #[cfg(desktop)]
             crate::desktop::system::update_service::get_detailed_platform_info,
             // System - Config service commands

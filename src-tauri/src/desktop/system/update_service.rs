@@ -574,11 +574,8 @@ pub async fn download_update(app_handle: tauri::AppHandle) -> Result<(), String>
     Ok(())
 }
 
-// 获取当前平台信息（简化版，兼容旧接口）
-#[tauri::command]
-pub async fn get_platform_info() -> Result<String, String> {
-    Ok(get_platform_identifier().to_string())
-}
+// 平台信息命令已下沉到共享层（`shared::system::platform_info`）——
+// 前端在移动端也要问平台，那里没有应用内更新模块。
 
 // 获取详细的平台信息（包括操作系统和架构）
 #[tauri::command]

@@ -1,138 +1,141 @@
 <template>
   <div class="setting-section">
-    <h3 class="setting-section-title">{{ props.t('setting.update.title') }}</h3>
+    <!-- 应用内更新仅桌面 Windows 支持；移动端由应用商店负责 -->
+    <template v-if="props.showUpdate !== false">
+      <h3 class="setting-section-title">{{ props.t('setting.update.title') }}</h3>
 
-    <div class="setting-row">
-      <div class="setting-info">
-        <div class="version-inline">
-          <span class="version-label">{{ props.t('setting.update.currentVersion') }}</span>
-          <span class="version-number">v{{ props.updateStore.appVersion }}</span>
-          <n-tag
-            v-if="props.updateStore.hasUpdate"
-            type="warning"
-            size="small"
-            round
-            :bordered="false"
-          >
-            {{ props.t('setting.update.hasUpdate') }}
-          </n-tag>
-          <n-tag v-else type="success" size="small" round :bordered="false">
-            {{ props.t('setting.update.latest') }}
-          </n-tag>
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="version-inline">
+            <span class="version-label">{{ props.t('setting.update.currentVersion') }}</span>
+            <span class="version-number">v{{ props.updateStore.appVersion }}</span>
+            <n-tag
+              v-if="props.updateStore.hasUpdate"
+              type="warning"
+              size="small"
+              round
+              :bordered="false"
+            >
+              {{ props.t('setting.update.hasUpdate') }}
+            </n-tag>
+            <n-tag v-else type="success" size="small" round :bordered="false">
+              {{ props.t('setting.update.latest') }}
+            </n-tag>
+          </div>
         </div>
-      </div>
-      <n-button
-        size="small"
-        secondary
-        :loading="props.checkingUpdate"
-        :disabled="props.updateStore.isChecking"
-        @click="props.handleCheckUpdate"
-      >
-        {{
-          props.checkingUpdate
-            ? props.t('setting.update.checking')
-            : props.t('setting.update.checkNow')
-        }}
-      </n-button>
-    </div>
-
-    <div v-if="props.updateStore.hasUpdate" class="update-card">
-      <div class="update-card-row">
-        <div class="update-card-item">
-          <div class="update-card-label">{{ props.t('setting.update.newVersion') }}</div>
-          <div class="update-card-value highlight">v{{ props.updateStore.latestVersion }}</div>
-        </div>
-        <div class="update-card-item">
-          <div class="update-card-label">{{ props.t('setting.update.currentVersion') }}</div>
-          <div class="update-card-value">v{{ props.updateStore.appVersion }}</div>
-        </div>
-      </div>
-
-      <div v-if="props.updateStore.releaseNotes" class="release-notes">
-        <div class="release-notes-label">{{ props.t('setting.update.releaseNotes') }}</div>
-        <div class="release-notes-content">{{ props.updateStore.releaseNotes }}</div>
-      </div>
-
-      <div v-if="!props.updateStore.supportsInAppUpdate" class="setting-alert info">
-        {{ props.t('setting.update.externalUpdateHint') }}
-      </div>
-
-      <div class="update-card-actions">
         <n-button
-          type="primary"
-          :loading="props.updateStore.supportsInAppUpdate && props.isUpdating"
-          :disabled="
-            props.updateStore.supportsInAppUpdate
-              ? props.isUpdating
-              : !props.updateStore.canOpenReleasePage
-          "
-          @click="props.handleUpdateNow"
+          size="small"
+          secondary
+          :loading="props.checkingUpdate"
+          :disabled="props.updateStore.isChecking"
+          @click="props.handleCheckUpdate"
         >
-          <template #icon>
-            <n-icon>
-              <OpenOutline v-if="!props.updateStore.supportsInAppUpdate" />
-              <DownloadOutline v-else />
-            </n-icon>
-          </template>
           {{
-            !props.updateStore.supportsInAppUpdate
-              ? props.t('setting.update.openReleasePage')
-              : props.updateStatus === 'installing'
-                ? props.t('setting.update.installing')
-                : props.isUpdating
-                  ? props.t('setting.update.downloading')
-                  : props.t('setting.update.updateNow')
+            props.checkingUpdate
+              ? props.t('setting.update.checking')
+              : props.t('setting.update.checkNow')
           }}
         </n-button>
       </div>
 
-      <div
-        v-if="props.updateStore.supportsInAppUpdate && props.showUpdateProgress"
-        class="progress-section"
-      >
-        <div class="progress-header">
-          <span>{{ props.updateMessage || props.t('setting.update.downloading') }}</span>
-          <span class="progress-pct">{{ props.updateProgress.toFixed(0) }}%</span>
+      <div v-if="props.updateStore.hasUpdate" class="update-card">
+        <div class="update-card-row">
+          <div class="update-card-item">
+            <div class="update-card-label">{{ props.t('setting.update.newVersion') }}</div>
+            <div class="update-card-value highlight">v{{ props.updateStore.latestVersion }}</div>
+          </div>
+          <div class="update-card-item">
+            <div class="update-card-label">{{ props.t('setting.update.currentVersion') }}</div>
+            <div class="update-card-value">v{{ props.updateStore.appVersion }}</div>
+          </div>
         </div>
-        <n-progress
-          type="line"
-          :percentage="props.updateProgress"
-          :processing="props.updateStatus === 'downloading'"
-          :status="props.updateStatus === 'error' ? 'error' : 'default'"
-          :show-indicator="false"
+
+        <div v-if="props.updateStore.releaseNotes" class="release-notes">
+          <div class="release-notes-label">{{ props.t('setting.update.releaseNotes') }}</div>
+          <div class="release-notes-content">{{ props.updateStore.releaseNotes }}</div>
+        </div>
+
+        <div v-if="!props.updateStore.supportsInAppUpdate" class="setting-alert info">
+          {{ props.t('setting.update.externalUpdateHint') }}
+        </div>
+
+        <div class="update-card-actions">
+          <n-button
+            type="primary"
+            :loading="props.updateStore.supportsInAppUpdate && props.isUpdating"
+            :disabled="
+              props.updateStore.supportsInAppUpdate
+                ? props.isUpdating
+                : !props.updateStore.canOpenReleasePage
+            "
+            @click="props.handleUpdateNow"
+          >
+            <template #icon>
+              <n-icon>
+                <OpenOutline v-if="!props.updateStore.supportsInAppUpdate" />
+                <DownloadOutline v-else />
+              </n-icon>
+            </template>
+            {{
+              !props.updateStore.supportsInAppUpdate
+                ? props.t('setting.update.openReleasePage')
+                : props.updateStatus === 'installing'
+                  ? props.t('setting.update.installing')
+                  : props.isUpdating
+                    ? props.t('setting.update.downloading')
+                    : props.t('setting.update.updateNow')
+            }}
+          </n-button>
+        </div>
+
+        <div
+          v-if="props.updateStore.supportsInAppUpdate && props.showUpdateProgress"
+          class="progress-section"
+        >
+          <div class="progress-header">
+            <span>{{ props.updateMessage || props.t('setting.update.downloading') }}</span>
+            <span class="progress-pct">{{ props.updateProgress.toFixed(0) }}%</span>
+          </div>
+          <n-progress
+            type="line"
+            :percentage="props.updateProgress"
+            :processing="props.updateStatus === 'downloading'"
+            :status="props.updateStatus === 'error' ? 'error' : 'default'"
+            :show-indicator="false"
+          />
+        </div>
+
+        <div
+          v-else-if="props.updateStore.supportsInAppUpdate && props.updateStatus === 'error'"
+          class="error-text"
+        >
+          {{ props.updateMessage || props.t('setting.update.updateFailed') }}
+        </div>
+      </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-label">{{ props.t('setting.update.autoCheck') }}</div>
+        </div>
+        <n-switch
+          :value="props.updateStore.autoCheckUpdate"
+          @update:value="props.onAutoCheckUpdateChange"
         />
       </div>
 
-      <div
-        v-else-if="props.updateStore.supportsInAppUpdate && props.updateStatus === 'error'"
-        class="error-text"
-      >
-        {{ props.updateMessage || props.t('setting.update.updateFailed') }}
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-label">{{ props.t('setting.update.channel') }}</div>
+        </div>
+        <n-select
+          :value="props.updateStore.updateChannel"
+          :options="props.updateChannelOptions"
+          size="small"
+          style="width: 160px"
+          @update:value="props.onUpdateChannelChange"
+        />
       </div>
-    </div>
-
-    <div class="setting-row">
-      <div class="setting-info">
-        <div class="setting-label">{{ props.t('setting.update.autoCheck') }}</div>
-      </div>
-      <n-switch
-        :value="props.updateStore.autoCheckUpdate"
-        @update:value="props.onAutoCheckUpdateChange"
-      />
-    </div>
-
-    <div class="setting-row">
-      <div class="setting-info">
-        <div class="setting-label">{{ props.t('setting.update.channel') }}</div>
-      </div>
-      <n-select
-        :value="props.updateStore.updateChannel"
-        :options="props.updateChannelOptions"
-        size="small"
-        style="width: 160px"
-        @update:value="props.onUpdateChannelChange"
-      />
-    </div>
+    </template>
 
     <h3 class="setting-section-title">{{ props.t('setting.backup.title') }}</h3>
 
@@ -223,6 +226,8 @@ const props = defineProps<{
   updateMessage: string
   isUpdating: boolean
   showUpdateProgress: boolean
+  /** 应用内更新仅桌面 Windows 支持；移动端由应用商店负责 */
+  showUpdate?: boolean
   updateChannelOptions: Option<UpdateChannel>[]
   backupExporting: boolean
   backupValidating: boolean

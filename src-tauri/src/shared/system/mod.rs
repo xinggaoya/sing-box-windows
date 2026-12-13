@@ -9,6 +9,7 @@
 //! - [`kernel_runtime`]：内核运行时能力抽象（平台壳注入实现）
 //! - [`kernel_state`]：内核状态机（启动尝试 / 就绪状态 / 诊断归因）
 //! - [`os_proxy`]：系统代理控制能力抽象（平台壳注入实现）
+//! - [`platform_info`]：平台信息与前端能力开关
 //! - [`proxy_runtime`]：代理运行态与入站配置写入
 //! - [`rule_set_cache_service`]：rule-set 本地缓存目录
 //! - [`startup_refresh_service`]：启动时的订阅升级刷新
@@ -23,6 +24,7 @@ pub mod kernel_runtime;
 pub mod kernel_state;
 pub mod kernel_version;
 pub mod os_proxy;
+pub mod platform_info;
 pub mod proxy_runtime;
 pub mod rule_set_cache_service;
 pub mod startup_refresh_service;

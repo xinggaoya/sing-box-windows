@@ -23,6 +23,7 @@
             :t="t"
             :locale-store="localeStore"
             :theme-store="themeStore"
+            :show-startup="supportsTray"
             :auto-start="autoStart"
             :auto-hide-to-tray-on-autostart="autoHideToTrayOnAutostart"
             :tray-close-behavior="trayCloseBehavior"
@@ -77,6 +78,7 @@
             :update-progress="updateProgress"
             :update-message="updateMessage"
             :is-updating="isUpdating"
+            :show-update="supportsInAppUpdate"
             :show-update-progress="showUpdateProgress"
             :update-channel-options="updateChannelOptions"
             :backup-exporting="backupExporting"
@@ -176,6 +178,7 @@ import { supportedLocales } from '@/locales'
 import PortSettingsDialog from '@/components/common/PortSettingsDialog.vue'
 import { ACCENT_PRESETS, TUN_STACK_OPTIONS } from '@/views/setting/setting-options'
 import { useKernelDownload } from '@/views/setting/useKernelDownload'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useUpdateProgressListener } from '@/views/setting/useUpdateProgressListener'
 import SettingsBasicTab from '@/views/setting/components/SettingsBasicTab.vue'
 import SettingsKernelTab from '@/views/setting/components/SettingsKernelTab.vue'
@@ -187,6 +190,14 @@ import '@/views/setting/setting-shared.css'
 const message = useMessage()
 const dialog = useDialog()
 const { t } = useI18n()
+
+// 平台能力开关：移动端隐藏「下载 / 导入内核」tab、开机自启与托盘行为、应用内更新
+const {
+  supportsTray,
+  supportsInAppUpdate,
+  supportsKernelManagement,
+  load: loadPlatformCapabilities,
+} = usePlatformCapabilities()
 const appStore = useAppStore()
 const kernelStore = useKernelStore()
 const updateStore = useUpdateStore()
@@ -223,33 +234,39 @@ interface NavItem {
   icon: Component
 }
 
-const navItems = computed<NavItem[]>(() => [
-  {
-    key: 'basics',
-    label: t('setting.navigation.basics'),
-    icon: ColorPaletteOutline,
-  },
-  {
-    key: 'kernel',
-    label: t('setting.navigation.kernel'),
-    icon: HardwareChipOutline,
-  },
-  {
-    key: 'advanced',
-    label: t('setting.navigation.advanced'),
-    icon: GlobeOutline,
-  },
-  {
-    key: 'maintenance',
-    label: t('setting.navigation.maintenance'),
-    icon: CloudDownloadOutline,
-  },
-  {
-    key: 'about',
-    label: t('setting.navigation.about'),
-    icon: InformationCircleOutline,
-  },
-])
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [
+    {
+      key: 'basics',
+      label: t('setting.navigation.basics'),
+      icon: ColorPaletteOutline,
+    },
+    {
+      key: 'kernel',
+      label: t('setting.navigation.kernel'),
+      icon: HardwareChipOutline,
+    },
+    {
+      key: 'advanced',
+      label: t('setting.navigation.advanced'),
+      icon: GlobeOutline,
+    },
+    {
+      key: 'maintenance',
+      label: t('setting.navigation.maintenance'),
+      icon: CloudDownloadOutline,
+    },
+    {
+      key: 'about',
+      label: t('setting.navigation.about'),
+      icon: InformationCircleOutline,
+    },
+  ]
+
+  // 移动端的内核以 AAR 形式内嵌在 APK 里，没有「下载 / 导入内核」的概念，
+  // 整个 tab 隐藏而不是留一个点了没反应的入口。
+  return supportsKernelManagement.value ? items : items.filter((item) => item.key !== 'kernel')
+})
 
 const languageOptions = computed<{ label: string; value: Locale }[]>(() => [
   { label: t('setting.language.auto'), value: 'auto' },
@@ -659,6 +676,7 @@ const showPortSettings = () => {
 }
 
 onMounted(async () => {
+  void loadPlatformCapabilities()
   try {
     await setupManualDropListener()
   } catch (error) {

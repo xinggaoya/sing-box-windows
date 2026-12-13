@@ -58,6 +58,10 @@ export default {
     nodeModeChangeSuccess: '节点模式切换成功',
     nodeModeChangeFailed: '节点模式切换失败',
     restartSuccess: '内核重启成功。',
+    connectSuccess: 'VPN 已连接。',
+    disconnectSuccess: 'VPN 已断开。',
+    connectFailed: 'VPN 连接失败',
+    disconnectFailed: 'VPN 断开失败',
     memory: '内存占用',
     wsStatus: {
       connected: '已连接',

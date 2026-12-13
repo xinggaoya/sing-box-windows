@@ -68,6 +68,10 @@ export default {
     nodeModeChangeSuccess: 'ノードモードの切り替え成功',
     nodeModeChangeFailed: 'ノードモードの切り替え失敗',
     restartSuccess: 'カーネルが正常に再起動しました。',
+    connectSuccess: 'VPN に接続しました。',
+    disconnectSuccess: 'VPN を切断しました。',
+    connectFailed: 'VPN の接続に失敗しました',
+    disconnectFailed: 'VPN の切断に失敗しました',
     memory: 'メモリ使用量',
 
     // WebSocket状态

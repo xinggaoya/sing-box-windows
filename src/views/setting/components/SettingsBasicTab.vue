@@ -78,44 +78,47 @@
       />
     </div>
 
-    <h3 class="setting-section-title">{{ props.t('setting.startup.title') }}</h3>
+    <!-- 开机自启与托盘行为是桌面专属；移动端没有系统托盘，也没有自启概念 -->
+    <template v-if="props.showStartup !== false">
+      <h3 class="setting-section-title">{{ props.t('setting.startup.title') }}</h3>
 
-    <div class="setting-row">
-      <div class="setting-info">
-        <div class="setting-label">{{ props.t('setting.autoStart.app') }}</div>
-        <div class="setting-desc">{{ props.t('setting.autoStart.appDesc') }}</div>
-      </div>
-      <n-switch :value="props.autoStart" @update:value="props.onAutoStartChange" />
-    </div>
-
-    <div v-if="props.autoStart" class="setting-row" style="padding-left: 24px">
-      <div class="setting-info">
-        <div class="setting-label">
-          {{ props.t('setting.startup.autoHideToTrayOnAutostart') }}
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-label">{{ props.t('setting.autoStart.app') }}</div>
+          <div class="setting-desc">{{ props.t('setting.autoStart.appDesc') }}</div>
         </div>
-        <div class="setting-desc">
-          {{ props.t('setting.startup.autoHideToTrayOnAutostartDesc') }}
-        </div>
+        <n-switch :value="props.autoStart" @update:value="props.onAutoStartChange" />
       </div>
-      <n-switch
-        :value="props.autoHideToTrayOnAutostart"
-        @update:value="props.onAutoHideToTrayOnAutostartChange"
-      />
-    </div>
 
-    <div class="setting-row">
-      <div class="setting-info">
-        <div class="setting-label">{{ props.t('setting.startup.closeBehavior') }}</div>
-        <div class="setting-desc">{{ props.t('setting.startup.closeBehaviorDesc') }}</div>
+      <div v-if="props.autoStart" class="setting-row" style="padding-left: 24px">
+        <div class="setting-info">
+          <div class="setting-label">
+            {{ props.t('setting.startup.autoHideToTrayOnAutostart') }}
+          </div>
+          <div class="setting-desc">
+            {{ props.t('setting.startup.autoHideToTrayOnAutostartDesc') }}
+          </div>
+        </div>
+        <n-switch
+          :value="props.autoHideToTrayOnAutostart"
+          @update:value="props.onAutoHideToTrayOnAutostartChange"
+        />
       </div>
-      <n-select
-        :value="props.trayCloseBehavior"
-        :options="props.trayCloseBehaviorOptions"
-        size="small"
-        style="width: 160px"
-        @update:value="props.onTrayCloseBehaviorChange"
-      />
-    </div>
+
+      <div class="setting-row">
+        <div class="setting-info">
+          <div class="setting-label">{{ props.t('setting.startup.closeBehavior') }}</div>
+          <div class="setting-desc">{{ props.t('setting.startup.closeBehaviorDesc') }}</div>
+        </div>
+        <n-select
+          :value="props.trayCloseBehavior"
+          :options="props.trayCloseBehaviorOptions"
+          size="small"
+          style="width: 160px"
+          @update:value="props.onTrayCloseBehaviorChange"
+        />
+      </div>
+    </template>
   </div>
 </template>
 
@@ -139,6 +142,8 @@ const props = defineProps<{
   t: (key: string, params?: Record<string, string | number>) => string
   localeStore: LocaleStoreLike
   themeStore: ThemeStoreLike
+  /** 开机自启与托盘行为是桌面专属；移动端隐藏整段 */
+  showStartup?: boolean
   autoStart: boolean
   autoHideToTrayOnAutostart: boolean
   trayCloseBehavior: TrayCloseBehavior
