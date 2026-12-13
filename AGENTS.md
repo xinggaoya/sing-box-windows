@@ -179,6 +179,11 @@ pnpm test
 pnpm test:scripts
 pnpm test:kernel-targets
 # 安卓侧编译门禁（需要 NDK 与 cargo-ndk）
+#
+# ⚠️ **改任何 Rust 代码后都必须跑这条**：移动端专属的代码只在 Android target
+#    下编译，桌面 CI 跑 `--workspace` 时 `cfg(not(desktop))` 分支根本不参与编译——
+#    漏一个 await 桌面测试全绿，Android 构建却直接失败。
+#    CI 已有对应步骤（scripts/ci-workspace.test.mjs 守护它不被删掉）。
 cargo ndk -t arm64-v8a check --manifest-path src-tauri/Cargo.toml --workspace
 pnpm test:scripts
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
