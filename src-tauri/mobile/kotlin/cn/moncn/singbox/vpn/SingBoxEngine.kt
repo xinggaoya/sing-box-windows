@@ -190,15 +190,18 @@ object SingBoxEngine {
         platform: PlatformInterface,
         callbacks: CoreServerCallbacks
     ): CoreStartResult {
-        this.callbacks = callbacks
         var instance: CommandServer? = null
         return try {
             // 平台桥接换了（服务实例被系统重建）→ 旧 CommandServer 绑的是
             // 已销毁的 Service，openTun 会打到旧实例上。必须重建。
+            //
+            // 注意顺序：`release()` 会清空 `callbacks`，所以赋值必须在它之后，
+            // 否则重建后的内核发起 stop / reload 请求时会被静默忽略。
             if (server != null && boundPlatform !== platform) {
                 Log.w(TAG, "platform bridge changed, recreating command server")
                 release()
             }
+            this.callbacks = callbacks
 
             // 先用内核自身的校验器检查配置，把精确的解码错误直接抛给用户，
             // 而不是等到服务启动失败后只看到一句模糊的提示。
@@ -262,6 +265,7 @@ object SingBoxEngine {
                 .onFailure { Log.w(TAG, "close command server failed", it) }
             server = null
             coreRunning = false
+            boundPlatform = null
             this.callbacks = null
             CoreStartResult(ok = false, error = error.message ?: "core start failed")
         }
