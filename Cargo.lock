@@ -4338,7 +4338,10 @@ dependencies = [
 name = "singbox-api"
 version = "0.1.0"
 dependencies = [
+ "bytes",
  "futures",
+ "h2",
+ "http",
  "reqwest 0.12.28",
  "serde",
  "thiserror 2.0.19",

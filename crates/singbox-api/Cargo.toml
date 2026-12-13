@@ -19,6 +19,10 @@ path = "src/lib.rs"
 # 这样 reqwest / openssl 不会进 Android 构建（见 design 文档 D10）。
 default = ["grpc-web"]
 grpc-web = ["dep:reqwest", "dep:futures"]
+# 原生 gRPC over Unix socket（移动端：安卓 / iOS）。
+# 与 grpc-web 二选一：桌面用 gRPC-Web，移动端用原生 gRPC。
+# ⚠️ 不引入 tonic/prost —— 本 crate 一贯手写 protobuf，保持零构建期依赖。
+grpc-native = ["dep:h2", "dep:http", "dep:bytes", "dep:futures"]
 
 [dependencies]
 # ⚠️ 本 crate 不得引入 tauri / sqlx：它是纯协议层，桌面端与移动端共用。
@@ -29,12 +33,16 @@ grpc-web = ["dep:reqwest", "dep:futures"]
 #    桌面端自己已经在 src-tauri/Cargo.toml 声明了 native-tls-vendored，
 #    workspace 内 feature 取并集，桌面行为不变。
 reqwest = { version = "0.12", default-features = false, features = ["stream", "charset", "http2"], optional = true }
+# 原生 gRPC 传输用（仅 grpc-native feature 启用时进构建）
+h2 = { version = "0.4", optional = true }
+http = { version = "1", optional = true }
+bytes = { version = "1", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
 ts-rs = "11.1"
 tracing = "0.1"
 thiserror = "2.0"
 # 只用 tokio 的运行时（spawn）、同步原语（mpsc）、定时器（timeout/Instant）
 # 与 `macros`（`#[tokio::test]`）；不引入 `full`，避免带上 fs/process/signal 等无关子系统
-tokio = { version = "1.48", features = ["rt", "sync", "time", "macros"] }
+tokio = { version = "1.48", features = ["rt", "sync", "time", "macros", "net"] }
 # futures 只被 gRPC-Web 传输的 chunked 读取用到，与 reqwest 一起 feature 化
 futures = { version = "0.3", optional = true }
