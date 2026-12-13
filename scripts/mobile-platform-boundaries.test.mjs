@@ -179,41 +179,66 @@ test('共享层不含 crate::desktop 引用', () => {
  *
  * 每条都要写清「为什么不可达」——只写文件与方法名等于没写。
  */
+const KERNEL_TAB_GUARD = "items.filter((item) => item.key !== 'kernel')"
+
 const ALLOWED_DESKTOP_ONLY_CALLS = [
   {
     file: 'src/views/HomeView.vue',
     method: 'getStatus',
-    reason: 'sudo 状态查询在 ensurePrivilege 回调里，只有切 TUN 时才触发；移动端 TUN 卡片按 supportsSystemProxy 隐藏',
+    reason:
+      'sudo 状态查询在 ensurePrivilege 回调里，只有切系统代理 / TUN 时才触发；' +
+      '两张卡片在移动端都按 supportsSystemProxy 隐藏',
+    guard: { file: 'src/views/HomeView.vue', text: 'v-if="supportsSystemProxy"' },
   },
   {
     file: 'src/views/HomeView.vue',
     method: 'restartAsAdmin',
     reason: '按钮条件是 v-if="isWindowsPlatform && !isAdmin"，移动端 isWindowsPlatform 为 false',
+    guard: { file: 'src/views/HomeView.vue', text: 'isWindowsPlatform && !isAdmin' },
+  },
+  {
+    file: 'src/views/HomeView.vue',
+    method: 'checkAdmin',
+    reason: '调用点在 `if (!isMobile.value)` 之后；check_admin 是桌面专属命令',
+    guard: { file: 'src/views/HomeView.vue', text: 'if (!isMobile.value) checkAdmin()' },
+  },
+  {
+    file: 'src/views/setting/useKernelDownload.ts',
+    method: 'downloadKernel',
+    reason: '只由「内核」tab 内的按钮触发；移动端按 supportsKernelManagement 隐藏整个 tab',
+    guard: { file: 'src/views/SettingView.vue', text: KERNEL_TAB_GUARD },
   },
   {
     file: 'src/views/SettingView.vue',
     method: 'pickKernelImportFile',
     reason: '在「内核」tab 内，移动端按 supportsKernelManagement 隐藏整个 tab',
+    guard: { file: 'src/views/SettingView.vue', text: KERNEL_TAB_GUARD },
   },
   {
     file: 'src/views/SettingView.vue',
     method: 'importKernelExecutable',
     reason: '在「内核」tab 内，移动端按 supportsKernelManagement 隐藏整个 tab',
+    guard: { file: 'src/views/SettingView.vue', text: KERNEL_TAB_GUARD },
   },
   {
     file: 'src/views/SettingView.vue',
     method: 'checkUpdate',
     reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
+    guard: { file: 'src/views/SettingView.vue', text: ':show-update="supportsUpdateCheck"' },
   },
   {
     file: 'src/views/SettingView.vue',
     method: 'downloadAndInstallUpdate',
     reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
+    guard: { file: 'src/views/SettingView.vue', text: ':show-update="supportsUpdateCheck"' },
   },
   {
     file: 'src/components/layout/MainLayout.vue',
     method: 'downloadAndInstallUpdate',
-    reason: '由后端 update-available 事件触发；移动端没有应用内更新流程，不会有该事件',
+    reason:
+      '由后端 update-available 事件触发；updateInfo.supportsInAppUpdate 在移动端不会为 true' +
+      '（该字段由 supports_in_app_update 决定，移动端为 false）',
+    guard: { file: 'src/components/layout/MainLayout.vue', text: 'if (updateInfo.value.supportsInAppUpdate)' },
   },
 ]
 
@@ -242,6 +267,30 @@ test('白名单条目都写明了不可达的理由', () => {
     assert.ok(
       typeof entry.reason === 'string' && entry.reason.length >= 10,
       `白名单条目 ${entry.file} → .${entry.method}() 必须写清为什么不可达`,
+    )
+  }
+})
+
+/**
+ * 白名单只能「豁免」**仍然存在的守卫**。
+ *
+ * 没有这条，白名单会变成一个单向的豁免清单：有人删掉 `v-if` / `if (!isMobile)`
+ * 之后，调用点在移动端变成活代码，但上面那条测试依旧绿——
+ * 因为它只比对「调用点集合」，而调用点并没有变多。
+ */
+test('白名单里的守卫条件仍然存在', () => {
+  for (const entry of ALLOWED_DESKTOP_ONLY_CALLS) {
+    assert.ok(
+      entry.guard && entry.guard.file && entry.guard.text,
+      `白名单条目 ${entry.file} → .${entry.method}() 必须声明 guard{file,text}`,
+    )
+    const guardPath = path.join(REPO_ROOT, entry.guard.file)
+    assert.ok(fs.existsSync(guardPath), `guard 文件不存在: ${entry.guard.file}`)
+    const source = fs.readFileSync(guardPath, 'utf8')
+    assert.ok(
+      source.includes(entry.guard.text),
+      `${entry.file} → .${entry.method}() 的守卫已失效：` +
+        `${entry.guard.file} 里找不到 ${JSON.stringify(entry.guard.text)}`,
     )
   }
 })
@@ -287,6 +336,27 @@ test('stripComments 不会被注释里的引号带偏', () => {
     stripComments(source).includes('crate::mobile::android::boom()'),
     '注释里的引号不应导致后续代码被吞',
   )
+})
+
+test('语法不完整时扫描器直接抛错，而不是静默吞掉后续代码', () => {
+  // 这三种都是**语法非法**的 Rust（未闭合的串 / 原始字符串 / 注释）。
+  // 扫描器以前会一直扫到文件尾，输出里只剩前半截——基于文本的守护
+  // 于是在一个编辑器还没保存完整的文件上误判为绿。
+  const brokenSources = [
+    'let a = "oops',
+    'let a = r#"oops',
+    '/* oops',
+    // 注意不要用 `'x` 当「未闭合字符字面量」的例子：Rust 的 `'x`
+    // 在文件末尾是合法的生命周期写法，扫描器会（正确地）当成生命周期。
+    "let c = '\\",
+  ]
+  for (const source of brokenSources) {
+    assert.throws(
+      () => stripComments(source),
+      /未闭合/,
+      `语法不完整的输入必须直接报错: ${JSON.stringify(source)}`,
+    )
+  }
 })
 
 test('stripComments 正确处理字符字面量与生命周期', () => {

@@ -65,6 +65,11 @@ export function stripRustComments(source) {
         }
         i++
       }
+      if (depth > 0) {
+        // 未闭合的块注释：继续往下扫只会得到「后面全是注释」的假象，
+        // 让基于文本的守护在一个语法不完整的文件上误判为绿。直接失败。
+        throw new Error('stripRustComments: 未闭合的块注释')
+      }
       continue
     }
 
@@ -80,7 +85,11 @@ export function stripRustComments(source) {
         cursor++
         const terminator = `"${'#'.repeat(hashes)}`
         const end = source.indexOf(terminator, cursor)
-        i = end === -1 ? n : end + terminator.length
+        if (end === -1) {
+          // 未闭合的原始字符串：静默扫到文件尾会吞掉后面全部代码
+          throw new Error('stripRustComments: 未闭合的原始字符串')
+        }
+        i = end + terminator.length
         out += '""'
         continue
       }
@@ -93,6 +102,7 @@ export function stripRustComments(source) {
     // 普通字符串
     if (char === '"') {
       let cursor = i + 1
+      let closed = false
       while (cursor < n) {
         if (source[cursor] === '\\') {
           cursor += 2
@@ -100,9 +110,13 @@ export function stripRustComments(source) {
         }
         if (source[cursor] === '"') {
           cursor++
+          closed = true
           break
         }
         cursor++
+      }
+      if (!closed) {
+        throw new Error('stripRustComments: 未闭合的字符串字面量')
       }
       out += '""'
       i = cursor
@@ -124,6 +138,7 @@ export function stripRustComments(source) {
         continue
       }
       let cursor = i + 1
+      let closed = false
       while (cursor < n) {
         if (source[cursor] === '\\') {
           cursor += 2
@@ -131,9 +146,13 @@ export function stripRustComments(source) {
         }
         if (source[cursor] === "'") {
           cursor++
+          closed = true
           break
         }
         cursor++
+      }
+      if (!closed) {
+        throw new Error('stripRustComments: 未闭合的字符字面量')
       }
       out += "''"
       i = cursor

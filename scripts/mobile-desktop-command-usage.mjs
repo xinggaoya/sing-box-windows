@@ -21,27 +21,23 @@ const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 export const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 const SRC = path.join(REPO_ROOT, 'src')
 
-/** 移动端可见的页面 + 启动链 */
-export const MOBILE_VISIBLE = [
-  'boot/useAppBootstrap.ts',
-  'views/HomeView.vue',
-  'views/SubView.vue',
-  'views/ProxyView.vue',
-  'views/ConnectionsView.vue',
-  'views/LogsView.vue',
-  'views/SettingView.vue',
-  'components/layout/MainLayout.vue',
-  'components/layout/MobileTabBar.vue',
-]
+/**
+ * 移动端会加载的启动链文件。
+ *
+ * 页面与组件走目录扫描（见 [MOBILE_COMPONENT_DIRS]），不再逐个列文件名：
+ * 逐个列的时候写成了 `views/LogsView.vue`（真实文件名是 `LogView.vue`），
+ * 而下面的 `existsSync` 检查让它静默变成空扫描 —— 守护看着是绿的，
+ * 实际整个日志页从没被扫过。
+ */
+export const MOBILE_VISIBLE = ['boot/useAppBootstrap.ts']
 
-/** 移动端会加载的组件目录 */
-export const MOBILE_COMPONENT_DIRS = [
-  'views/setting/components',
-  'views/home',
-  'components/kernel',
-  'components/rules',
-  'components/proxy',
-]
+/**
+ * 移动端会加载的组件目录（递归扫描）。
+ *
+ * 这些路径必须**真实存在**：路径不存在时扫描会直接抛错，
+ * 而不是安静地跳过。
+ */
+export const MOBILE_COMPONENT_DIRS = ['views', 'components']
 
 export function collectSourceFiles(dir) {
   const out = []
@@ -101,12 +97,22 @@ export function findDesktopOnlyCallsInMobileScope() {
 
   const findings = []
   for (const file of targets) {
-    if (!fs.existsSync(file)) continue
+    // 不在清单里的路径 → 直接失败。
+    // 静默跳过会让「写错文件名」被当成「这个文件里没有调用」。
+    if (!fs.existsSync(file)) {
+      throw new Error(`移动端扫描范围里的路径不存在: ${path.relative(REPO_ROOT, file)}`)
+    }
     const content = fs.readFileSync(file, 'utf8')
     const relative = path.relative(REPO_ROOT, file).split(path.sep).join('/')
     for (const [method, command] of methodToCommand) {
       if (!desktopOnly.has(command)) continue
-      if (new RegExp(`\\.${method}\\s*\\(`, 'g').test(content)) {
+      // 两种调用形态都要覆盖：
+      //   `systemService.checkAdmin()`（带对象）
+      //   `checkAdmin()`（从组合式函数解构后直接调用）
+      // 只匹配 `\\.method(` 会漏掉后者 —— HomeView 的 `check_admin`
+      // 就是这样从守护眼皮底下溜过去的。
+      const callPattern = new RegExp(`(?:\\.|(?<![.\\w$]))${method}\\s*\\(`, 'g')
+      if (callPattern.test(content)) {
         findings.push({ file: relative, method, command })
       }
     }
