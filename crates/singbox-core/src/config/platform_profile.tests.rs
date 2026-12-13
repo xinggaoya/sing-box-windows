@@ -252,3 +252,141 @@ fn mobile_ports_only_patch_removes_existing_api_service() {
         "桌面端「只改端口」补丁不应动 services"
     );
 }
+
+fn tun_inbounds_of(config: &Value) -> Vec<&Value> {
+    config
+        .get("inbounds")
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .filter(|inbound| inbound.get("type").and_then(|v| v.as_str()) == Some("tun"))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// 移动端**必须**有 TUN inbound，即使 `AppConfig.tun_enabled` 是 false。
+///
+/// 这是「VPN 连上了但不代理流量」的根因：libbox 只有在配置里有 `tun`
+/// 时才会回调 `PlatformInterface.openTun`，`VpnService` 才会 `establish()`。
+/// 移动端 UI 又把 TUN 开关隐藏了（`supports_system_proxy` 恒 false），
+/// 用户没有任何途径把它打开。
+#[test]
+fn mobile_profile_forces_tun_inbound() {
+    let app_config = AppConfig::default();
+    assert!(!app_config.tun_enabled, "前置：默认配置的 TUN 是关闭的");
+
+    let mobile = crate::config::config_generator::generate_base_config_with_profile(
+        &app_config,
+        &test_gen_paths(),
+        &PlatformProfile::mobile(Platform::Android),
+    );
+    assert_eq!(
+        tun_inbounds_of(&mobile).len(),
+        1,
+        "移动端生成路径必须强制带一条 tun inbound（实际：{:?}）",
+        mobile.get("inbounds")
+    );
+
+    // 桌面端行为不变：用户没开 TUN 就没有 tun inbound
+    let desktop = crate::config::config_generator::generate_base_config_with_profile(
+        &app_config,
+        &test_gen_paths(),
+        &PlatformProfile::desktop(),
+    );
+    assert!(
+        tun_inbounds_of(&desktop).is_empty(),
+        "桌面端不应被强制加 tun inbound（实际：{:?}）",
+        desktop.get("inbounds")
+    );
+}
+
+/// 外来配置（订阅原始配置）只打端口补丁时，移动端也必须补出 TUN。
+///
+/// 第三方订阅配置通常只有 mixed/http inbound。少了这一步，
+/// 「使用原始配置」模式下 VPN 同样不会接管流量。
+#[test]
+fn mobile_ports_only_patch_adds_missing_tun() {
+    let app_config = AppConfig::default();
+    let mut mobile_config = json!({
+        "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen_port": 1080 }],
+        "outbounds": []
+    });
+    let mobile_intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    crate::config::settings_patch::apply_port_settings_only_with_intent(
+        &mut mobile_config,
+        &mobile_intent,
+    );
+    assert_eq!(
+        tun_inbounds_of(&mobile_config).len(),
+        1,
+        "移动端「只改端口」补丁必须补出 tun inbound（实际：{:?}）",
+        mobile_config.get("inbounds")
+    );
+
+    // 桌面端行为不变：只改端口，不补 tun
+    let mut desktop_config = json!({
+        "inbounds": [{ "type": "mixed", "tag": "mixed-in", "listen_port": 1080 }],
+        "outbounds": []
+    });
+    let desktop_intent =
+        ConfigIntent::from_app_config(&app_config).with_platform(&PlatformProfile::desktop());
+    crate::config::settings_patch::apply_port_settings_only_with_intent(
+        &mut desktop_config,
+        &desktop_intent,
+    );
+    assert!(
+        tun_inbounds_of(&desktop_config).is_empty(),
+        "桌面端「只改端口」补丁不应补 tun inbound（实际：{:?}）",
+        desktop_config.get("inbounds")
+    );
+}
+
+/// 已有 tun inbound 时不能重复插入（用户可能写了自定义地址 / 栈 / 排除规则）。
+#[test]
+fn mobile_ports_only_patch_keeps_existing_tun() {
+    let app_config = AppConfig::default();
+    let mut config = json!({
+        "inbounds": [
+            { "type": "mixed", "tag": "mixed-in", "listen_port": 1080 },
+            { "type": "tun", "tag": "my-custom-tun", "mtu": 9000 }
+        ],
+        "outbounds": []
+    });
+
+    let intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    crate::config::settings_patch::apply_port_settings_only_with_intent(&mut config, &intent);
+
+    let tun = tun_inbounds_of(&config);
+    assert_eq!(tun.len(), 1, "不应重复插入 tun inbound");
+    assert_eq!(
+        tun[0].get("tag").and_then(|v| v.as_str()),
+        Some("my-custom-tun"),
+        "已有的 tun inbound 必须保持原样"
+    );
+}
+
+/// 拥有的配置走完整补丁路径时，移动端同样必须保留 TUN。
+#[test]
+fn mobile_patch_path_keeps_tun_inbound() {
+    let app_config = AppConfig::default();
+    let mut config = json!({ "log": {}, "inbounds": [], "outbounds": [] });
+    let intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    let ownership = crate::config::ownership::Ownership::inferred(&config);
+    crate::config::settings_patch::apply_intent_to_config(
+        &mut config,
+        &intent,
+        &ownership,
+        &test_gen_paths(),
+    );
+
+    assert_eq!(
+        tun_inbounds_of(&config).len(),
+        1,
+        "移动端完整补丁路径必须写出 tun inbound（实际：{:?}）",
+        config.get("inbounds")
+    );
+}

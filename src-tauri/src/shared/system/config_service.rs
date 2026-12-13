@@ -220,7 +220,7 @@ async fn reapply_custom_rules_after_write(app_handle: &AppHandle, config_path: &
 /// **无鉴权**的内核控制端口——设备上任意应用都能连上去切出站、断连接、改模式。
 ///
 /// 桌面端直接跳过（行为零变化）。
-async fn strip_api_service_if_mobile(path: &Path) -> Result<(), String> {
+async fn normalize_mobile_config(path: &Path, app_config: &AppConfig) -> Result<(), String> {
     if platform_profile().writes_api_service() {
         return Ok(());
     }
@@ -230,10 +230,20 @@ async fn strip_api_service_if_mobile(path: &Path) -> Result<(), String> {
     let Ok(mut config) = serde_json::from_str::<Value>(&content) else {
         return Ok(());
     };
+
+    // 1) 清掉残留的 gRPC-Web 控制端口（安卓上 127.0.0.1 跨应用共享）。
     let had_services = config.get("services").is_some();
     singbox_core::config::settings_patch::remove_api_service_entry(&mut config);
-    if !had_services {
-        // 本来就没有 services 字段 → 没什么可清的
+
+    // 2) 确保有 TUN inbound。
+    //
+    // 升级场景：修复前生成/导入的配置里没有 tun（移动端 UI 又不给开），
+    // 直接启动会「显示已连接但流量不走代理」。这里按当前配置补一条。
+    let intent = singbox_core::config::config_intent::ConfigIntent::from_app_config(app_config)
+        .with_platform(&platform_profile());
+    let tun_added = singbox_core::config::settings_patch::ensure_tun_inbound(&mut config, &intent);
+
+    if !had_services && !tun_added {
         return Ok(());
     }
     let updated =
@@ -242,7 +252,11 @@ async fn strip_api_service_if_mobile(path: &Path) -> Result<(), String> {
         return Ok(());
     }
     fs::write(path, updated).map_err(|e| format!("写入配置失败: {}", e))?;
-    tracing::info!("已清除移动端配置里残留的 api service（无鉴权控制端口）");
+    tracing::info!(
+        "已归一化移动端配置（清除 api service: {} / 补齐 tun inbound: {}）",
+        had_services,
+        tun_added
+    );
     Ok(())
 }
 
@@ -269,7 +283,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
     if !config_path.exists() {
         info!("sing-box 配置文件不存在，尝试从备份恢复: {:?}", config_path);
         if try_restore_from_bak(&config_path)? {
-            strip_api_service_if_mobile(&config_path).await?;
+            normalize_mobile_config(&config_path, &app_config).await?;
             reapply_custom_rules_after_write(app_handle, &config_path).await;
             return Ok(());
         }
@@ -290,7 +304,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
         Ok(content) => {
             if serde_json::from_str::<Value>(&content).is_ok() {
                 // 配置已存在且合法 → 不重新生成，但移动端要清掉残留的 api service
-                strip_api_service_if_mobile(&config_path).await?;
+                normalize_mobile_config(&config_path, &app_config).await?;
                 Ok(())
             } else {
                 warn!("检测到 sing-box 配置损坏，正在恢复默认模板");
@@ -298,6 +312,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
 
                 // 优先从 `.bak` 恢复（订阅配置文件通常会有可回滚的备份）
                 if try_restore_from_bak(&config_path)? {
+                    normalize_mobile_config(&config_path, &app_config).await?;
                     reapply_custom_rules_after_write(app_handle, &config_path).await;
                     return Ok(());
                 }
@@ -314,6 +329,7 @@ pub async fn ensure_singbox_config(app_handle: &AppHandle) -> Result<(), String>
             warn!("读取 sing-box 配置失败: {}，尝试恢复默认模板", e);
             backup_corrupted_config(&config_path);
             if try_restore_from_bak(&config_path)? {
+                normalize_mobile_config(&config_path, &app_config).await?;
                 reapply_custom_rules_after_write(app_handle, &config_path).await;
                 return Ok(());
             }

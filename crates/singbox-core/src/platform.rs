@@ -159,6 +159,19 @@ impl PlatformProfile {
     pub fn writes_api_service(&self) -> bool {
         self.write_api_service
     }
+
+    /// 是否**必须**有 TUN inbound。
+    ///
+    /// 移动端没有系统代理，VPN 的唯一流量入口就是 TUN：
+    /// 配置里没有 `tun`，libbox 就不会回调 `PlatformInterface.openTun`，
+    /// `VpnService`/`NetworkExtension` 也就不会 `establish()` ——
+    /// 界面显示「已连接」、内核也在跑，但设备流量完全不经过代理。
+    ///
+    /// 所以这是平台**事实**，不是用户选项：移动端用户的 `tun_enabled`
+    /// 无论是什么值，生成/补丁出的配置都必须带 TUN。
+    pub fn requires_tun(&self) -> bool {
+        self.platform.is_embedded_kernel()
+    }
 }
 
 #[cfg(test)]

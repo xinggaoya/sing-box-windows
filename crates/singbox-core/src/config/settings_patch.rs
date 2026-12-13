@@ -224,6 +224,15 @@ pub fn apply_port_settings_only_with_intent(config: &mut Value, intent: &ConfigI
             }
         }
     }
+
+    // 移动端：外来配置（订阅原始配置）通常只有 mixed/http inbound，
+    // 没有 TUN → 内核不会回调 `openTun`，VpnService 不会 establish，
+    // 界面显示「已连接」但流量完全不经过代理。
+    //
+    // 放在端口循环之后（需要先释放 `config_obj` 的可变借用）。
+    if intent.ensure_tun {
+        ensure_tun_inbound(config, intent);
+    }
 }
 
 /// 同步"本程序生成的配置"里的高级选项。
@@ -651,6 +660,59 @@ fn sync_rule_set_http_client_refs(rule_sets: &mut [Value], intent: &ConfigIntent
             obj.remove("http_client");
         }
     }
+}
+
+/// 确保配置里有且只有一条 `type: "tun"` 的 inbound。
+///
+/// 移动端专用（由 [`ConfigIntent::ensure_tun`] 控制）：进程内内核只有看到
+/// `tun` inbound 才会回调 `PlatformInterface.openTun`，`VpnService` 才会
+/// `establish()`。缺了它，VPN 权限、前台服务、内核全都正常，唯独流量不进代理。
+///
+/// 已存在任意 `tun` inbound 时**不动**（可能是用户自己写的高级配置，
+/// 带自定义地址/栈/排除规则）。
+///
+/// 返回是否真的插入了一条。
+pub fn ensure_tun_inbound(config: &mut Value, intent: &ConfigIntent) -> bool {
+    let Some(config_obj) = config.as_object() else {
+        return false;
+    };
+    let inbounds = config_obj.get("inbounds");
+    let has_tun = inbounds
+        .and_then(|v| v.as_array())
+        .map(|list| {
+            list.iter()
+                .any(|inbound| inbound.get("type").and_then(|v| v.as_str()) == Some("tun"))
+        })
+        .unwrap_or(false);
+    if has_tun {
+        return false;
+    }
+    // `inbounds` 存在但不是数组 → 形状不认识，不要覆盖用户数据
+    if inbounds.is_some() && inbounds.and_then(|v| v.as_array()).is_none() {
+        return false;
+    }
+
+    let route_exclude = extract_existing_tun_route_exclude_address(config_obj)
+        .unwrap_or_else(crate::tun_profile::default_tun_route_exclude_addresses);
+    let profile = crate::tun_profile::TunProfile::from_options(
+        &intent.tun.to_proxy_options(),
+        Some(&route_exclude),
+    );
+    let Ok(value) = serde_json::to_value(profile.to_tun_inbound()) else {
+        return false;
+    };
+
+    let Some(config_obj) = config.as_object_mut() else {
+        return false;
+    };
+    match config_obj.get_mut("inbounds") {
+        Some(Value::Array(list)) => list.push(value),
+        None => {
+            config_obj.insert("inbounds".to_string(), json!([value]));
+        }
+        Some(_) => return false,
+    }
+    true
 }
 
 fn apply_inbounds_settings(config_obj: &mut Map<String, Value>, intent: &ConfigIntent) {

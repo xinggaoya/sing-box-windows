@@ -128,6 +128,13 @@ pub struct ConfigIntent {
     /// 移动端为 false（进程内 libbox 自带 CommandServer，走 `command.sock`）。
     /// 平台差异由 [`PlatformProfile`] 注入，不由代码判断 `target_os`。
     pub write_api_service: bool,
+    /// 是否**强制**保证配置里有 TUN inbound。
+    ///
+    /// 移动端为 true（见 [`crate::platform::PlatformProfile::requires_tun`]）。
+    /// 与 `write_api_service` 不同，这个标志不只要影响「生成」路径：
+    /// 外来配置（订阅原始配置）只打端口补丁，也必须补出 TUN，
+    /// 否则移动端连上了 VPN 也不接管流量。
+    pub ensure_tun: bool,
 
     // ---- 出站 ----
     /// 非国内流量的默认出站（`manual` / `auto`）
@@ -226,8 +233,9 @@ impl ConfigIntent {
 
             api_port: app_config.api_port,
             web_dashboard: app_config.enable_web_dashboard,
-            // 默认按桌面语义（写 api service）；移动端由 `with_platform` 覆盖。
+            // 默认按桌面语义（写 api service、不强制 TUN）；移动端由 `with_platform` 覆盖。
             write_api_service: true,
+            ensure_tun: false,
 
             default_outbound: normalize_default_outbound(app_config),
             download_detour: normalize_download_detour(app_config),
@@ -286,11 +294,23 @@ fn normalize_fakeip_range(raw: &str, fallback: &str) -> String {
 impl ConfigIntent {
     /// 按平台 profile 注入平台特有的事实。
     ///
-    /// 只覆盖**平台特有**的字段（当前是 `write_api_service`）；
+    /// 只覆盖**平台特有**的字段（`write_api_service` / `ensure_tun`）；
     /// 用户可配的项（DNS、测速地址、分组）仍由 `AppConfig` 决定——
     /// 两处都写会出现「改一处忘另一处」的真相分裂。
     pub fn with_platform(mut self, profile: &crate::platform::PlatformProfile) -> Self {
         self.write_api_service = profile.writes_api_service();
+
+        // 移动端**必须**有 TUN：没有它 libbox 不会 openTun，VpnService 不会
+        // establish，用户看到「已连接」但流量根本没进代理。
+        //
+        // 这也不是「尊重用户设置」的场景：移动端 UI 里 TUN 开关是隐藏的
+        // （`supports_system_proxy` 恒 false），用户没有任何途径把它打开。
+        self.ensure_tun = profile.requires_tun();
+        if self.ensure_tun {
+            self.tun.enabled = true;
+            // 移动端没有「设置系统代理」这回事，显式关掉避免内核收到无意义的指令。
+            self.system_proxy_enabled = false;
+        }
         self
     }
 }
