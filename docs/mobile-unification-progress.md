@@ -909,3 +909,60 @@ AppVpnService: openTunForCore: mtu=1500, state=CONNECTING
 | native 库 | 4 个（arm64-v8a / x86_64 × libapp_lib / libbox） |
 | 16 KB 页对齐 | `zipalign -c -P 16` → Verification successful |
 | 模拟器安装 | `install -r` 成功，启动无 FATAL，`gRPC GetVersion OK -> 1.14.4` |
+
+---
+
+## 第八轮：移动端界面深度适配（实机反馈驱动）
+
+用户装上真机后指出三类问题：图标仍是 Tauri 默认、顶栏压进状态栏、
+底部导航缺一小块。逐项定位后发现根因都是**桌面语义直接搬到移动端**。
+
+### 一、安全区（状态栏 / 手势导航）
+
+| 现象 | 根因 | 修复 |
+| --- | --- | --- |
+| 顶栏内容被状态栏压住 | `index.html` 的 viewport 缺 `viewport-fit=cover` → `env(safe-area-inset-*)` 恒为 0 | 补上该属性 |
+| 底部 Tab 文字只剩一半 | 全局 `box-sizing: border-box`，`height: 56px` + `padding-bottom: env(...)` 让 padding 吃掉内容区 | 高度改为 `calc(56px + env(safe-area-inset-bottom))` |
+| 内容区底部被裁 | `100vh` 在移动端包含工具栏 | `#app` / `.app-layout` 改用 `100dvh`（保留 vh 兜底） |
+| 横屏刘海遮挡 | 只处理了上下 | 顶栏与 Tab 同时补 `safe-area-inset-left/right` |
+
+### 二、图标
+
+`gen/android` 的 mipmap 是 `tauri android init` 生成的 **Tauri 默认图标**
+（黄蓝双环）。现由 `pnpm tauri icon src/assets/icon.png` 生成后固化到
+`src-tauri/mobile/android-res/`，`setup-android-project.mjs` 每次注入，
+并删除 Tauri 遗留的两份默认矢量图（adaptive icon 与 legacy 图标混用时，
+部分 ROM 会优先解析残留的矢量图）。模拟器实测启动器图标已为树形。
+
+### 三、桌面交互方式 → 触屏
+
+| 位置 | 桌面做法 | 移动端问题 | 修复 |
+| --- | --- | --- | --- |
+| 订阅卡片「更多」 | `trigger="hover"` | 触屏无 hover，菜单点不开（编辑/删除/设为活跃全在里面） | 移动端改 `click` |
+| 连接页 | 9 列宽表，`min-width: 1200px` | 要横滚才能读完一行 | 卡片列表：目标 + 速率 + 链路 |
+| 日志页 | 4 列宽表，`min-width: 860px` | 同上 | 卡片列表：级别 + 时间 + 内容（最多 4 行） |
+| 设置页 | 左标签 + 右控件横排 | 标题被压成三四行 | 纵向堆叠；Tab 恢复文字（此前只剩图标） |
+| 页面标题区 | 标题 + 副标题 + 操作按钮 | 副标题 + 换行按钮吃掉半屏 | 隐藏副标题；操作按钮保持一行可横滑 |
+| 筛选工具栏 | `flex-wrap: wrap` | 堆成 3~4 行 | 保持一行横向滚动 |
+| 代理页节点工具栏 | 一行塞搜索 + 排序 + 收藏 + 显示 | 后两个控件被挤出屏幕 | 搜索独占一行，其余第二行 |
+| 出站页 | `1fr / 140px / 100px` | 名称列只剩 ~110px | 收窄固定列 |
+| 规则表 | `n-data-table` 无 `scroll-x` | 列被压缩 | 补 `scroll-x` |
+| 顶栏名称 | `Sing-Box Windows` | 手机上「Windows」无意义且占宽 | 移动端 `Sing-Box` |
+| 底部 Tab | 完整词 | 英文 `Subscription` / `Connections` 被截成省略号 | 各语言新增短标签 |
+
+### 四、验证
+
+- 模拟器（Android 17 / x86_64）逐页截图核对：
+  首页、订阅、代理、连接、日志、设置全部正常；
+  状态栏与手势条不再遮挡；启动器图标为树形。
+- 前端门禁：`pnpm lint` / `type-check` / `format:check` 通过，
+  `pnpm test` 256 项，`pnpm test:scripts` 45 项，i18n 774 → 引用 580 key 对齐。
+- 桌面端不受影响：改动全部落在 `max-width: 720/768/960px` 媒体查询内，
+  或用 `isMobile` 分支渲染。
+
+### 五、遗留
+
+- 移动端筛选器目前是「一行横滑」，进一步收敛为可折叠抽屉需要改
+  ToolbarBar 的交互契约（会影响代理页的操作按钮区），留待下一轮。
+- 深色模式下状态栏图标颜色仍由系统决定；若要跟随应用主题，
+  需要 Kotlin 侧按主题同步 `WindowInsetsController` 外观。
