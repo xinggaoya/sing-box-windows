@@ -397,6 +397,11 @@ CI 出包需要先确定密钥托管方式与发布节奏，
 
 - **真机验证**（安装 → 导入订阅 → 连接 VPN → 验证流量与状态页）——
   当前环境无设备。这是唯一无法在本机闭环的验证项。
+  具体还需要在设备上确认：
+  1. `filesDir/command.sock` 的实际文件名（Rust 按这个名字连原生 gRPC；
+     若 libbox 生成的名字不同，移动端全部数据通道会连不上）；
+  2. 导入订阅 → 连接 → 访问站点，确认流量确实经过 TUN（而不只是状态显示已连接）；
+  3. 首次 VPN 授权弹窗 + 长时间等待的交互。
 - **iOS target 的完整编译**——需要 macOS 的 Xcode 工具链
   （C 依赖 `ring` / `objc2` 在 Windows 上无法交叉编译）。
   替代方案是静态边界守护（`scripts/mobile-platform-boundaries.test.mjs`），
@@ -407,12 +412,30 @@ CI 出包需要先确定密钥托管方式与发布节奏，
 | 项 | 结果 |
 | --- | --- |
 | `cargo fmt` / `clippy -D warnings` | ✅ |
-| `cargo test --workspace` | ✅ **427 passed** |
+| `cargo test --workspace` | ✅ **435 passed** |
+| `cargo test -p singbox-core` | ✅ **188 passed**（含 4 组黄金样本） |
 | `cargo test -p singbox-api --features grpc-native` | ✅ **42 passed**（CI 已加此步骤） |
 | `cargo ndk -t arm64-v8a check` | ✅ |
+| Kotlin `:app:compileUniversalDebugKotlin` | ✅ BUILD SUCCESSFUL |
 | `pnpm lint` / `type-check` / `format` | ✅ |
-| `pnpm test` | ✅ **253 passed** / 22 files |
-| `pnpm test:scripts` | ✅ **34 passed** |
+| `pnpm test` | ✅ **255 passed** / 22 files |
+| `pnpm test:scripts` | ✅ **44 passed** |
 | `pnpm test:i18n` | ✅ 573 keys |
 | `src/types/generated` | ✅ 内容零变化 |
 | 命令集 | desktop **89** / mobile **57** |
+
+### 10.8 实施后的复评与运行时修复
+
+计划落地后共做了 6 轮独立复评（每轮都修完 Critical / Important 复跑门禁）。
+复评发现的**Critical 都是「实现与计划对不上」的真 bug**，不是风格问题，已全部修完：
+
+| 问题 | 影响 | 落点 |
+| --- | --- | --- |
+| 移动端配置没有 `tun` inbound | VPN 连上但不代理任何流量 | `PlatformProfile::requires_tun` + `ensure_tun_inbound` |
+| Android `is_visible()` 恒 false | 启动即进 `/blank` 空白页，出不来 | 移动端跳过托盘检查 |
+| 插件命令在主线程执行 + `future.get(30s)` | 重载时 ANR，超时后状态与事实相反 | 回调式 reload + 分离超时 |
+| `startForeground()` 在守卫之后 | 重复点连接触发 FGS 超时杀进程 | 提到守卫之前 |
+| 迟到的启动在断开后建 TUN | fd 泄漏 / 流量被导入无人读取的隧道 | 代次回滚 + `onDestroy` 兜底 |
+| 跨语言字段命名不一致 | 参数被静默丢弃，内核永远起不动 | snake_case + `plugin_contract` 守护 |
+
+逐条记录与验证证据见 `docs/mobile-unification-progress.md`。
