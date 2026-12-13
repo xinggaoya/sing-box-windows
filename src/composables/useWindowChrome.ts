@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { systemService } from '@/services/system-service'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 /**
  * 窗口控制按钮（最小化 / 最大化 / 关闭）由谁提供。
@@ -41,6 +42,7 @@ export function useWindowChrome(): {
   mode: Ref<WindowControlMode | null>
   load: () => Promise<void>
 } {
+  const { capabilitiesLoaded, supportsWindowControls } = usePlatformCapabilities()
   /**
    * 读取后端给出的窗口控制模式。
    *
@@ -49,6 +51,18 @@ export function useWindowChrome(): {
    */
   const load = async () => {
     if (mode.value !== null) return
+
+    // 移动端没有桌面窗口控制按钮，系统直接提供返回/关闭。
+    // 「get_window_control_mode」是桌面专属命令，移动端未注册——
+    // 这里必须先按能力短路，否则每次启动都会打一条「命令不存在」的错误。
+    //
+    // 注意要**同时**要求「探测成功」：探测失败时能力开关是保守兜底值，
+    // 此时直接判成 native 会让 Windows / Linux 桌面端丢掉自绘的窗口按钮。
+    if (capabilitiesLoaded.value && !supportsWindowControls.value) {
+      mode.value = 'native'
+      return
+    }
+
     try {
       const raw = await systemService.getWindowControlMode()
       mode.value = raw === 'native' ? 'native' : 'custom'

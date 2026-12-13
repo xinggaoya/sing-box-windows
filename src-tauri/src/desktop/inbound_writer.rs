@@ -11,9 +11,7 @@ use crate::constants::network_config;
 use crate::desktop::utils::proxy_util::{disable_system_proxy, enable_system_proxy};
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::os_proxy::OsProxyController;
-use crate::shared::system::proxy_runtime::{
-    update_dns_strategy, write_inbounds_to_config, ProxyRuntimeState,
-};
+use crate::shared::system::proxy_runtime::{write_inbounds_to_config, ProxyRuntimeState};
 use singbox_core::model::state_model::DEFAULT_BYPASS_LIST;
 use singbox_core::tun_profile::TunProxyOptions;
 use tauri::AppHandle;
@@ -110,18 +108,4 @@ pub async fn set_tun_proxy(
         tun_options: tun_options.unwrap_or_default(),
     };
     apply_proxy_runtime_state(&app_handle, &runtime_state, &DesktopOsProxyController).await
-}
-
-#[tauri::command]
-pub async fn toggle_ip_version(app_handle: AppHandle, prefer_ipv6: bool) -> Result<(), String> {
-    info!(
-        "开始切换IP版本模式: {}",
-        if prefer_ipv6 { "IPv6优先" } else { "仅IPv4" }
-    );
-    update_dns_strategy(&app_handle, prefer_ipv6).await?;
-    info!(
-        "✅ IP版本模式已成功切换为: {}",
-        if prefer_ipv6 { "IPv6优先" } else { "仅IPv4" }
-    );
-    Ok(())
 }

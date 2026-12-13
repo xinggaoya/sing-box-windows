@@ -26,6 +26,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
+import { findDesktopOnlyCallsInMobileScope } from './mobile-desktop-command-usage.mjs'
+
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..')
 const SRC_TAURI = path.join(REPO_ROOT, 'src-tauri', 'src')
@@ -162,4 +164,80 @@ test('共享层不含 crate::desktop 引用', () => {
     [],
     `共享层不得依赖桌面层：\n${offenders.join('\n')}`,
   )
+})
+
+/**
+ * 移动端可见范围内对**桌面专属命令**的调用点白名单。
+ *
+ * 桌面专属命令在移动端**没有注册**，调用了就会报「命令不存在」。
+ * 下面每一处都是**已核实不可达**的（调用点被能力开关或平台条件挡住），
+ * 写在这里是为了让「新增一处调用」时测试立刻变红，强制评估可达性。
+ *
+ * 每条都要写清「为什么不可达」——只写文件与方法名等于没写。
+ */
+const ALLOWED_DESKTOP_ONLY_CALLS = [
+  {
+    file: 'src/views/HomeView.vue',
+    method: 'getStatus',
+    reason: 'sudo 状态查询在 ensurePrivilege 回调里，只有切 TUN 时才触发；移动端 TUN 卡片按 supportsSystemProxy 隐藏',
+  },
+  {
+    file: 'src/views/HomeView.vue',
+    method: 'restartAsAdmin',
+    reason: '按钮条件是 v-if="isWindowsPlatform && !isAdmin"，移动端 isWindowsPlatform 为 false',
+  },
+  {
+    file: 'src/views/SettingView.vue',
+    method: 'pickKernelImportFile',
+    reason: '在「内核」tab 内，移动端按 supportsKernelManagement 隐藏整个 tab',
+  },
+  {
+    file: 'src/views/SettingView.vue',
+    method: 'importKernelExecutable',
+    reason: '在「内核」tab 内，移动端按 supportsKernelManagement 隐藏整个 tab',
+  },
+  {
+    file: 'src/views/SettingView.vue',
+    method: 'checkUpdate',
+    reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
+  },
+  {
+    file: 'src/views/SettingView.vue',
+    method: 'downloadAndInstallUpdate',
+    reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
+  },
+  {
+    file: 'src/components/layout/MainLayout.vue',
+    method: 'downloadAndInstallUpdate',
+    reason: '由后端 update-available 事件触发；移动端没有应用内更新流程，不会有该事件',
+  },
+]
+
+test('移动端可见范围内对桌面专属命令的调用点没有扩大', () => {
+  const findings = findDesktopOnlyCallsInMobileScope()
+
+  const actual = findings
+    .map((finding) => `${finding.file} → .${finding.method}()`)
+    .sort()
+  const expected = ALLOWED_DESKTOP_ONLY_CALLS.map(
+    (entry) => `${entry.file} → .${entry.method}()`,
+  ).sort()
+
+  assert.deepEqual(
+    actual,
+    expected,
+    '移动端可见范围内出现了新的桌面专属命令调用点。' +
+      '桌面专属命令在移动端没有注册，调用会报「命令不存在」。' +
+      '若新增调用确实可达，请把对应命令下沉到共享层；' +
+      '若不可达，请补进白名单并写清为什么不可达。',
+  )
+})
+
+test('白名单条目都写明了不可达的理由', () => {
+  for (const entry of ALLOWED_DESKTOP_ONLY_CALLS) {
+    assert.ok(
+      typeof entry.reason === 'string' && entry.reason.length >= 10,
+      `白名单条目 ${entry.file} → .${entry.method}() 必须写清为什么不可达`,
+    )
+  }
 })

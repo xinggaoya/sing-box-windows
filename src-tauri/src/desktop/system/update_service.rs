@@ -577,47 +577,6 @@ pub async fn download_update(app_handle: tauri::AppHandle) -> Result<(), String>
 // 平台信息命令已下沉到共享层（`shared::system::platform_info`）——
 // 前端在移动端也要问平台，那里没有应用内更新模块。
 
-// 获取详细的平台信息（包括操作系统和架构）
-#[tauri::command]
-pub async fn get_detailed_platform_info() -> Result<PlatformDetailedInfo, String> {
-    Ok(PlatformDetailedInfo::current())
-}
-
-// 详细平台信息结构体
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct PlatformDetailedInfo {
-    pub os: String,           // 操作系统：windows, linux, macos
-    pub arch: String,         // 架构：amd64, arm64, etc.
-    pub display_name: String, // 显示名称：Windows x64, macOS ARM64 等
-}
-
-impl PlatformDetailedInfo {
-    pub fn current() -> Self {
-        let os = env::consts::OS.to_string();
-        let arch = crate::desktop::platform::get_system_arch().to_string();
-
-        // 生成友好的显示名称
-        let display_name = match (os.as_str(), arch.as_str()) {
-            ("windows", "amd64") => "Windows x64".to_string(),
-            ("windows", "386") => "Windows x86".to_string(),
-            ("windows", "arm64") => "Windows ARM64".to_string(),
-            ("linux", "amd64") => "Linux x64".to_string(),
-            ("linux", "386") => "Linux x86".to_string(),
-            ("linux", "arm64") => "Linux ARM64".to_string(),
-            ("linux", "armv7") => "Linux ARM".to_string(),
-            ("macos", "amd64") => "macOS Intel".to_string(),
-            ("macos", "arm64") => "macOS Apple Silicon".to_string(),
-            _ => format!("{} ({})", os, arch),
-        };
-
-        Self {
-            os,
-            arch,
-            display_name,
-        }
-    }
-}
-
 // 下载并安装更新
 #[tauri::command]
 pub async fn download_and_install_update(

@@ -5,6 +5,7 @@ import { subscriptionService } from '@/services/subscription-service'
 import { eventService } from '@/services/event-service'
 import { APP_EVENTS } from '@/constants/events'
 import type { UpdateAvailablePayload } from '@/types/events'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 type MessageSetter = (message: ReturnType<typeof import('naive-ui').useMessage>) => void
 
@@ -73,6 +74,8 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     serviceStore,
     trayStore,
   } = stores
+
+  const { supportsTray } = usePlatformCapabilities()
 
   const cleanupFns: Array<() => void> = []
 
@@ -190,7 +193,11 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
       serviceStore.initializeStore(),
     ])
 
-    await trayStore.initTray()
+    // 托盘是桌面专属能力：移动端没有系统托盘，
+    // 「tray_*」命令在移动端也未注册——不裁剪的话每次启动都会报「命令不存在」。
+    if (supportsTray.value) {
+      await trayStore.initTray()
+    }
 
     setupBackendEventBridge()
   }

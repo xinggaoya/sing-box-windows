@@ -227,3 +227,21 @@ pub async fn update_dns_strategy(app_handle: &AppHandle, prefer_ipv6: bool) -> R
     }
     Ok(())
 }
+
+/// 切换 IP 版本偏好（IPv6 优先 / 仅 IPv4）。
+///
+/// 实现完全跨平台（只改活动配置文件里的 DNS 策略），因此放在共享层，
+/// 桌面端与移动端共用同一个命令。
+#[tauri::command]
+pub async fn toggle_ip_version(app_handle: AppHandle, prefer_ipv6: bool) -> Result<(), String> {
+    tracing::info!(
+        "开始切换IP版本模式: {}",
+        if prefer_ipv6 { "IPv6优先" } else { "仅IPv4" }
+    );
+    update_dns_strategy(&app_handle, prefer_ipv6).await?;
+    tracing::info!(
+        "✅ IP版本模式已成功切换为: {}",
+        if prefer_ipv6 { "IPv6优先" } else { "仅IPv4" }
+    );
+    Ok(())
+}

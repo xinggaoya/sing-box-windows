@@ -119,6 +119,7 @@
     "get_current_config",
     "get_current_proxy_mode",
     "get_deprecated_warnings",
+    "get_detailed_platform_info",
     "get_groups",
     "get_kernel_installation",
     "get_kernel_version",
@@ -142,6 +143,7 @@
     "set_clash_mode",
     "set_group_expand",
     "toggle_custom_rule",
+    "toggle_ip_version",
     "toggle_proxy_mode",
     "update_custom_rule",
     "update_singbox_ports",
@@ -239,6 +241,6 @@
   ],
   "notes": {
     "desktop": "整合前桌面端 88 条命令全部保留，另新增 1 条只读命令 get_platform_capabilities（前端按平台能力开关显隐功能，两端都要用，无法只挂移动端）。除这一条外，桌面命令集与整合前完全一致。",
-    "mobile": "移动端命令集不含桌面专属命令（托盘 / 外置内核 / 原生文件对话框）。"
+    "mobile": "移动端命令集不含桌面专属命令（托盘 / 外置内核 / 原生文件对话框 / 应用内更新）。get_detailed_platform_info 与 toggle_ip_version 的实现本就是跨平台的，已下沉到共享层，两端共用。"
   }
 }

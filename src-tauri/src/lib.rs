@@ -454,8 +454,7 @@ pub fn run() {
             crate::desktop::system::update_service::download_and_install_update,
             crate::shared::system::platform_info::get_platform_info,
             crate::shared::system::platform_info::get_platform_capabilities,
-            #[cfg(desktop)]
-            crate::desktop::system::update_service::get_detailed_platform_info,
+            crate::shared::system::platform_info::get_detailed_platform_info,
             // System - Config service commands
             crate::shared::system::config_service::update_singbox_ports,
             // Core - Proxy service commands（inbound 写入 + 自定义规则）
@@ -465,8 +464,7 @@ pub fn run() {
             crate::desktop::inbound_writer::set_manual_proxy,
             #[cfg(desktop)]
             crate::desktop::inbound_writer::set_tun_proxy,
-            #[cfg(desktop)]
-            crate::desktop::inbound_writer::toggle_ip_version,
+            crate::shared::system::proxy_runtime::toggle_ip_version,
             crate::shared::proxy_service::grpc_bridge::get_api_token,
             // 自定义规则 CRUD（issue #62）
             crate::shared::proxy_service::custom_rule_crud::list_custom_rules,

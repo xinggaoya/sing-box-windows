@@ -165,3 +165,53 @@ mod tests {
         );
     }
 }
+
+/// 详细平台信息（给设置页展示用）。
+///
+/// 纯信息查询，两端都可用——因此放在共享层而不是桌面层。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PlatformDetailedInfo {
+    /// 操作系统：windows / linux / macos / android / ios
+    pub os: String,
+    /// 架构：amd64 / arm64 / 386 / armv7
+    pub arch: String,
+    /// 显示名称：Windows x64、macOS Apple Silicon 等
+    pub display_name: String,
+}
+
+impl PlatformDetailedInfo {
+    /// 取当前平台的详细信息。
+    pub fn current() -> Self {
+        let os = std::env::consts::OS.to_string();
+        let arch = system_arch().to_string();
+
+        // 生成友好的显示名称
+        let display_name = match (os.as_str(), arch.as_str()) {
+            ("windows", "amd64") => "Windows x64".to_string(),
+            ("windows", "386") => "Windows x86".to_string(),
+            ("windows", "arm64") => "Windows ARM64".to_string(),
+            ("linux", "amd64") => "Linux x64".to_string(),
+            ("linux", "386") => "Linux x86".to_string(),
+            ("linux", "arm64") => "Linux ARM64".to_string(),
+            ("linux", "armv7") => "Linux ARM".to_string(),
+            ("macos", "amd64") => "macOS Intel".to_string(),
+            ("macos", "arm64") => "macOS Apple Silicon".to_string(),
+            ("android", "arm64") => "Android ARM64".to_string(),
+            ("android", "x86_64") => "Android x86_64".to_string(),
+            ("ios", "arm64") => "iOS ARM64".to_string(),
+            _ => format!("{} ({})", os, arch),
+        };
+
+        Self {
+            os,
+            arch,
+            display_name,
+        }
+    }
+}
+
+/// 取当前平台的详细信息（操作系统 / 架构 / 显示名）。
+#[tauri::command]
+pub fn get_detailed_platform_info() -> Result<PlatformDetailedInfo, String> {
+    Ok(PlatformDetailedInfo::current())
+}

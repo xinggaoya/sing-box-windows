@@ -1,4 +1,9 @@
 /src/main/**/generated
+# 手写源码与 Manifest 的事实来源在 src-tauri/mobile/，
+# 由 scripts/setup-android-project.mjs 注入到这里——这里的是**生成物**，不入库。
+/src/main/AndroidManifest.xml
+/src/main/java/cn/moncn/singbox/*.kt
+/src/main/java/cn/moncn/singbox/vpn/
 /src/main/jniLibs/**/*.so
 /src/main/assets/tauri.conf.json
 /tauri.build.gradle.kts
