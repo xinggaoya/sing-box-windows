@@ -97,6 +97,7 @@ class AppVpnService : android.net.VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        Log.i(TAG, "onCreate")
         LibboxBootstrap.initialize(this)
         DefaultNetworkMonitor.initialize(this)
         serviceEpoch = SingBoxEngine.nextEpoch()
@@ -139,9 +140,11 @@ class AppVpnService : android.net.VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        Log.i(TAG, "onStartCommand: action=${intent.action}, startId=$startId")
         when (intent.action) {
             ACTION_START -> {
                 pendingConfigPath = intent.getStringExtra(EXTRA_CONFIG_PATH)
+                Log.i(TAG, "onStartCommand: config_path=$pendingConfigPath")
                 startTunnel()
             }
             ACTION_STOP -> stopTunnel()
@@ -183,6 +186,11 @@ class AppVpnService : android.net.VpnService() {
             (SingBoxEngine.isCoreRunning && !coreBelongsToOlderInstance) ||
             isStarting.get()
         ) {
+            Log.i(
+                TAG,
+                "startTunnel: 守卫命中，跳过（vpnInterface=${vpnInterface != null}, " +
+                    "coreRunning=${SingBoxEngine.isCoreRunning}, isStarting=${isStarting.get()})"
+            )
             return
         }
         if (!isStarting.compareAndSet(false, true)) {
@@ -271,6 +279,7 @@ class AppVpnService : android.net.VpnService() {
     }
 
     private fun stopTunnel(resetState: Boolean = true) {
+        Log.i(TAG, "stopTunnel: resetState=$resetState")
         isStarting.set(false)
         // 作废进行中的启动：它的回调不该再写 CONNECTED
         startGeneration.incrementAndGet()
@@ -353,6 +362,7 @@ class AppVpnService : android.net.VpnService() {
     }
 
     fun openTunForCore(options: TunOptions): Int {
+        Log.i(TAG, "openTunForCore: mtu=${options.mtu}, state=${VpnStateStore.state}")
         // 「连接中 → 立刻断开」时，迟到的启动仍会回调到这里。
         // 状态是 IDLE 说明用户已经断开，此时建立 TUN 会留下一条
         // 「内核马上要被关掉、却已经建好的隧道」，fd 无人回收。

@@ -7,6 +7,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.activity.result.ActivityResult
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.ActivityCallback
@@ -77,15 +78,18 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     @Command
     fun start(invoke: Invoke) {
         val args = invoke.parseArgs(StartArgs::class.java)
+        Log.i(TAG, "start: config_path=${args.config_path}")
         // Activity 可能已经销毁（此时申请 VPN 权限会崩），优先用基类的存活判定
         val host = presentingActivity(invoke) ?: activity
         val prepareIntent = VpnService.prepare(host)
         if (prepareIntent != null) {
             // 需要用户授权：走 Activity 回调，授权结果回来后继续
+            Log.i(TAG, "start: VPN 权限未授予，弹出系统授权对话框")
             pendingConfigPath = args.config_path
             startActivityForResult(invoke, prepareIntent, "onVpnPermissionResult")
             return
         }
+        Log.i(TAG, "start: 已有 VPN 权限，直接拉起服务")
         launchService(args.config_path)
         invoke.resolve()
     }
@@ -93,6 +97,7 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
     /** 用户授权结果 */
     @ActivityCallback
     fun onVpnPermissionResult(invoke: Invoke, result: ActivityResult) {
+        Log.i(TAG, "onVpnPermissionResult: resultCode=${result.resultCode}")
         if (result.resultCode == Activity.RESULT_OK) {
             val path = pendingConfigPath
             pendingConfigPath = null
@@ -240,10 +245,16 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
             action = AppVpnService.ACTION_START
             putExtra(AppVpnService.EXTRA_CONFIG_PATH, configPath)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ContextCompat.startForegroundService(activity, intent)
-        } else {
-            activity.startService(intent)
+        Log.i(TAG, "launchService: 拉起 AppVpnService")
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ContextCompat.startForegroundService(activity, intent)
+            } else {
+                activity.startService(intent)
+            }
+        } catch (error: Throwable) {
+            Log.e(TAG, "launchService 失败", error)
+            throw error
         }
     }
 
@@ -252,4 +263,8 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
 
     /** 插件回调统一回主线程（Tauri 的 Invoke 结果经 JNI 回传） */
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    companion object {
+        private const val TAG = "VpnPlugin"
+    }
 }
