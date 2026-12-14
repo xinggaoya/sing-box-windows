@@ -196,9 +196,34 @@ git push origin master v2.2.7
 - Linux: `.deb`、`.rpm`、`.AppImage`
 - macOS: `.dmg`、`.app.tar.gz`
 
+## 只发测试版（不转正式）
+
+推送 `v*` tag 只会产生 **Pre-release**（`prerelease: true` + `make_latest: false`），
+不会成为 Latest，也不会进正式版。适用于「发一个测试版本给用户试」：
+
+```bash
+git tag -a v2.6.0 -m "v2.6.0"
+git push origin master v2.6.0
+```
+
+产物包含桌面各平台安装包与 `sing-box-windows_<版本>_arm64.apk`。
+
+⚠️ **应用内的稳定通道看不到预发布**：检查更新默认读 `latest`，
+而预发布不是 latest。要验证或使用测试版，需在「设置 → 维护 → 更新通道」
+切到预览/测试通道，或在 Release 页面直接下载。
+
+如果 CI 的安卓 job 失败需要重跑：
+
+```bash
+git tag -f -a v2.6.0 -m "v2.6.0"   # 修好代码后把 tag 移到新提交
+git push --force origin v2.6.0
+```
+
 ## 正式发布步骤
 
 预发布验证通过后，手动触发 `.github/workflows/promote-release.yml`。
+
+**只发测试版时不要执行这一节。**
 
 输入：
 
