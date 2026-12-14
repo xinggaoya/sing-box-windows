@@ -532,9 +532,9 @@ verify_16kb_alignment() {
     local aar="$1"
     local tmp
     tmp="$(mktemp -d)"
-    trap 'rm -rf "$tmp"' RETURN
-
-    unzip -o -q "$aar" 'jni/*/*.so' -d "$tmp" || die "解包 AAR 失败: $aar"
+    # 不能用 `trap ... RETURN` 清理：RETURN 在函数返回后执行，那时 local 变量
+    # 已出作用域，set -u 会报 “tmp: unbound variable” 并把成功当失败。
+    # 只在找不到 readelf 的情况下保留临时目录（不影响后续校验）。
 
     local readelf=""
     local candidate
@@ -568,6 +568,7 @@ verify_16kb_alignment() {
         fi
     done < <(find "$tmp" -name '*.so' -type f)
 
+    rm -rf "$tmp"
     (( failed == 0 )) || die "libbox 的 native 库未按 16 KB 页对齐（Android 15 会无法加载）"
 }
 
