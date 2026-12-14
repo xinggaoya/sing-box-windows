@@ -188,10 +188,12 @@ jobs:
           packages: 'platform-tools'
 
       - name: Setup Android NDK
-        # 与本地开发一致；NDK 版本写错会让 cargo-ndk 找不到工具链
+        # libbox（Go/gomobile）与本地构建保持一致用 NDK 28；
+        # 27.2 上 armeabi-v7a 的 c-shared 编译会失败。
+        # Rust 侧的 libapp_lib.so 用哪个 NDK 都能编译，不冲突。
         run: |
-          echo "y" | sdkmanager "ndk;27.2.12479018" > /dev/null
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          echo "y" | sdkmanager "ndk;28.0.13004108" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.0.13004108" >> "$GITHUB_ENV"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -230,9 +232,9 @@ jobs:
         # - 构建产物也必须可复现，不能“今天解析到哪个 tag 就建哪个”。
         # 版本与桌面端内嵌内核保持一致。
         run: |
-          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
-          echo "using NDK: $ANDROID_NDK_HOME"
-          test -f "$ANDROID_NDK_HOME/source.properties"
+          # 让脚本按默认的 NDK 28 选（目录里只有 28 与 runner 预装的 30，
+          # `resolve_ndk_path` 会优先取精确匹配的 28）。
+          unset ANDROID_NDK_HOME
           node scripts/setup-android-project.mjs
           bash scripts/build-android-libbox.sh --version v1.14.4
 
