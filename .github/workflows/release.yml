@@ -180,6 +180,12 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # 该 action 默认会 `sdkmanager tools`，而新版 cmdline-tools 已经没有
+          # `tools` 包 —— 保持默认会让 job 在第一步就失败。
+          # 显式只装 platform-tools（action 用 `||` 取默认值，空串会回退，
+          # 所以不能传 ''），NDK 在下一步单独安装。
+          packages: 'platform-tools'
 
       - name: Setup Android NDK
         # 与本地开发一致；NDK 版本写错会让 cargo-ndk 找不到工具链
