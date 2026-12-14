@@ -966,3 +966,65 @@ AppVpnService: openTunForCore: mtu=1500, state=CONNECTING
   ToolbarBar 的交互契约（会影响代理页的操作按钮区），留待下一轮。
 - 深色模式下状态栏图标颜色仍由系统决定；若要跟随应用主题，
   需要 Kotlin 侧按主题同步 `WindowInsetsController` 外观。
+
+---
+
+## 第九轮：托盘死锁、图标安全区、安卓应用内更新与发布流水线
+
+### 一、桌面端托盘：点击无反应（Critical）
+
+现象：轻量模式关闭主窗口后，托盘只剩图标，左键不恢复窗口、右键无菜单。
+
+根因：重建主窗口走 `std::thread::spawn(...).join()`，而
+`WebviewWindowBuilder::build()` 只能在事件循环线程执行 —— 新线程等主线程、
+主线程等 join，双向死锁。主线程被卡住后不再处理 `Shell_NotifyIcon` 消息，
+托盘整体失效（实测进程 `Responding=False`，但 tokio 后台日志仍在写，
+只看日志会误判）。
+
+修复：`run()` 记录主线程 id，`show_main_window` 按线程分派 ——
+主线程直接建窗，其他线程用 `run_on_main_thread` 调度整段流程。
+
+验证：关闭主窗口后向 `tray_icon_app` 发送 `WM_USER+2/WM_LBUTTONUP`，
+主窗口重建为 `Tauri Window | sing-box-windows | 1024x700`，进程恢复响应。
+
+### 二、移动端图标被裁
+
+`tauri icon` 生成的 adaptive 前景占满 108dp 画布，系统只保留中心 61%
+安全区，树的上下被切。CLI 的 `android_fg_scale` 本版本不生效，
+改为 `scripts/gen-android-icons.py` 自行重采样（前景 58%、legacy 70%）。
+模拟器实测树完整居中。
+
+### 三、安卓应用内更新
+
+- `update_service` 从 `desktop/` 下沉到 `shared/`，两端共用检查逻辑；
+- `PackageKind` 增加 `Apk`，按 `.apk` + `arm64` 选包；
+- 下载复用 `download_with_fallback`：先 `gh-proxy` 加速、失败回退直连；
+- 安装：Rust 下载到 `<filesDir>/update.apk` → 移动端门面 →
+  Kotlin `FileProvider` → 系统安装器（不能静默自装）；
+- Manifest 增加 `REQUEST_INSTALL_PACKAGES` 与 `queries`；
+  `file_paths.xml` 增加 `<files-path>`；
+- 能力开关：`supports_in_app_update` 增加 android，
+  `supports_update_check` 两端都为 true。
+
+守护：`InstallApkArgs` 的 Rust↔Kotlin 字段名比对；命令基线移动端 +2。
+
+### 四、发布流水线
+
+`release.yml` 新增 `build-android`（Ubuntu + JDK 21 + NDK 27）：
+init 工程 → 注入 Kotlin/Manifest/图标 → 准备 libbox.aar →
+从 secrets 还原签名 → 构建 arm64 APK → 命名
+`sing-box-windows_<版本>_arm64.apk` → 随预发布上传。
+
+签名 secrets 与「必须沿用旧密钥」写入 `docs/release-playbook.md`。
+
+### 门禁
+
+| 项 | 结果 |
+| --- | --- |
+| `cargo test --workspace` | ✅ **436 passed** |
+| `cargo clippy -D warnings` | ✅ |
+| `cargo ndk -t arm64-v8a check` | ✅ |
+| `pnpm test` | ✅ **256** |
+| `pnpm test:scripts` | ✅ **45** |
+| 命令集 | desktop **89** / mobile **59** |
+| `src/types/generated` | ✅ 内容零变化 |
