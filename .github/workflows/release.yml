@@ -151,9 +151,117 @@ jobs:
             src-tauri/target/${{ matrix.target }}/release/bundle/**/*
           retention-days: 1
 
+
+  build-android:
+    name: Build (android-arm64)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Android NDK
+        # 与本地开发一致；NDK 版本写错会让 cargo-ndk 找不到工具链
+        run: |
+          echo "y" | sdkmanager "ndk;27.2.12479018" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Fetch desktop kernel resources
+        # tauri-wrapper 会校验资源目录；Android 侧用 libbox.aar，不依赖这些文件，
+        # 但缺少时构建脚本会直接报错。
+        run: pnpm kernel:fetch
+
+      - name: Initialize Android project
+        # 仓库只跟踪了 gen/android 的部分文件（gradle 配置与图标），
+        # CI 上必须先在空目录里 init 出完整工程。
+        run: |
+          rm -rf src-tauri/gen/android
+          pnpm tauri android init --ci --skip-targets-install
+
+      - name: Prepare Android project + libbox
+        # 注入 Kotlin / Manifest / 图标 / gradle 补丁，并准备 libbox.aar
+        run: pnpm android:libbox
+
+      - name: Configure release signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::缺少 ANDROID_KEYSTORE_BASE64，无法产出可覆盖升级的 APK"
+            exit 1
+          fi
+          mkdir -p src-tauri/gen/android/app/signing
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/app/signing/release.jks
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=app/signing/release.jks
+          storePassword=$ANDROID_KEYSTORE_PASSWORD
+          keyAlias=$ANDROID_KEY_ALIAS
+          keyPassword=$ANDROID_KEY_PASSWORD
+          EOF
+
+      - name: Build APK (arm64)
+        # 只出 arm64：覆盖当前全部在售 Android 手机，且能把包体控制在 ~100MB
+        run: pnpm tauri android build --target aarch64 --apk
+
+      - name: Rename APK
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          mkdir -p android-artifacts
+          src="src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk"
+          cp "$src" "android-artifacts/sing-box-windows_${version}_arm64.apk"
+          ls -lh android-artifacts
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: android-artifacts/*.apk
+          if-no-files-found: error
+
   release:
     name: Publish Pre-release
-    needs: build
+    needs: [build, build-android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -196,6 +304,12 @@ jobs:
           name: macos-intel-artifacts
           path: macos-intel-artifacts/
 
+      - name: Download Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: android-artifacts/
+
       - name: Extract tag name
         id: tag
         shell: bash
@@ -214,6 +328,7 @@ jobs:
           find linux-artifacts -type f 2>/dev/null | sed 's/^/ - /' || true
           find macos-arm64-artifacts -type f 2>/dev/null | sed 's/^/ - /' || true
           find macos-intel-artifacts -type f 2>/dev/null | sed 's/^/ - /' || true
+          find android-artifacts -type f 2>/dev/null | sed 's/^/ - /' || true
 
       - name: Create / Update Pre-release
         uses: softprops/action-gh-release@v1
@@ -236,5 +351,6 @@ jobs:
             macos-arm64-artifacts/macos/sing-box-windows*.app.tar.gz*
             macos-intel-artifacts/dmg/sing-box-windows_*.dmg*
             macos-intel-artifacts/macos/sing-box-windows*.app.tar.gz*
+            android-artifacts/*.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

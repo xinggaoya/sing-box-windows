@@ -227,6 +227,8 @@ pnpm tauri build:linux:rpm
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
+- ⚠️ **重建主窗口只能在事件循环所在线程**：`WebviewWindowBuilder::build()` 在其他线程会挂起；若调用方再 `join()` 等它，主线程就永久卡死（窗口不出现、托盘几秒钟后也不再响应）。用 `desktop/tray/service/window.rs` 的 `mark_main_thread()` 记录的主线程 id 判断：在主线程直接建，其他线程用 `run_on_main_thread` 调度。
+- ⚠️ **应用内更新的安装方式两端不同**：检查更新与加速下载（`gh-proxy` 优先、失败回退直连）在 `shared/system/update_service.rs` 共用；Windows 拉起 exe/msi，Android 只把 APK 通过 `FileProvider` 暴露成 `content://` 再拉起系统安装器（不能静默自装，且需要 `REQUEST_INSTALL_PACKAGES` 权限与 `file_paths.xml` 里的 `<files-path>`）。
 - ⚠️ **移动端安全区的前提是 `viewport-fit=cover`**：`index.html` 的 viewport 必须带它，否则 edge-to-edge 下 `env(safe-area-inset-*)` 恒为 0 —— 顶栏压进状态栏、底部 Tab 被手势条盖住。顶栏高度写成 `calc(56px + env(safe-area-inset-top))`，底部 Tab 写成 `calc(56px + env(safe-area-inset-bottom))`；因为全局是 `box-sizing: border-box`，**不能**只加 `padding-bottom` 而不把高度补上（否则 padding 会吃掉内容区）。视口高度用 `100dvh`，不要用 `100vh`。
 - ⚠️ **移动端 Android 图标要单独维护**：`gen/android` 里的 mipmap 是 `tauri android init` 生成的 **Tauri 默认图标**。项目图标在 `src-tauri/mobile/android-res/`（由 `pnpm tauri icon src/assets/icon.png -o <tmp>` 生成后固化），`scripts/setup-android-project.mjs` 负责注入并删掉 Tauri 遗留的默认矢量图。
 - ⚠️ **Android 的两个路径事实（都踩过坑）**：
