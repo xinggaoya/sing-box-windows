@@ -225,14 +225,16 @@ jobs:
         # 注入 Kotlin / Manifest / 图标 / gradle 补丁，并准备 libbox.aar。
         # runner 预装了多个 NDK；显式指到与本地一致的版本，避免脚本按
         # 「最大版本」选到上游不认的 NDK 30（构建会以退出码 74 失败）。
-        # GITHUB_TOKEN 用于把 GitHub API 匿名限额（60/h）提升到 1000/h。
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 固定 sing-box 版本，不在 CI 里查 GitHub API：
+        # - 共享 runner 的 IP 常被匿名限额打到 403；
+        # - 构建产物也必须可复现，不能“今天解析到哪个 tag 就建哪个”。
+        # 版本与桌面端内嵌内核保持一致。
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           echo "using NDK: $ANDROID_NDK_HOME"
           test -f "$ANDROID_NDK_HOME/source.properties"
-          pnpm android:libbox
+          node scripts/setup-android-project.mjs
+          bash scripts/build-android-libbox.sh --version v1.14.4
 
       - name: Configure release signing
         env:
