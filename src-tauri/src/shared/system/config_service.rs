@@ -242,8 +242,12 @@ async fn normalize_mobile_config(path: &Path, app_config: &AppConfig) -> Result<
     let intent = singbox_core::config::config_intent::ConfigIntent::from_app_config(app_config)
         .with_platform(&platform_profile());
     let tun_added = singbox_core::config::settings_patch::ensure_tun_inbound(&mut config, &intent);
+    // 已有 TUN 的协议栈也要修正：历史移动端配置 / 第三方配置可能写着
+    // `system` / `mixed`，它们在 Android 上 TCP 全部超时（只有 UDP/QUIC 可用）。
+    let stack_fixed =
+        singbox_core::config::settings_patch::force_tun_stack(&mut config, &intent.tun.stack);
 
-    if !had_services && !tun_added {
+    if !had_services && !tun_added && !stack_fixed {
         return Ok(());
     }
     let updated =
@@ -253,9 +257,10 @@ async fn normalize_mobile_config(path: &Path, app_config: &AppConfig) -> Result<
     }
     fs::write(path, updated).map_err(|e| format!("写入配置失败: {}", e))?;
     tracing::info!(
-        "已归一化移动端配置（清除 api service: {} / 补齐 tun inbound: {}）",
+        "已归一化移动端配置（清除 api service: {} / 补齐 tun inbound: {} / 修正 TUN 协议栈: {}）",
         had_services,
-        tun_added
+        tun_added,
+        stack_fixed
     );
     Ok(())
 }

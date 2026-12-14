@@ -232,6 +232,10 @@ pub fn apply_port_settings_only_with_intent(config: &mut Value, intent: &ConfigI
     // 放在端口循环之后（需要先释放 `config_obj` 的可变借用）。
     if intent.ensure_tun {
         ensure_tun_inbound(config, intent);
+        // 已有 tun inbound（历史配置 / 第三方配置）不会走 `ensure_tun_inbound`
+        // 的插入逻辑，但它的协议栈同样必须遵守平台事实，否则 Android 上
+        // TCP 全部超时（只有 UDP/QUIC 可用）。
+        force_tun_stack(config, &intent.tun.stack);
     }
 }
 
@@ -668,8 +672,9 @@ fn sync_rule_set_http_client_refs(rule_sets: &mut [Value], intent: &ConfigIntent
 /// `tun` inbound 才会回调 `PlatformInterface.openTun`，`VpnService` 才会
 /// `establish()`。缺了它，VPN 权限、前台服务、内核全都正常，唯独流量不进代理。
 ///
-/// 已存在任意 `tun` inbound 时**不动**（可能是用户自己写的高级配置，
-/// 带自定义地址/栈/排除规则）。
+/// 已存在任意 `tun` inbound 时**不插入新条目**（可能是用户自己写的高级配置，
+/// 带自定义地址/ MTU / 排除规则），但仍必须由 [`force_tun_stack`] 修正协议栈
+/// —— 那是平台事实，不是用户选项。
 ///
 /// 返回是否真的插入了一条。
 pub fn ensure_tun_inbound(config: &mut Value, intent: &ConfigIntent) -> bool {
@@ -713,6 +718,37 @@ pub fn ensure_tun_inbound(config: &mut Value, intent: &ConfigIntent) -> bool {
         Some(_) => return false,
     }
     true
+}
+
+/// 把所有 `tun` inbound 的协议栈改写为平台要求的栈。
+///
+/// 移动端专用（由 [`ConfigIntent::ensure_tun`] 控制）：
+///
+/// - **生成路径**与**托管配置的补丁路径**会重建 inbounds，栈由 intent 带出；
+/// - **外来配置 / 历史配置**只走「改端口」补丁，里面可能已经有一条
+///   `stack: system` 或 `stack: mixed` 的 tun inbound。Android 上这两种栈的
+///   TCP 走不通，表现为「浏览器（QUIC）能上，微信等应用完全没网」。
+///
+/// 只改 `stack`，其余字段（地址 / MTU / 排除网段 / 用户自定义 tag）原样保留。
+/// 返回是否真的改写了。
+pub fn force_tun_stack(config: &mut Value, stack: &str) -> bool {
+    let Some(inbounds) = config.get_mut("inbounds").and_then(|v| v.as_array_mut()) else {
+        return false;
+    };
+    let mut changed = false;
+    for inbound in inbounds {
+        let Some(obj) = inbound.as_object_mut() else {
+            continue;
+        };
+        if obj.get("type").and_then(|v| v.as_str()) != Some("tun") {
+            continue;
+        }
+        if obj.get("stack").and_then(|v| v.as_str()) != Some(stack) {
+            obj.insert("stack".to_string(), json!(stack));
+            changed = true;
+        }
+    }
+    changed
 }
 
 fn apply_inbounds_settings(config_obj: &mut Map<String, Value>, intent: &ConfigIntent) {

@@ -176,6 +176,29 @@ impl PlatformProfile {
     pub fn requires_tun(&self) -> bool {
         self.platform.is_embedded_kernel()
     }
+
+    /// 平台强制使用的 TUN 协议栈；`None` 表示尊重用户配置。
+    ///
+    /// 移动端必须是 `gvisor`：
+    ///
+    /// - `system` / `mixed` 的 **TCP** 走「内核 socketpair + 监听端口转发」，
+    ///   依赖 TUN 地址在本机路由表中可达。Android 的 VpnService 路由由系统
+    ///   与 `route_exclude_address` 共同决定，实测该转发链路不可用，
+    ///   TCP 连接全部超时；
+    /// - 只有 **UDP/QUIC** 走 gVisor 的部分仍然可用，于是表现为
+    ///   「浏览器（QUIC）能上，微信等 TCP 应用完全没网」；
+    /// - 移动端即使设置里保存了 `system` / `mixed`，也不会生效 ——
+    ///   这里必须以平台事实覆盖，不能把它当成可选项。
+    ///
+    /// 这是平台事实，不是对 `AppConfig` 的二次解释：生成、补丁、
+    /// 以及已有 `tun` inbound 的归一化都必须以它为准。
+    pub fn forced_tun_stack(&self) -> Option<&'static str> {
+        if self.platform.is_embedded_kernel() {
+            Some("gvisor")
+        } else {
+            None
+        }
+    }
 }
 
 #[cfg(test)]

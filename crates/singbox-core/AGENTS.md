@@ -70,6 +70,12 @@ SINGBOX_BLESS_GOLDEN=1 cargo test --manifest-path src-tauri/Cargo.toml --workspa
 - ⚠️ **直连 `http_clients` 不能写 `detour`**：sing-box 1.14+ 对「detour 指向空 direct 出站」
   直接 `FATAL`（`detour to an empty direct outbound makes no sense`），冷缓存时内核根本起不来。
   直连要表达成**不写 `detour`**。统一由 `config/config_render.rs::build_http_clients` 渲染。
+- ⚠️ **移动端 TUN 协议栈恒为 `gvisor`**：`system` / `mixed` 的 TCP 走「内核
+  socketpair + 监听端口转发」，在 Android 上实测全部超时（只有 UDP/QUIC 可用，
+  表现为「浏览器能上、微信等 TCP 应用没网」）。覆盖点是
+  `PlatformProfile::forced_tun_stack()` → `ConfigIntent::with_platform()`，
+  生成、补丁、`force_tun_stack()`（历史/外来配置）三条路径都消费它；
+  **不要**在 `AppConfig.tun_stack` 或界面层再“尊重”一次用户选择。桌面端仍按用户配置。
 
 ## ts-rs 导出
 

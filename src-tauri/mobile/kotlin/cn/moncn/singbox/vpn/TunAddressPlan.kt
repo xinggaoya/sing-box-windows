@@ -24,40 +24,31 @@ package cn.moncn.singbox.vpn
 object TunAddressPlan {
 
     /**
-     * DNS 服务器地址规划结果。
-     *
-     * @param address 下发给系统的 DNS 服务器地址
-     * @param hostRouteRequired 是否需要额外为该地址补一条 /32 主机路由
-     *        （前缀 >= 31 时子网内没有可用主机位，只能依赖主机路由）
-     */
-    data class DnsPlan(
-        val address: String,
-        val hostRouteRequired: Boolean
-    )
-
-    /**
      * 计算应当下发给系统的 DNS 服务器地址。
+     *
+     * 调用方**始终**需要为该地址补一条主机路由（见 `AppVpnService.addDnsHostRoute`）：
+     * 默认 `route_exclude_address` 会排除 172.16.0.0/12 等私网段，而 TUN / DNS
+     * 地址恰好落在其中；没有主机路由，系统 DNS 查询不会进入 TUN。
      *
      * @param tunAddress 内核实际使用的 TUN 地址（不含前缀）
      * @param tunPrefix TUN 地址的前缀长度
      * @param suggested 内核按「地址 + 1」派生出来的建议值
+     * @return 下发给系统的 DNS 服务器地址；无法推导时返回空串
      */
     fun resolveDnsAddress(
         tunAddress: String?,
         tunPrefix: Int,
         suggested: String?
-    ): DnsPlan {
+    ): String {
         val tunIp = tunAddress?.trim()?.let { parseIpv4(it) }
         if (tunIp == null || tunPrefix !in 0..32) {
-            // 无法解析时只能沿用内核建议值（并由调用方补主机路由兜底）
-            val fallback = suggested?.trim().orEmpty()
-            return if (fallback.isEmpty()) DnsPlan("", false) else DnsPlan(fallback, true)
+            // 无法解析时只能沿用内核建议值（主机路由由调用方兜底）
+            return suggested?.trim().orEmpty()
         }
 
         // 前缀 >= 31 时子网内没有第二个可用主机位，只能靠主机路由把 DNS 地址指到 TUN
         if (tunPrefix >= 31) {
-            val fallback = suggested?.trim().orEmpty().ifEmpty { formatIpv4(tunIp + 1) }
-            return DnsPlan(fallback, true)
+            return suggested?.trim().orEmpty().ifEmpty { formatIpv4(tunIp + 1) }
         }
 
         val mask = prefixToMask(tunPrefix)
@@ -71,11 +62,11 @@ object TunAddressPlan {
         // 优先采用内核建议值，前提是它确实是一个可用主机地址
         val suggestedIp = suggested?.trim()?.let { parseIpv4(it) }
         if (suggestedIp != null && suggestedIp in usableHosts) {
-            return DnsPlan(formatIpv4(suggestedIp), false)
+            return formatIpv4(suggestedIp)
         }
 
         val chosen = usableHosts.firstOrNull() ?: (tunIp + 1)
-        return DnsPlan(formatIpv4(chosen), false)
+        return formatIpv4(chosen)
     }
 
     /** 解析点分十进制 IPv4，失败返回 null */

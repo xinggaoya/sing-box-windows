@@ -158,6 +158,14 @@ fn node_generation_path_respects_platform_profile() {
         "移动端订阅路径不应写 services（实际：{:?}）",
         mobile.get("services")
     );
+    assert_eq!(
+        tun_inbounds_of(&mobile)
+            .first()
+            .and_then(|tun| tun.get("stack"))
+            .and_then(|v| v.as_str()),
+        Some("gvisor"),
+        "移动端订阅路径生成的 TUN 也必须使用 gvisor 协议栈"
+    );
 
     // 桌面端：保持原有行为（写 api service）
     let desktop = crate::config::config_generator::generate_config_with_nodes(
@@ -343,7 +351,10 @@ fn mobile_ports_only_patch_adds_missing_tun() {
     );
 }
 
-/// 已有 tun inbound 时不能重复插入（用户可能写了自定义地址 / 栈 / 排除规则）。
+/// 已有 tun inbound 时不能重复插入（用户可能写了自定义地址 / 排除规则）。
+///
+/// 唯一会被平台要求改写的是 `stack`（见 `mobile_ports_only_patch_forces_existing_tun_stack`），
+/// 其余字段（tag / mtu / 地址）必须原样保留。
 #[test]
 fn mobile_ports_only_patch_keeps_existing_tun() {
     let app_config = AppConfig::default();
@@ -364,7 +375,114 @@ fn mobile_ports_only_patch_keeps_existing_tun() {
     assert_eq!(
         tun[0].get("tag").and_then(|v| v.as_str()),
         Some("my-custom-tun"),
-        "已有的 tun inbound 必须保持原样"
+        "已有的 tun inbound 必须保留用户自定义的 tag"
+    );
+    assert_eq!(
+        tun[0].get("mtu").and_then(|v| v.as_u64()),
+        Some(9000),
+        "已有的 tun inbound 必须保留用户配置的 MTU"
+    );
+}
+
+/// 移动端 TUN 必须使用 `gvisor` 协议栈。
+///
+/// `system` / `mixed` 的 TCP 走内核 socketpair 转发，实测在 Android 上
+/// TCP 连接全部超时（只有走 UDP/QUIC 的浏览器还能上网）。
+/// 这是平台事实，不是用户选项：设置里即使保存了 `system` / `mixed`
+/// 也不生效，必须以平台事实覆盖。
+#[test]
+fn mobile_profile_forces_gvisor_stack() {
+    for configured in ["system", "mixed", "gvisor"] {
+        let app_config = AppConfig {
+            tun_stack: configured.to_string(),
+            ..Default::default()
+        };
+
+        let mobile = crate::config::config_generator::generate_base_config_with_profile(
+            &app_config,
+            &test_gen_paths(),
+            &PlatformProfile::mobile(Platform::Android),
+        );
+
+        let tun = tun_inbounds_of(&mobile);
+        assert_eq!(tun.len(), 1, "移动端必须有一条 tun inbound");
+        assert_eq!(
+            tun[0].get("stack").and_then(|v| v.as_str()),
+            Some("gvisor"),
+            "移动端无论配置里写什么，TUN 栈都必须是 gvisor（配置值：{}）",
+            configured
+        );
+    }
+}
+
+/// 桌面端仍然尊重用户配置的协议栈（不能被移动端的平台事实带偏）。
+#[test]
+fn desktop_profile_keeps_configured_tun_stack() {
+    let app_config = AppConfig {
+        tun_enabled: true,
+        tun_stack: "system".to_string(),
+        ..Default::default()
+    };
+
+    let desktop = crate::config::config_generator::generate_base_config_with_profile(
+        &app_config,
+        &test_gen_paths(),
+        &PlatformProfile::desktop(),
+    );
+
+    let tun = tun_inbounds_of(&desktop);
+    assert_eq!(tun.len(), 1, "桌面端开启 TUN 后应有一条 tun inbound");
+    assert_eq!(
+        tun[0].get("stack").and_then(|v| v.as_str()),
+        Some("system"),
+        "桌面端必须保留用户配置的协议栈"
+    );
+}
+
+/// 外来配置里已经存在的 tun inbound 也要在移动端被修正为 gvisor。
+///
+/// 「使用订阅原始配置」只走 `apply_port_settings_only_with_intent`，
+/// 不会重建 inbounds；历史配置或第三方配置里的 `system` / `mixed`
+/// 会让 Android 上所有 TCP 连接超时。
+#[test]
+fn mobile_ports_only_patch_forces_existing_tun_stack() {
+    let app_config = AppConfig::default();
+    let mut config = json!({
+        "inbounds": [
+            { "type": "tun", "tag": "custom-tun", "stack": "mixed" }
+        ],
+        "outbounds": []
+    });
+    let intent = ConfigIntent::from_app_config(&app_config)
+        .with_platform(&PlatformProfile::mobile(Platform::Android));
+    crate::config::settings_patch::apply_port_settings_only_with_intent(&mut config, &intent);
+
+    let tun = tun_inbounds_of(&config);
+    assert_eq!(tun.len(), 1, "不应重复插入 tun inbound");
+    assert_eq!(
+        tun[0].get("stack").and_then(|v| v.as_str()),
+        Some("gvisor"),
+        "移动端已有 tun inbound 的协议栈必须被修正为 gvisor"
+    );
+
+    // 桌面端行为不变：外来配置的 tun 原样保留
+    let mut desktop_config = json!({
+        "inbounds": [
+            { "type": "tun", "tag": "custom-tun", "stack": "mixed" }
+        ],
+        "outbounds": []
+    });
+    let desktop_intent =
+        ConfigIntent::from_app_config(&app_config).with_platform(&PlatformProfile::desktop());
+    crate::config::settings_patch::apply_port_settings_only_with_intent(
+        &mut desktop_config,
+        &desktop_intent,
+    );
+    let desktop_tun = tun_inbounds_of(&desktop_config);
+    assert_eq!(
+        desktop_tun[0].get("stack").and_then(|v| v.as_str()),
+        Some("mixed"),
+        "桌面端不得改写外来配置的协议栈"
     );
 }
 

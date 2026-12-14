@@ -311,6 +311,16 @@ impl ConfigIntent {
             // 移动端没有「设置系统代理」这回事，显式关掉避免内核收到无意义的指令。
             self.system_proxy_enabled = false;
         }
+
+        // 协议栈同样是平台事实：`system` / `mixed` 的 TCP 在 Android 上
+        // 走不通（见 `PlatformProfile::forced_tun_stack` 的说明），
+        // 只会剩下 UDP/QUIC 可用 —— 表现为「浏览器能上、微信等应用没网」。
+        //
+        // 覆盖点必须在 intent 上：生成路径、补丁路径、`ensure_tun_inbound`
+        // 都只消费 intent，这样三条路径不可能再分叉。
+        if let Some(stack) = profile.forced_tun_stack() {
+            self.tun.stack = stack.to_string();
+        }
         self
     }
 }

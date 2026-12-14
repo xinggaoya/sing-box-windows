@@ -23,12 +23,16 @@ object VpnDefaults {
     const val DNS = "172.18.0.2"
 
     /**
-     * TUN 的 TCP/IP 栈。
+     * TUN 的 TCP/IP 栈（平台事实，仅作记录）。
      *
      * 必须使用 `gvisor`（sing-tun 自带的用户态协议栈）：
-     * `system` 栈依赖内核 TCP 在 socketpair 上完成握手，实测在 Android 上
-     * TCP 连接全部超时（UDP/ICMP 正常），表现为「能解析域名但任何应用都连不上」。
-     * sing-box 1.15 起也将废弃 `stack` 选项、默认改用 sing-tun 自己的协议栈。
+     * `system` / `mixed` 的 TCP 依赖内核 socketpair 转发，实测在 Android 上
+     * TCP 连接全部超时（UDP/QUIC 正常），表现为「浏览器还能上、微信等
+     * TCP 应用完全没网」。
+     *
+     * 真正生效的覆盖点在共享核心 `PlatformProfile::forced_tun_stack()`：
+     * 生成 / 补丁 / 历史配置归一化三条路径都会写死 gvisor。
+     * 这里保留常量用于说明平台事实，不要靠修改配置里的 `tun_stack` 来切换。
      */
     const val STACK = "gvisor"
 

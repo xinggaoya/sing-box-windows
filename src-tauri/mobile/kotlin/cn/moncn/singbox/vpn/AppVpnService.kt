@@ -18,6 +18,7 @@ import android.net.wifi.WifiManager
 import androidx.core.app.NotificationCompat
 import cn.moncn.singbox.MainActivity
 import cn.moncn.singbox.R
+import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.Notification as LibboxNotification
 import io.nekohasekai.libbox.RoutePrefixIterator
 import io.nekohasekai.libbox.TunOptions
@@ -396,27 +397,37 @@ class AppVpnService : android.net.VpnService() {
             tunInet4Prefix = VpnDefaults.PREFIX
         }
 
-        // DNS 服务器地址：内核按「TUN 地址 + 1」派生，对 /30 前缀恰好落在子网广播地址上，
-        // 而 Linux 会丢弃发往广播地址的报文 —— 系统 DNS 查询根本进不了 TUN，
-        // 表现为 WiFi「无网络」感叹号、所有应用无法联网、域名分流全部失效。
-        // 这里基于实际下发的 TUN 地址重新推导一个可用的主机地址。
-        val suggestedDns = runCatching {
-            val iterator = options.getDNSServerAddress()
-            val candidates = mutableListOf<String>()
-            while (iterator.hasNext()) {
-                candidates.add(iterator.next())
+        // DNS 服务器地址有两条硬约束：
+        //
+        // 1) 地址必须可用。内核按「TUN 地址 + 1」派生，对 /30 前缀恰好可能落在
+        //    子网广播地址上，而 Linux 会丢弃发往广播地址的报文 —— 系统 DNS 查询
+        //    根本进不了 TUN，表现为 WiFi「无网络」感叹号、所有应用无法联网。
+        //    `TunAddressPlan` 基于实际下发的 TUN 地址重新推导一个可用主机位。
+        //
+        // 2) 地址必须真的被路由进 TUN。默认 `route_exclude_address` 排除了
+        //    172.16.0.0/12 等私网段，而 TUN 地址 / DNS 地址（172.19.0.2）恰好落在
+        //    其中；VpnService 的 VPN 路由表里没有这条 /32 时，DNS 会从物理网络
+        //    出去并超时 —— 表现为「域名解析全挂，只有自带 DoH 的浏览器能上网」。
+        //    所以这里**始终**补一条主机路由，而不只在前缀 >= 31 时补。
+        val dnsMode = runCatching { options.dnsMode?.value }.getOrNull()
+        if (dnsMode != Libbox.DNSModeDisabled) {
+            val suggestedDns = runCatching {
+                val iterator = options.getDNSServerAddress()
+                val candidates = mutableListOf<String>()
+                while (iterator.hasNext()) {
+                    candidates.add(iterator.next())
+                }
+                // 优先选 IPv4 地址：IPv6 在多数移动网络下不可用
+                candidates.firstOrNull { TunAddressPlan.parseIpv4(it) != null }
+                    ?: candidates.firstOrNull()
+            }.getOrNull()
+            val dnsAddress = TunAddressPlan
+                .resolveDnsAddress(tunInet4Address, tunInet4Prefix, suggestedDns)
+                .ifBlank { VpnDefaults.DNS }
+            if (dnsAddress.isNotBlank()) {
+                builder.addDnsServer(dnsAddress)
+                addDnsHostRoute(builder, dnsAddress)
             }
-            // 优先选 IPv4 地址：IPv6 在多数移动网络下不可用
-            candidates.firstOrNull { TunAddressPlan.parseIpv4(it) != null }
-                ?: candidates.firstOrNull()
-        }.getOrNull()
-        val dnsPlan = TunAddressPlan.resolveDnsAddress(tunInet4Address, tunInet4Prefix, suggestedDns)
-        val dnsAddress = dnsPlan.address.ifBlank { VpnDefaults.DNS }
-        builder.addDnsServer(dnsAddress)
-        if (dnsPlan.hostRouteRequired) {
-            // 前缀 >= 31 时子网内没有第二个主机位，只能显式补一条主机路由
-            runCatching { builder.addRoute(dnsAddress, 32) }
-                .onFailure { Log.w(TAG, "add dns host route failed", it) }
         }
 
         var routeCount = 0
@@ -449,6 +460,13 @@ class AppVpnService : android.net.VpnService() {
     /** 取消内核下发的通知（Android 端目前不落地内核通知，仅记录） */
     fun cancelCoreNotification(identifier: String, typeID: Int) {
         Log.i("Libbox", "cancel notification: $identifier (type=$typeID)")
+    }
+
+    /** 为 DNS 服务器地址补一条 /32（IPv4）或 /128（IPv6）主机路由。 */
+    private fun addDnsHostRoute(builder: Builder, dnsAddress: String) {
+        val prefix = if (TunAddressPlan.parseIpv4(dnsAddress) != null) 32 else 128
+        runCatching { builder.addRoute(dnsAddress, prefix) }
+            .onFailure { Log.w(TAG, "add dns host route failed: $dnsAddress/$prefix", it) }
     }
 
     private fun addAddresses(builder: Builder, iterator: RoutePrefixIterator): Int {
