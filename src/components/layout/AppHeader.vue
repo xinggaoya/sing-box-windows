@@ -2,7 +2,7 @@
   <header
     class="app-header"
     data-tauri-drag-region
-    :style="{ '--traffic-light-inset': `${trafficLightInset(controlMode)}px` }"
+    :style="{ '--traffic-light-inset': `${isMobile ? 0 : trafficLightInset(controlMode)}px` }"
   >
     <!-- 品牌 + 运行状态 -->
     <div class="header-brand">
@@ -81,6 +81,13 @@ defineProps<{
   connectionCount: number
   /** 窗口按钮由系统提供（macOS 红绿灯）还是需要自绘；null = 尚未确认 */
   controlMode: WindowControlMode | null
+  /**
+   * 是否移动端。
+   *
+   * 移动端没有「红绿灯」，`native` 模式只表示「系统不提供窗口按钮」——
+   * 不能再按 macOS 的语义留出左侧空白，否则标题会被平白挤掉一截。
+   */
+  isMobile: boolean
 }>()
 
 const emit = defineEmits<{
@@ -297,9 +304,40 @@ const emit = defineEmits<{
   color: var(--error-color);
 }
 
+/* ---------- 移动端 ---------- */
 @media (max-width: 720px) {
+  .app-header {
+    /* 状态栏区域让出来：edge-to-edge 下 WebView 会顶到物理屏幕最上沿 */
+    height: calc(56px + env(safe-area-inset-top, 0px));
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-left: calc(var(--space-4) + env(safe-area-inset-left, 0px));
+    padding-right: calc(var(--space-4) + env(safe-area-inset-right, 0px));
+    /* 移动端用不透明背景：内容滚到状态栏下面时不会透出文字 */
+    background: var(--bg-surface);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  /* 速览在手机上是噪音：首页已有完整的流量卡片 */
   .header-glance {
     display: none;
+  }
+
+  .app-name {
+    max-width: 56vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .brand-logo-wrapper {
+    width: 28px;
+    height: 28px;
+  }
+
+  .brand-logo {
+    width: 24px;
+    height: 24px;
   }
 }
 </style>

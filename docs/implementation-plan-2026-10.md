@@ -3,6 +3,10 @@
 **编写日期**：2026-10-19
 **对应文档**：`docs/gap-analysis-vs-mature-projects.md`（差距分析）
 **范围**：仅覆盖差距分析中的 ①（存量能力接线）与 ③（配置生成双模型收敛），不含 WebDAV / 覆写 / 快捷键 / PAC 等竞品标配补齐项。
+> **路径注记**：本文记录的 `src-tauri/src/app/…` 与 `src-tauri/src/types/generated/` 均为搬迁前路径——
+> 共享核心重构后，业务逻辑在 `crates/singbox-core/` 与 `src-tauri/src/shared/`，
+> 桌面专属在 `src-tauri/src/desktop/`（见 `docs/mobile-unification-design.md`）。
+
 
 > **实施状态（2026-10-19）：阶段 0 / 阶段 1 / 阶段 2 已全部实施完毕并通过全部门禁。**
 >
@@ -91,7 +95,7 @@
 
 文件：`src-tauri/src/app/singbox_api/types.rs`
 
-对本期要用到的类型加 `TS` derive + `#[ts(export, export_to = "../src/types/generated/X.ts")]`：
+对本期要用到的类型加 `TS` derive + `#[ts(export, export_to = "../../src/types/generated/X.ts")]`：
 
 | Rust 类型 | 导出文件名 | 注意事项 |
 |---|---|---|
@@ -115,7 +119,9 @@
 cd src-tauri && cargo test ts_rs  # 触发 ts-rs 导出
 ```
 
-产出落在 `src/types/generated/`（ts-rs 的 `export_to` 相对**crate 根** `src-tauri/`，`../src/types/generated/` 即仓库根的 `src/types/generated/`）。需手动更新 `src/types/generated/index.ts` barrel 导出。
+产出落在 `src/types/generated/`（ts-rs 的 `export_to` 相对 **`<包根>/bindings/`**，所以 `src-tauri/`（深度 1）要用 `../../src/types/generated/` 才落到仓库根）。需手动更新 `src/types/generated/index.ts` barrel 导出。
+
+> ⚠️ 本节记录的是阶段 0 当时的状态；共享核心重构后 `types.rs` 已迁到 `crates/singbox-api/src/`，那里的 `export_to` 要用 `../../../src/types/generated/`（三级 `..`）。见 `docs/development.md` 的「生成方式」。
 
 **Step 0.3 — 前端改用生成类型，删除手写 interface**
 
@@ -434,7 +440,7 @@ pub struct Ownership {
 ## 7. 实施时容易踩的坑（备忘）
 
 1. **serde 的 rename 会被 ts-rs 继承，但 `#[ts(...)]` 优先级更高**——ts-rs 11 默认开启 `serde-compat`；两边写法不一致时最终以 `#[ts]` 为准，所以显式写 `#[ts(rename_all = ...)]`（不依赖隐式继承）。
-2. **ts-rs 的 `export_to` 相对 crate 根**（`src-tauri/`），`../src/types/generated/` 指的是**仓库根**的 `src/types/generated/`，不是 `src-tauri/src/types/generated/`。后者是 gitignore 的本地遗留物。
+2. **ts-rs 的 `export_to` 相对 `<包根>/bindings/`**（不是包根，也不是仓库根）。`src-tauri/`（深度 1）→ `../../src/types/generated/`；`crates/<name>/`（深度 2）→ `../../../src/types/generated/`。写错**不会报错**，会静默落到野目录。
 3. **字段名从 `GroupsData.group` 变成 `Groups.group`** 是阶段 0 唯一的破坏性改动，需 `pnpm type-check` 全量兜底，别漏改模板里的深层访问。
 4. **自定义规则走文件+重启，不走 gRPC**，与运行时规则语义不同，UI 必须区分（`custom_rule_crud.rs:3-6` 已写明）。
 5. **不要往 `route.rules` 写 `clash_mode: rule` 的 catch-all 规则**——历史实现硬编码 `"proxy"` 导致内核校验失败无法启动（`mode.rs:24-27`）。

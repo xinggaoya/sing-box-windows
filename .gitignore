@@ -38,6 +38,12 @@ components.d.ts
 target
 .worktrees/
 
+# Cargo workspace：根目录的 Cargo.lock 需要入库（应用是二进制，必须锁依赖版本），
+# 各 crate 的构建产物目录已被上面的 `target` 覆盖。
+# ts-rs 的默认导出目录（本次仓库的 `export_to` 都指向仓库根的 src/types/generated/，
+# 正常不会真的生成该目录，但留着以防万一）。
+/crates/*/bindings
+
 # ZCode 工具临时产物
 .zcode/
 
@@ -56,3 +62,15 @@ target
 
 # 本地调试临时产物（CI 日志下载等），不入库
 ci_logs.txt
+
+# Android 发布签名：密钥与口令都不入库（覆盖升级必须沿用旧安卓应用的 release.jks，
+# 由维护者本地放置；CI 用 secrets 注入）
+src-tauri/gen/android/keystore.properties
+src-tauri/gen/android/app/signing/
+*.jks
+*.keystore
+
+# Android 端的 libbox AAR（gomobile 预编译产物，约 300 MB，不入库）
+# 由 `pnpm android:libbox` 拉取；本地也可用 LIBBOX_AAR_PATH 指向现成产物。
+src-tauri/gen/android/app/libs/*.aar
+src-tauri/gen/android/app/libs/*.json

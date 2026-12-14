@@ -52,9 +52,40 @@ vi.mock('@/services/system-service', () => ({
   },
 }))
 
+/**
+ * 平台能力开关。
+ *
+ * 默认模拟「桌面端、探测成功」——绝大多数用例关心的是窗口按钮模式的回退逻辑。
+ * 需要验证移动端短路行为的用例单独覆盖（见下方）。
+ */
+const platformCapabilities = vi.hoisted(() => ({
+  capabilitiesLoaded: { value: true },
+  supportsWindowControls: { value: true },
+  /** 模拟一次探测是否成功：`load()` 之后 `capabilitiesLoaded` 是否变 true */
+  probeSucceeds: true,
+}))
+
+vi.mock('@/composables/usePlatformCapabilities', () => ({
+  usePlatformCapabilities: () => ({
+    capabilitiesLoaded: platformCapabilities.capabilitiesLoaded,
+    supportsWindowControls: platformCapabilities.supportsWindowControls,
+    // 真实实现里 `load()` 会 await 后端命令，成功后置 `probed`。
+    // 这里用可控开关模拟「探测成功 / 失败」两种结果。
+    load: async () => {
+      if (platformCapabilities.probeSucceeds) {
+        platformCapabilities.capabilitiesLoaded.value = true
+      }
+    },
+  }),
+}))
+
 /** 模块级状态在测试间需要隔离，否则前一个用例的结果会污染下一个 */
 async function freshComposable() {
   vi.resetModules()
+  // 默认：桌面端、探测成功
+  platformCapabilities.capabilitiesLoaded.value = true
+  platformCapabilities.supportsWindowControls.value = true
+  platformCapabilities.probeSucceeds = true
   return import('@/composables/useWindowChrome')
 }
 
@@ -103,5 +134,55 @@ describe('useWindowChrome.load', () => {
     await load()
 
     expect(getWindowControlMode).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('移动端短路', () => {
+  it('移动端（探测成功、无窗口控件能力）不请求后端，直接用原生模式', async () => {
+    vi.resetModules()
+    platformCapabilities.capabilitiesLoaded.value = true
+    platformCapabilities.supportsWindowControls.value = false
+    platformCapabilities.probeSucceeds = true
+    const { useWindowChrome } = await import('@/composables/useWindowChrome')
+
+    const { mode, load } = useWindowChrome()
+    await load()
+
+    expect(mode.value).toBe('native')
+    expect(getWindowControlMode).not.toHaveBeenCalled()
+  })
+
+  it('探测尚未完成时调用 load() 会先等探测，再短路（回归：移动端启动打了桌面专属命令）', async () => {
+    // 真实调用链：MainLayout 的 onMounted 早于 App.onMounted 的 bootstrap，
+    // 所以调用到这里时 `capabilitiesLoaded` 还是 false。
+    // 若 load() 不在内部 await 探测，短路条件恒为假 →
+    // 移动端每次启动都会调桌面专属的 get_window_control_mode，
+    // 失败后 mode 被粘成 custom，顶栏出现点不动的窗口按钮。
+    vi.resetModules()
+    platformCapabilities.capabilitiesLoaded.value = false
+    platformCapabilities.supportsWindowControls.value = false
+    platformCapabilities.probeSucceeds = true
+    const { useWindowChrome } = await import('@/composables/useWindowChrome')
+
+    const { mode, load } = useWindowChrome()
+    await load()
+
+    expect(mode.value).toBe('native')
+    expect(getWindowControlMode).not.toHaveBeenCalled()
+  })
+
+  it('能力探测失败时仍走后端查询（不能因为兜底值丢掉自绘按钮）', async () => {
+    vi.resetModules()
+    platformCapabilities.capabilitiesLoaded.value = false
+    platformCapabilities.supportsWindowControls.value = false
+    platformCapabilities.probeSucceeds = false
+    getWindowControlMode.mockResolvedValue('custom')
+    const { useWindowChrome } = await import('@/composables/useWindowChrome')
+
+    const { mode, load } = useWindowChrome()
+    await load()
+
+    expect(getWindowControlMode).toHaveBeenCalled()
+    expect(mode.value).toBe('custom')
   })
 })

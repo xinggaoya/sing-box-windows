@@ -3,13 +3,14 @@
     <div class="app-layout">
       <!-- 顶栏 -->
       <AppHeader
-        :app-name="t('common.appName')"
+        :app-name="isMobile ? t('common.appNameShort') : t('common.appName')"
         :kernel-status-class="kernelStatusClass"
         :app-status-label="appStatusLabel"
         :upload-speed="trafficStore.traffic.up"
         :download-speed="trafficStore.traffic.down"
         :connection-count="connectionStore.activeConnections.length"
         :control-mode="windowControlMode"
+        :is-mobile="isMobile"
         @home="onSelect('home')"
         @minimize="windowStore.minimizeWindow"
         @toggle-maximize="windowStore.toggleMaximize"
@@ -18,7 +19,11 @@
 
       <!-- 侧栏 + 内容 -->
       <div class="app-body">
+        <!-- 桌面端用侧栏；移动端屏幕放不下 8 个入口，改用底部 Tab -->
+        <!-- 导航按 isMobile 切：探测失败时兜底为桌面端，
+             保证「桌面应用没启动、只用浏览器调试」时仍有侧栏可导航。 -->
         <AppSidebar
+          v-if="!isMobile"
           :collapsed="collapsed"
           :current-menu="currentMenu"
           :menu-items="menuItems"
@@ -38,6 +43,9 @@
           </div>
         </main>
       </div>
+
+      <!-- 移动端底部导航 -->
+      <MobileTabBar v-if="isMobile" :current-menu="currentMenu" @select="onSelect" />
     </div>
 
     <!-- 更新弹窗 -->
@@ -82,8 +90,10 @@ import { useMessage } from 'naive-ui'
 import UpdateModal from '@/components/UpdateModal.vue'
 import AppHeader from './AppHeader.vue'
 import AppSidebar, { type NavItem } from './AppSidebar.vue'
+import MobileTabBar from './MobileTabBar.vue'
 import { useKernelStatus } from '@/composables/useKernelStatus'
 import { useWindowChrome } from '@/composables/useWindowChrome'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 defineOptions({
   name: 'MainLayout',
@@ -96,8 +106,15 @@ const message = useMessage()
 
 // 窗口按钮由系统提供（macOS 红绿灯）还是需要自绘，由后端在启动时决定
 const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
-onMounted(() => {
-  void loadWindowChrome()
+
+// 平台能力开关：移动端用底部 Tab 导航，并隐藏桌面专属入口
+const { isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
+
+onMounted(async () => {
+  // 先拿平台能力再读窗口模式：`get_window_control_mode` 是桌面专属命令，
+  // 移动端未注册，顺序反了会先打一条「命令不存在」并把 mode 粘成 custom。
+  await loadPlatformCapabilities()
+  await loadWindowChrome()
 })
 
 // Stores
@@ -228,10 +245,13 @@ const handleUpdateSkip = async () => {
 
 <style scoped>
 .app-layout {
+  /* `dvh` 跟随移动端实际可视区域（地址栏 / 手势区变化时不会裁掉底部） */
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   background: var(--bg-base);
+  overflow: hidden;
 }
 
 .app-body {

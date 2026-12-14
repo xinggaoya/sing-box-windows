@@ -11,13 +11,48 @@
  * ============================================================ */
 
 #app {
+  /* `100vh` 在移动端会把地址栏/工具栏算进去，导致底部被裁掉一截；
+     `dvh` 跟随实际可视区域变化。保留 vh 作为旧内核的兜底。 */
   height: 100vh;
+  height: 100dvh;
   background-color: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-sans);
   transition:
     background-color var(--transition-base),
     color var(--transition-base);
+}
+
+/* ============================================================
+ * 移动端全局基础
+ *
+ * 只在窄屏生效：桌面窗口默认远大于 720px，这里不会影响桌面端。
+ * 页面级排版仍由各自组件与 page-layout.css 负责。
+ * ============================================================ */
+@media (max-width: 720px) {
+  /* 触屏没有 hover：长按选中文字在列表页会很碍事 */
+  body {
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
+  }
+
+  /* 触摸目标：Naive UI 的 small/tiny 按钮在手机上偏小，
+     统一抬到 36px（配合 8px 间距不会误触，也不至于把工具栏撑爆）。 */
+  .n-button {
+    min-height: 36px;
+  }
+
+  /* 输入框跟随同一尺度 */
+  .n-input .n-input__input-el,
+  .n-input .n-input__textarea-el {
+    min-height: 24px;
+  }
+
+  /* 移动端不显示滚动条：8px 的条在窄屏上太抢眼，也压掉了内容宽度 */
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+  }
 }
 
 /* 全局滚动条 */

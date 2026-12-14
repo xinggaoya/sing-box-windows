@@ -5,6 +5,7 @@ import { subscriptionService } from '@/services/subscription-service'
 import { eventService } from '@/services/event-service'
 import { APP_EVENTS } from '@/constants/events'
 import type { UpdateAvailablePayload } from '@/types/events'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 type MessageSetter = (message: ReturnType<typeof import('naive-ui').useMessage>) => void
 
@@ -74,9 +75,20 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     trayStore,
   } = stores
 
+  const { supportsTray, isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
+
   const cleanupFns: Array<() => void> = []
 
   const checkInitialWindowState = async () => {
+    // 桌面端独有的「最小化到托盘 → 空白页」机制，移动端必须跳过。
+    //
+    // 不只是「没意义」：tao 在 Android 上的 `Window::is_visible()` **恒返回
+    // false**（源码里只有一行 `log::warn!("... is ignored on Android")`），
+    // 这里会因此判定「窗口不可见」→ `router.push('/blank')`。
+    // `/blank` 是独立于主布局的顶层路由，没有侧栏也没有底部 Tab，
+    // 安卓端启动后就会卡在「已最小化到托盘」的空白页里出不来。
+    if (isMobile.value) return
+
     const appWindow = Window.getCurrent()
     try {
       const [visible, minimized] = await Promise.all([
@@ -156,6 +168,12 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
   }
 
   const initialize = async () => {
+    // 平台能力必须在**任何按平台分支的逻辑之前**拿到。
+    //
+    // 子组件（MainLayout / HomeView）的 onMounted 早于这里的 App.onMounted，
+    // 所以它们各自也会 await 一次；模块级单例保证只发一次请求。
+    await loadPlatformCapabilities()
+
     await themeStore.initializeStore()
     await appStore.initializeStore()
 
@@ -190,7 +208,11 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
       serviceStore.initializeStore(),
     ])
 
-    await trayStore.initTray()
+    // 托盘是桌面专属能力：移动端没有系统托盘，
+    // 「tray_*」命令在移动端也未注册——不裁剪的话每次启动都会报「命令不存在」。
+    if (supportsTray.value) {
+      await trayStore.initTray()
+    }
 
     setupBackendEventBridge()
   }

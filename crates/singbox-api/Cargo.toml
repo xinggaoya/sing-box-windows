@@ -1,0 +1,48 @@
+[package]
+name = "singbox-api"
+version = "0.1.0"
+description = "sing-box 官方 daemon gRPC 客户端（协议编解码 + 可替换传输层），桌面端与移动端共用"
+license = "MIT"
+repository = "https://github.com/xinggaoya/sing-box-windows"
+# 内部 crate，不发布到 crates.io
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "singbox_api"
+path = "src/lib.rs"
+
+[features]
+# 默认带 gRPC-Web 传输（桌面端用）。
+# 移动端只需要协议层 + 自己的原生 gRPC 传输时，用 `default-features = false` 关掉，
+# 这样 reqwest / openssl 不会进 Android 构建（见 design 文档 D10）。
+default = ["grpc-web"]
+grpc-web = ["dep:reqwest", "dep:futures"]
+# 原生 gRPC over Unix socket（移动端：安卓 / iOS）。
+# 与 grpc-web 二选一：桌面用 gRPC-Web，移动端用原生 gRPC。
+# ⚠️ 不引入 tonic/prost —— 本 crate 一贯手写 protobuf，保持零构建期依赖。
+grpc-native = ["dep:h2", "dep:http", "dep:bytes", "dep:futures"]
+
+[dependencies]
+# ⚠️ 本 crate 不得引入 tauri / sqlx：它是纯协议层，桌面端与移动端共用。
+# ⚠️ reqwest 只允许出现在 transport/ 下（传输层是唯一允许依赖 HTTP 客户端的地方）。
+#    桌面只连 http://127.0.0.1:<api_port>，**不需要 TLS 后端**——
+#    所以这里**不指定任何 TLS feature**（`default-features = false`），
+#    TLS 后端由消费方按平台选择（桌面 native-tls-vendored / 安卓 rustls，见 D10）。
+#    桌面端自己已经在 src-tauri/Cargo.toml 声明了 native-tls-vendored，
+#    workspace 内 feature 取并集，桌面行为不变。
+reqwest = { version = "0.12", default-features = false, features = ["stream", "charset", "http2"], optional = true }
+# 原生 gRPC 传输用（仅 grpc-native feature 启用时进构建）
+h2 = { version = "0.4", optional = true }
+http = { version = "1", optional = true }
+bytes = { version = "1", optional = true }
+serde = { version = "1.0.228", features = ["derive"] }
+ts-rs = "11.1"
+tracing = "0.1"
+thiserror = "2.0"
+# 只用 tokio 的运行时（spawn）、同步原语（mpsc）、定时器（timeout/Instant）
+# 与 `macros`（`#[tokio::test]`）；不引入 `full`，避免带上 fs/process/signal 等无关子系统
+tokio = { version = "1.48", features = ["rt", "sync", "time", "macros", "net"] }
+# futures 只被 gRPC-Web 传输的 chunked 读取用到，与 reqwest 一起 feature 化
+futures = { version = "0.3", optional = true }

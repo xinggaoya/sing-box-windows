@@ -6,7 +6,7 @@ import type { AppConfig } from '@/types/generated/AppConfig'
  *
  * ## 为什么需要它
  *
- * `AppStore` 的 53 个配置字段此前在 **7 处**手工枚举：
+ * `AppStore` 的 54 个配置字段此前在 **7 处**手工枚举：
  * 1. `AppStore.ts` 的 `ref()` 声明
  * 2. `AppStore.ts` 传给 `createAppPersistence({...})` 的对象
  * 3. `AppStore.ts` 的 `return {}`

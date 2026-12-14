@@ -38,12 +38,12 @@
           <n-button
             :type="kernelRunning ? 'error' : 'primary'"
             :loading="kernelLoading"
-            @click="restartKernel"
+            @click="isMobile ? toggleMobileVpn() : restartKernel()"
           >
             <template #icon>
               <n-icon><PowerOutline /></n-icon>
             </template>
-            {{ t('home.restart') }}
+            {{ primaryActionLabel }}
           </n-button>
           <n-tooltip v-if="isWindowsPlatform && !isAdmin" trigger="hover">
             <template #trigger>
@@ -76,7 +76,7 @@
         </span>
       </button>
 
-      <div class="control-card" :class="{ active: systemProxyEnabled }">
+      <div v-if="supportsSystemProxy" class="control-card" :class="{ active: systemProxyEnabled }">
         <span class="control-icon" :class="systemProxyEnabled ? 'green' : 'gray'">
           <n-icon :size="20"><GlobeOutline /></n-icon>
         </span>
@@ -92,7 +92,7 @@
         />
       </div>
 
-      <div class="control-card" :class="{ active: tunProxyEnabled }">
+      <div v-if="supportsSystemProxy" class="control-card" :class="{ active: tunProxyEnabled }">
         <span class="control-icon" :class="tunProxyEnabled ? 'green' : 'gray'">
           <n-icon :size="20"><FlashOutline /></n-icon>
         </span>
@@ -194,6 +194,8 @@ import {
   ArrowDownOutline,
 } from '@vicons/ionicons5'
 import { useHomeEnvironment, useNodeProxyMode } from '@/composables/useHomeDashboard'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
+import { mobileService } from '@/services/mobile-service'
 import { useAppStore } from '@/stores'
 import { useKernelStore } from '@/stores/kernel/KernelStore'
 import { useTrafficStore } from '@/stores/kernel/TrafficStore'
@@ -241,6 +243,10 @@ const {
 const { isAdmin, isWindowsPlatform, isUnixPlatform, detectPlatform, checkAdmin } =
   useHomeEnvironment()
 
+// 平台能力开关：移动端没有系统代理 / TUN（VPN 接管全部流量），
+// 主操作也从「重启内核」变成「连接 / 断开 VPN」。
+const { isMobile, supportsSystemProxy, load: loadPlatformCapabilities } = usePlatformCapabilities()
+
 const {
   currentNodeProxyMode,
   quickTesting,
@@ -250,6 +256,12 @@ const {
   handleNodeProxyModeChange,
   quickTestAll,
 } = useNodeProxyMode()
+
+/** 主操作按钮文案：移动端是「连接 / 断开 VPN」，桌面端是「重启内核」 */
+const primaryActionLabel = computed(() => {
+  if (!isMobile.value) return t('home.restart')
+  return kernelRunning.value ? t('home.stop') : t('home.start')
+})
 
 /** 系统代理开关进行中：与 TUN 切换互斥，避免两条状态机并发改入站 */
 const proxyModePending = ref(false)
@@ -426,6 +438,26 @@ const toggleTunProxy = async (value: boolean) => {
   }
 }
 
+/** 移动端主操作：已连接则断开，未连接则连接（走进程内 libbox + VPN） */
+const toggleMobileVpn = async () => {
+  if (kernelLoading.value) return
+  try {
+    if (kernelRunning.value) {
+      await mobileService.stopKernel()
+      message.success(t('home.disconnectSuccess'))
+    } else {
+      await mobileService.startKernel()
+      message.success(t('home.connectSuccess'))
+    }
+  } catch (error) {
+    // 把后端的真实原因带出来：例如「当前平台暂不支持：启动内核」、
+    // 「用户未授予 VPN 权限」——只显示「连接失败」会让人无从下手。
+    const details = extractKernelErrorMessage(error)
+    const summary = kernelRunning.value ? t('home.disconnectFailed') : t('home.connectFailed')
+    message.error(details ? `${summary}：${details}` : summary)
+  }
+}
+
 const restartKernel = async () => {
   if (kernelLoading.value) return
 
@@ -464,7 +496,10 @@ const prepareTunModeWithAdminRestart = async (target: boolean) => {
 
 onMounted(async () => {
   await detectPlatform()
-  checkAdmin()
+  // 先拿到平台能力：`check_admin` 是桌面专属命令，移动端未注册。
+  // 子组件的 onMounted 早于 bootstrap，这里必须自己 await。
+  await loadPlatformCapabilities()
+  if (!isMobile.value) checkAdmin()
   await kernelStore.initializeStore()
   await proxyStore.fetchProxies().catch(() => undefined)
   await syncCurrentNodeProxyMode()

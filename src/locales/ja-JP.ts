@@ -2,6 +2,8 @@ export default {
   // 通用词汇
   common: {
     appName: 'Sing-Box Windows',
+    /** 移动端顶栏：系统状态栏空间有限，且「Windows」在手机上无意义 */
+    appNameShort: 'Sing-Box',
     cancel: 'キャンセル',
     save: '保存',
     saveSuccess: '保存成功',
@@ -24,6 +26,13 @@ export default {
 
   // 导航菜单
   nav: {
+    // 底部 Tab 的短标签：窄屏每项只有 ~65px，完整词会被截成「Subscrip…」
+    homeShort: 'ホーム',
+    subscriptionShort: '購読',
+    proxyShort: 'プロキシ',
+    connectionsShort: '接続',
+    logsShort: 'ログ',
+    settingsShort: '設定',
     navigation: 'ナビゲーション',
     home: 'ホーム',
     proxy: 'プロキシ',
@@ -68,6 +77,10 @@ export default {
     nodeModeChangeSuccess: 'ノードモードの切り替え成功',
     nodeModeChangeFailed: 'ノードモードの切り替え失敗',
     restartSuccess: 'カーネルが正常に再起動しました。',
+    connectSuccess: 'VPN に接続しました。',
+    disconnectSuccess: 'VPN を切断しました。',
+    connectFailed: 'VPN の接続に失敗しました',
+    disconnectFailed: 'VPN の切断に失敗しました',
     memory: 'メモリ使用量',
 
     // WebSocket状态

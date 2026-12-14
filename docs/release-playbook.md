@@ -41,6 +41,33 @@ schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS
 
 先修复本机 GitHub 登录，再继续发布，不要跳过推送步骤。
 
+## 安卓签名密钥（CI secrets）
+
+`release.yml` 的 `build-android` job 需要四个仓库 secret，
+缺少任何一个都会**直接失败**（不会静默产出未签名 APK）：
+
+| Secret | 说明 |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | `release.jks` 的 Base64（`base64 -w0 release.jks`） |
+| `ANDROID_KEYSTORE_PASSWORD` | keystore 口令 |
+| `ANDROID_KEY_ALIAS` | 密钥别名 |
+| `ANDROID_KEY_PASSWORD` | 密钥口令 |
+
+⚠️ **必须沿用旧安卓应用的密钥**：覆盖升级要求「同包名 + 同签名」，
+换钥会让已安装用户必须卸载重装（数据丢失）。
+
+设置方式：
+
+```bash
+gh secret set ANDROID_KEYSTORE_BASE64 < <(base64 -w0 release.jks)
+gh secret set ANDROID_KEYSTORE_PASSWORD
+gh secret set ANDROID_KEY_ALIAS
+gh secret set ANDROID_KEY_PASSWORD
+```
+
+APK 产物命名为 `sing-box-windows_<版本>_arm64.apk`，
+随预发布一起上传；应用内的「检查更新」按 `.apk` + `arm64` 匹配。
+
 ## 版本号来源
 
 发布前必须同步以下文件中的应用版本：
@@ -48,9 +75,9 @@ schannel: AcquireCredentialsHandle failed: SEC_E_NO_CREDENTIALS
 - `package.json`
 - `src-tauri/Cargo.toml`
 - `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.lock`
+- `Cargo.lock`
 
-其中 `src-tauri/Cargo.lock` 只需要同步根包 `sing-box-windows` 对应的版本。
+其中 `Cargo.lock` 只需要同步根包 `sing-box-windows` 对应的版本。
 
 ## Changelog 规则
 
@@ -92,7 +119,7 @@ git pull --ff-only
 - `package.json`
 - `src-tauri/Cargo.toml`
 - `src-tauri/tauri.conf.json`
-- `src-tauri/Cargo.lock`
+- `Cargo.lock`
 
 ### 3. 更新 changelog
 
@@ -128,7 +155,7 @@ node .github/scripts/extract-release-notes.js v2.2.7
 ### 5. 提交发布 commit
 
 ```bash
-git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock docs/CHANGELOG.md
+git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json Cargo.lock docs/CHANGELOG.md
 git commit -m "chore: release v2.2.7"
 ```
 
@@ -305,7 +332,7 @@ gh run rerun <run_id> --failed
 # 例：发布 2.2.7
 git status --short --branch
 node .github/scripts/extract-release-notes.js v2.2.7
-git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json src-tauri/Cargo.lock docs/CHANGELOG.md
+git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json Cargo.lock docs/CHANGELOG.md
 git commit -m "chore: release v2.2.7"
 git tag v2.2.7
 git push origin master v2.2.7

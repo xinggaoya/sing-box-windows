@@ -329,4 +329,20 @@
     border-bottom: 1px solid var(--panel-border);
     max-height: 220px;
   }
+
+  /* 搜索框独占一行，其余筛选控件落到第二行：
+     一行硬塞「搜索 + 排序 + 收藏 + 显示筛选」会把最后两个控件挤出屏幕。 */
+  .node-toolbar {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .node-toolbar > .n-input {
+    flex: 1 0 100%;
+  }
+
+  .node-summary {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
 }

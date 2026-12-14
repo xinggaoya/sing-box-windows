@@ -14,6 +14,25 @@ export interface BackupImportResult {
   warnings: string[]
 }
 
+/**
+ * 平台能力开关。
+ *
+ * 后端给出「当前平台支持哪些功能」，前端据此显隐入口，
+ * 避免在前端写平台分支判断。
+ */
+export interface PlatformCapabilities {
+  platform: string
+  arch: string
+  is_mobile: boolean
+  supports_in_app_update: boolean
+  supports_update_check: boolean
+  supports_system_proxy: boolean
+  supports_privilege_escalation: boolean
+  supports_tray: boolean
+  supports_window_controls: boolean
+  supports_kernel_management: boolean
+}
+
 export interface PlatformDetailedInfo {
   os: string
   arch: string
@@ -62,6 +81,13 @@ export const systemService = {
 
   getPlatformInfo() {
     return invokeWithAppContext<string>('get_platform_info', undefined, { skipDataRestore: true })
+  },
+
+  /** 平台能力开关：系统代理 / 提权 / 托盘 / 窗口按钮 / 应用内更新 */
+  getPlatformCapabilities() {
+    return invokeWithAppContext<PlatformCapabilities>('get_platform_capabilities', undefined, {
+      skipDataRestore: true,
+    })
   },
 
   /**

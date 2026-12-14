@@ -1,6 +1,8 @@
 export default {
   common: {
     appName: 'Sing-Box Windows',
+    /** 移动端顶栏：系统状态栏空间有限，且「Windows」在手机上无意义 */
+    appNameShort: 'Sing-Box',
     cancel: 'Cancel',
     save: 'Save',
     saveSuccess: 'Saved successfully',
@@ -29,6 +31,13 @@ export default {
     logs: 'Logs',
     rules: 'Rules',
     settings: 'Settings',
+    // 底部 Tab 的短标签：窄屏每项只有 ~65px，完整词会被截成「Subscrip…」
+    homeShort: 'Home',
+    subscriptionShort: 'Subs',
+    proxyShort: 'Proxy',
+    connectionsShort: 'Conn',
+    logsShort: 'Logs',
+    settingsShort: 'Settings',
     navigation: 'Navigation',
     expand: 'Expand',
     collapse: 'Collapse',
@@ -58,6 +67,10 @@ export default {
     nodeModeChangeSuccess: 'Node mode changed successfully',
     nodeModeChangeFailed: 'Node mode change failed',
     restartSuccess: 'Kernel restarted successfully.',
+    connectSuccess: 'VPN connected.',
+    disconnectSuccess: 'VPN disconnected.',
+    connectFailed: 'VPN connection failed',
+    disconnectFailed: 'VPN disconnection failed',
     memory: 'Memory Usage',
     wsStatus: {
       connected: 'Connected',

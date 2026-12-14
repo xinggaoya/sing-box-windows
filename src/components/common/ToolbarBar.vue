@@ -87,6 +87,7 @@
   .toolbar-bar {
     flex-direction: column;
     align-items: stretch;
+    gap: var(--space-2);
   }
 
   .toolbar-tabs {
@@ -96,8 +97,50 @@
     border-bottom: 1px solid var(--border-color);
   }
 
+  .toolbar-left {
+    /* flex 子项的默认 min-width:auto 会让 nowrap 的筛选条撑破父容器，
+       表现为内容溢出卡片右边缘、被页面裁掉 */
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* 筛选器保持**一行**横向滚动：
+     桌面端的自动换行在手机上会把搜索框 + 3 个下拉 + 排序堆成 3~4 行，
+     首屏直接被吃掉一半。 */
+  .toolbar-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* 全局 `::-webkit-scrollbar` 会被部分组件库的选择器抢先命中，
+     这里对准滚动容器本体再关一次 */
+  .toolbar-filters::-webkit-scrollbar {
+    display: none;
+  }
+
+  .toolbar-filters > * {
+    flex-shrink: 0;
+  }
+
+  /* 搜索框在滚动条里给个固定且够用的宽度 */
+  .toolbar-filters :deep(.n-input) {
+    width: 180px;
+  }
+
+  .toolbar-filters :deep(.n-base-selection) {
+    min-width: 120px;
+  }
+
   .toolbar-stats {
     justify-content: flex-start;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
   }
 }
 </style>

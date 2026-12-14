@@ -5,6 +5,8 @@
 **目标**：将内核交互层从 `experimental.clash_api` (HTTP/JSON) 迁移到 sing-box 1.14.0+ 官方 `type: "api"` (gRPC-Web over **HTTP/1.1**，**不是 WebSocket**——sing-box 1.14.0 实际只支持 HTTP/1.1 传输)。
 
 **触发原因**：
+> **路径注记**：本文记录的 `src-tauri/src/app/singbox_api/` 已在共享核心重构中迁移至 `crates/singbox-api/`（见 `docs/mobile-unification-design.md`）。
+
 
 - 官方 API 是结构化的 protobuf 接口，类型安全；Clash API 是字面量 JSON，字段映射易错。
 - 官方 API 提供 `URLTest`（整组测速，结果回写到 `urlTestDelay`）、`SetGroupExpand`（组展开状态内核侧持久化）、`GetStartedAt`、`GetDeprecatedWarnings` 等 Clash API 没有的能力。
@@ -93,7 +95,7 @@ gRPC-Web 的 **trailers-only** 错误形态把 `grpc-status` 放在 **HTTP 响�
 本项目客户端原先只解析 body 末尾的 trailer frame，于是把 `status=12` 误判为「调用成功且返回空数据」，
 `get_rules` 返回 `Ok(空列表)` → 前端 `RulesView.vue` 既不进入 catch 分支（标签仍显示「运行中」），
 又渲染出空表格。**修复**：客户端同时读 HTTP 响应头与 body trailer 的状态（见
-`src-tauri/src/app/singbox_api/client.rs::grpc_status_from_headers`）。
+`crates/singbox-api/src/transport/grpc_web.rs::grpc_status_from_headers`）。
 
 ### 现在的实现
 

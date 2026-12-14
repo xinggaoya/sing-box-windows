@@ -56,7 +56,15 @@
                 </n-tag>
               </div>
             </div>
-            <n-dropdown trigger="hover" placement="bottom-end" :options="getDropdownOptions(index)">
+            <!--
+              触屏没有 hover：移动端必须用 click 展开菜单，
+              否则「更多操作」永远点不开（订阅的编辑/删除/设为活跃全在里面）。
+            -->
+            <n-dropdown
+              :trigger="isMobile ? 'click' : 'hover'"
+              placement="bottom-end"
+              :options="getDropdownOptions(index)"
+            >
               <n-button text class="more-btn">
                 <n-icon size="20"><EllipsisVerticalOutline /></n-icon>
               </n-button>
@@ -294,6 +302,7 @@ import PageHeader from '@/components/common/PageHeader.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import { formatDateTime } from '@/utils'
 import { useSubscriptionForm } from '@/composables/useSubscriptionForm'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 
 defineOptions({
   name: 'SubView',
@@ -305,6 +314,7 @@ const message = useMessage()
 const subStore = useSubStore()
 const appStore = useAppStore()
 const { t } = useI18n()
+const { isMobile } = usePlatformCapabilities()
 
 const showConfigModal = ref(false)
 const currentConfig = ref('')

@@ -5,6 +5,8 @@
 **编写日期**：2026-09-01
 
 **适用版本**：本项目当前嵌入内核 1.13.15；目标对齐 sing-box 1.14.0（2026-08-31 发布）。
+> **路径注记**：本文记录的 `src-tauri/src/app/singbox_api/` 已在共享核心重构中迁移至 `crates/singbox-api/`（见 `docs/mobile-unification-design.md`）。
+
 
 ---
 
