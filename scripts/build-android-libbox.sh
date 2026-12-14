@@ -396,6 +396,16 @@ detect_android_sdk() {
 
 resolve_ndk_path() {
     local sdk="$1"
+
+    # 显式指定的 NDK 优先。
+    #
+    # CI runner 往往预装多个 NDK（如 30.x），只按「目录里最大的版本」猜会选到
+    # 上游 build_libbox 不认的版本，构建在最后一步失败（退出码 74）。
+    if [[ -n "${ANDROID_NDK_HOME:-}" && -f "${ANDROID_NDK_HOME}/source.properties" ]]; then
+        echo "$ANDROID_NDK_HOME"
+        return
+    fi
+
     local preferred="${sdk}/ndk/${ANDROID_NDK_VERSION}"
     if [[ -f "${preferred}/source.properties" ]]; then
         echo "$preferred"

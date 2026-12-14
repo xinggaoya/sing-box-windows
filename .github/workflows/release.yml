@@ -222,8 +222,14 @@ jobs:
           pnpm tauri android init --ci --skip-targets-install
 
       - name: Prepare Android project + libbox
-        # 注入 Kotlin / Manifest / 图标 / gradle 补丁，并准备 libbox.aar
-        run: pnpm android:libbox
+        # 注入 Kotlin / Manifest / 图标 / gradle 补丁，并准备 libbox.aar。
+        # runner 预装了多个 NDK；显式指到与本地一致的版本，避免脚本按
+        # 「最大版本」选到上游不认的 NDK 30（构建会以退出码 74 失败）。
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          echo "using NDK: $ANDROID_NDK_HOME"
+          test -f "$ANDROID_NDK_HOME/source.properties"
+          pnpm android:libbox
 
       - name: Configure release signing
         env:
