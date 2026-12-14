@@ -1028,3 +1028,20 @@ init 工程 → 注入 Kotlin/Manifest/图标 → 准备 libbox.aar →
 | `pnpm test:scripts` | ✅ **45** |
 | 命令集 | desktop **89** / mobile **59** |
 | `src/types/generated` | ✅ 内容零变化 |
+
+## 第十轮：CI 安卓构建打通（2026-12-14）
+
+预发布 `v2.6.0` 的 `build-android` job 连续失败 8 次，逐层定位并修复：
+
+| # | 现象 | 根因 | 修复 |
+| --- | --- | --- | --- |
+| 1 | `Failed to find package 'tools'` | 新版 cmdline-tools 已无该包 | `packages: 'platform-tools'` |
+| 2 | 退出码 74 | runner 默认选出 NDK 30，上游不认 | 固定 NDK 28.0.13004108 |
+| 3 | `无法从 GitHub API 获取最新 tag` | 共享 IP 匿名限额 403 | 固定 `--version v1.14.4`，不在 CI 查 API |
+| 4 | 32 位 c-shared 链接失败 | NDK 27/Go 1.26 组合 | Go 1.27.0 + 只构建 `android/arm64` |
+| 5 | 主 AAR 已生成但退出 74 | 上游无条件再建 legacy AAR 失败 | 主 AAR 可解析即继续 |
+| 6 | `align` 为空 | `awk` 提前 exit 使管道非 0，`set -e` 退出 | `|| true` 保留输出 |
+| 7 | `tmp: unbound variable` | `trap ... RETURN` 在 local 出作用域后执行 | 函数末尾显式 `rm -rf` |
+
+最终 `Build (android-arm64)` 成功，预发布含
+`sing-box-windows_2.6.0_arm64.apk`（约 105 MB）与全部桌面产物。

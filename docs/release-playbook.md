@@ -196,6 +196,26 @@ git push origin master v2.2.7
 - Linux: `.deb`、`.rpm`、`.AppImage`
 - macOS: `.dmg`、`.app.tar.gz`
 
+## 安卓构建的硬约束
+
+`build-android` job 里的 libbox 构建是整条流水线最脆弱的一环，四条约束缺一不可：
+
+| 约束 | 原因 |
+| --- | --- |
+| **Go 固定 1.27.0**（`actions/setup-go`） | runner 预装的 1.26 上 gomobile 的 32 位 c-shared 链接会失败 |
+| **NDK 固定 28.0.13004108** | 27.2 上 `armeabi-v7a` 编译失败；runner 预装的 30 上游不认 |
+| **只构建 `android/arm64`**（`ANDROID_LIBBOX_PLATFORMS`） | 发布 APK 只打 aarch64，4 ABI 既慢一倍又踩 32 位坑 |
+| **sing-box 版本固定 `v1.14.4`**（`--version`） | CI 里查 GitHub API 会被共享 IP 的匿名限额打成 403，产物也不可复现 |
+
+另外三处脚本细节，改动时别退化：
+
+- 上游 `cmd/internal/build_libbox` 在 main AAR 之后**无条件**再构建 `libbox-legacy.aar`。
+  我们不发布 legacy，因此脚本在 legacy 失败但主 AAR 可解析时继续（退出码 74 即此场景）。
+- `verify_16kb_alignment` 里 `readelf -l | awk` 的管道退出码非 0（awk 提前 exit 导致
+  SIGPIPE），必须 `|| true` 且**不能**再赋值，否则会清掉已捕获的对齐值。
+- 不能用 `trap ... RETURN` 清理临时目录：函数返回时 `local` 已出作用域，
+  `set -u` 会报 `unbound variable` 并把成功当失败。
+
 ## 只发测试版（不转正式）
 
 推送 `v*` tag 只会产生 **Pre-release**（`prerelease: true` + `make_latest: false`），
