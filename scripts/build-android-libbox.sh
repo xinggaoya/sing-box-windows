@@ -548,8 +548,11 @@ verify_16kb_alignment() {
 
     local so align failed=0
     while IFS= read -r so; do
-        # 取 LOAD 段的 Align 列（第 3 个字段，如 0x4000）
-        align="$("$readelf" -l "$so" 2>/dev/null | awk '$1 == "LOAD" { getline; print $NF; exit }')"
+        # 取 LOAD 段的 Align 列（第 3 个字段，如 0x4000）。
+        #
+        # 必须吃掉非 0 退出码：awk 命中后 exit 会关管道，readelf 被 SIGPIPE
+        # 终止（141）；在 pipefail + set -e 下这会让整个脚本静默退出。
+        align="$("$readelf" -l "$so" 2>/dev/null | awk '$1 == "LOAD" { getline; print $NF; exit }')" || align=""
         if [[ -z "$align" ]]; then
             log "警告：无法解析 LOAD 段对齐: $so"
             failed=1
@@ -567,8 +570,6 @@ verify_16kb_alignment() {
 }
 
 copy_outputs() {
-    # 临时 trace：定位收尾阶段异常退出码的来源，定位后移除。
-    set -x
     [[ -f "${SING_BOX_DIR}/libbox.aar" ]] || die "构建成功但未找到 libbox.aar"
     mkdir -p "$(dirname "$OUTPUT_AAR")"
     install -m 0644 "${SING_BOX_DIR}/libbox.aar" "$OUTPUT_AAR"
