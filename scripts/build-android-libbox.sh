@@ -567,6 +567,8 @@ verify_16kb_alignment() {
 }
 
 copy_outputs() {
+    # 临时 trace：定位收尾阶段异常退出码的来源，定位后移除。
+    set -x
     [[ -f "${SING_BOX_DIR}/libbox.aar" ]] || die "构建成功但未找到 libbox.aar"
     mkdir -p "$(dirname "$OUTPUT_AAR")"
     install -m 0644 "${SING_BOX_DIR}/libbox.aar" "$OUTPUT_AAR"
