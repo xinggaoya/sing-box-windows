@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 可共享的路径。
+
+  应用内更新把 APK 下载到 `<filesDir>/update.apk`（见
+  `shared/system/update_service.rs`），必须在这里声明 `<files-path>`，
+  否则 `FileProvider.getUriForFile` 会抛 IllegalArgumentException，
+  系统安装器无法读取该文件。
+-->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-  <external-path name="my_images" path="." />
-  <cache-path name="my_cache_images" path="." />
+  <files-path name="files" path="." />
+  <cache-path name="cache" path="." />
+  <external-path name="external" path="." />
 </paths>
