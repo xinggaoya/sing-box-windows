@@ -27,7 +27,7 @@ pub use menu::{
 pub use runtime_state::refresh_runtime_state_from_backend;
 pub use window::{
     close_main_window, consume_pending_restore_route, enter_startup_background_mode,
-    hide_main_window, should_prevent_exit, show_main_window,
+    hide_main_window, mark_main_thread, should_prevent_exit, show_main_window,
 };
 
 #[cfg(test)]

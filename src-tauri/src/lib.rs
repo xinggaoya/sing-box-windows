@@ -69,6 +69,11 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(_app: &tauri::App<R>) -> St
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 记录主线程 id：重建主窗口必须在事件循环所在线程，
+    // 托盘事件/async 命令需要用它在运行时判断该直接建窗还是调度回主线程。
+    #[cfg(desktop)]
+    crate::desktop::tray::mark_main_thread();
+
     // 准备日志 sink（日志目录 + 非阻塞文件 writer）
     let log_sink = log_util::create_log_sink();
 
@@ -447,11 +452,11 @@ pub fn run() {
             crate::desktop::system::sudo_service::sudo_clear_password,
             // System - Update service commands
             #[cfg(desktop)]
-            crate::desktop::system::update_service::check_update,
+            crate::shared::system::update_service::check_update,
             #[cfg(desktop)]
-            crate::desktop::system::update_service::download_update,
+            crate::shared::system::update_service::download_update,
             #[cfg(desktop)]
-            crate::desktop::system::update_service::download_and_install_update,
+            crate::shared::system::update_service::download_and_install_update,
             crate::shared::system::platform_info::get_platform_info,
             crate::shared::system::platform_info::get_platform_capabilities,
             crate::shared::system::platform_info::get_detailed_platform_info,
@@ -485,6 +490,11 @@ pub fn run() {
             crate::mobile::commands::mobile_reload_if_requested,
             #[cfg(not(desktop))]
             crate::mobile::commands::mobile_import_legacy_settings,
+            // 应用内更新（Android：下载 APK → 系统安装器）
+            #[cfg(not(desktop))]
+            crate::shared::system::update_service::check_update,
+            #[cfg(not(desktop))]
+            crate::shared::system::update_service::download_and_install_update,
             // Tray commands
             #[cfg(desktop)]
             crate::desktop::tray::commands::tray_sync_state,

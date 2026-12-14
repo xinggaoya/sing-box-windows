@@ -3,8 +3,32 @@
 use super::super::model::{events, TrayCloseBehavior, TrayNavigatePayload};
 use super::runtime_state::{refresh_runtime_state_from_backend, with_state_read, with_state_write};
 
+use std::sync::OnceLock;
+use std::thread::ThreadId;
+
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WebviewWindowBuilder};
 use tracing::warn;
+
+/// 应用主线程（事件循环所在线程）的 id。
+///
+/// **`WebviewWindowBuilder::build()` 只能在事件循环所在线程调用。**
+/// 在其他线程创建 WebView 时，tao 会把任务投递回主线程并等待，
+/// 而若该线程本身正被主线程以 `join()` 等待，两边就互相等待 —— 主线程永久卡死：
+/// 窗口不出现、托盘不再响应、右键菜单也弹不出来（主线程不再处理
+/// `Shell_NotifyIcon` 的消息）。
+static MAIN_THREAD_ID: OnceLock<ThreadId> = OnceLock::new();
+
+/// 记录主线程 id。必须在 `run()` 的第一行调用（此时仍在主线程）。
+pub fn mark_main_thread() {
+    let _ = MAIN_THREAD_ID.set(std::thread::current().id());
+}
+
+fn is_main_thread() -> bool {
+    MAIN_THREAD_ID
+        .get()
+        .map(|id| *id == std::thread::current().id())
+        .unwrap_or(false)
+}
 
 pub(super) fn create_main_window(app: &AppHandle) -> Result<(), String> {
     let window_config = app
@@ -15,17 +39,13 @@ pub(super) fn create_main_window(app: &AppHandle) -> Result<(), String> {
         .find(|config| config.label == "main")
         .cloned()
         .ok_or_else(|| "未找到主窗口配置".to_string())?;
-    let app_handle = app.clone();
 
-    std::thread::spawn(move || {
-        WebviewWindowBuilder::from_config(&app_handle, &window_config)
-            .map_err(|e| format!("创建主窗口构建器失败: {}", e))?
-            .build()
-            .map(|_| ())
-            .map_err(|e| format!("重建主窗口失败: {}", e))
-    })
-    .join()
-    .map_err(|_| "重建主窗口线程异常退出".to_string())?
+    // 只在主线程调用（由 `show_main_window_on_main` 保证）。
+    WebviewWindowBuilder::from_config(app, &window_config)
+        .map_err(|e| format!("创建主窗口构建器失败: {}", e))?
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("重建主窗口失败: {}", e))
 }
 
 pub(super) fn ensure_main_window(app: &AppHandle) -> Result<(WebviewWindow, bool), String> {
@@ -40,7 +60,28 @@ pub(super) fn ensure_main_window(app: &AppHandle) -> Result<(WebviewWindow, bool
     Ok((window, true))
 }
 
+/// 显示（必要时重建）主窗口。
+///
+/// 托盘事件与窗口事件本来就跑在主线程；而 `tray_show_main_window` 这类
+/// async 命令在 tokio 线程执行 —— 后者必须把整段「建窗 + 显示 + 聚焦」
+/// 调度回主线程，不能在这里建窗，更不能等主线程。
 pub fn show_main_window(app: &AppHandle, emit_events: bool) -> Result<(), String> {
+    if is_main_thread() {
+        return show_main_window_on_main(app, emit_events);
+    }
+
+    let app_handle = app.clone();
+    app_handle
+        .clone()
+        .run_on_main_thread(move || {
+            if let Err(err) = show_main_window_on_main(&app_handle, emit_events) {
+                warn!("恢复主窗口失败: {}", err);
+            }
+        })
+        .map_err(|e| format!("调度主窗口恢复失败: {}", e))
+}
+
+fn show_main_window_on_main(app: &AppHandle, emit_events: bool) -> Result<(), String> {
     let (main_window, recreated) = ensure_main_window(app)?;
 
     let _ = main_window.unminimize();
