@@ -50,6 +50,7 @@
 | 内核版本 / sing-box API 协议变化 | `docs/sing-box-api-migration.md`、`src/AGENTS.md` 与 `src-tauri/AGENTS.md` 的 NOTES        |
 | 用户可见功能变化（含 fix）       | `docs/CHANGELOG.md` 的 `[未发布]` 段                                                       |
 | 构建脚本、依赖、npm scripts、CI  | 根 AGENTS.md 与 CLAUDE.md 的 COMMANDS 段；发布相关加 `docs/release-playbook.md`            |
+| 品牌图形 / Logo / 各平台图标 / 托盘图标 | `docs/brand-assets.md`（构图与平台约定）+ 根 AGENTS.md 的 NOTES                            |
 | 目录结构、模块职责、启动链调整   | 对应层级 AGENTS.md 的 STRUCTURE / CODE MAP / WHERE TO LOOK                                 |
 | 移动端平台新增 / 边界调整        | `docs/mobile-platform-extension.md`（iOS 落点）+ `scripts/mobile-platform-boundaries.test.mjs` |
 | i18n 新增语言或键结构调整        | `docs/i18n.md`                                                                             |
@@ -105,6 +106,7 @@
 | 网络诊断 / 服务状态  | `src/views/setting/components/SettingsDiagnosticsCard.vue` | 维护页诊断指标 + `probe_service_status` |
 | 内核压缩包解压       | `src-tauri/src/desktop/kernel_service/archive.rs`   | zip/tar.gz/tgz/tar；阻塞 IO 在 spawn_blocking |
 | 国家 / 地区常量     | `src/constants/countries.ts`                       | 国旗码由 scripts/gen-country-codes.mjs 生成 + 测试守护 |
+| 品牌图形 / 图标资产 | `scripts/brand_spec.py` + `docs/brand-assets.md`    | 单一事实来源：改图形只改这里，再跑 `pnpm brand:icons` |
 | 节点名 → 国旗解析   | `src/composables/useNodeFlag.ts`                   | 地名正则 → 本地化国名 → 裸 token 三层兜底；注意 flag-icons 文件名恒为小写 |
 | 首页运行环境/节点模式| `src/composables/useHomeDashboard.ts`               | 平台+管理员探测、节点模式、一键测速 |
 | 订阅表单（三来源）  | `src/composables/useSubscriptionForm.ts`            | URL / 手动 JSON / 手动 URI 的校验与提交 |
@@ -163,6 +165,10 @@
 pnpm install            # 首次
 pnpm kernel:fetch       # 首次构建前必须；--all 为全平台（stable/oldstable/beta/testing 轨道）
 pnpm tauri dev
+
+# 品牌资产（Logo / 各平台图标 / 托盘图标；产物已入库，改图形时才需要跑）
+# 单一事实来源是 scripts/brand_spec.py，详见 docs/brand-assets.md
+pnpm brand:icons        # = gen-brand-assets.py + gen-android-icons.py（需 pip install pillow）
 
 # 安卓（Tauri 移动目标）
 pnpm android:setup      # 初始化 / 重建 Android 工程（固化 Gradle 补丁 + 注入 Kotlin 源码与 Manifest，init 可重复执行）
@@ -230,7 +236,9 @@ pnpm tauri build:linux:rpm
 - ⚠️ **重建主窗口只能在事件循环所在线程**：`WebviewWindowBuilder::build()` 在其他线程会挂起；若调用方再 `join()` 等它，主线程就永久卡死（窗口不出现、托盘几秒钟后也不再响应）。用 `desktop/tray/service/window.rs` 的 `mark_main_thread()` 记录的主线程 id 判断：在主线程直接建，其他线程用 `run_on_main_thread` 调度。
 - ⚠️ **应用内更新的安装方式两端不同**：检查更新与加速下载（`gh-proxy` 优先、失败回退直连）在 `shared/system/update_service.rs` 共用；Windows 拉起 exe/msi，Android 只把 APK 通过 `FileProvider` 暴露成 `content://` 再拉起系统安装器（不能静默自装，且需要 `REQUEST_INSTALL_PACKAGES` 权限与 `file_paths.xml` 里的 `<files-path>`）。
 - ⚠️ **移动端安全区的前提是 `viewport-fit=cover`**：`index.html` 的 viewport 必须带它，否则 edge-to-edge 下 `env(safe-area-inset-*)` 恒为 0 —— 顶栏压进状态栏、底部 Tab 被手势条盖住。顶栏高度写成 `calc(56px + env(safe-area-inset-top))`，底部 Tab 写成 `calc(56px + env(safe-area-inset-bottom))`；因为全局是 `box-sizing: border-box`，**不能**只加 `padding-bottom` 而不把高度补上（否则 padding 会吃掉内容区）。视口高度用 `100dvh`，不要用 `100vh`。
-- ⚠️ **移动端 Android 图标要单独维护**：`gen/android` 里的 mipmap 是 `tauri android init` 生成的 **Tauri 默认图标**。项目图标在 `src-tauri/mobile/android-res/`（由 `pnpm tauri icon src/assets/icon.png -o <tmp>` 生成后固化），`scripts/setup-android-project.mjs` 负责注入并删掉 Tauri 遗留的默认矢量图。
+- ⚠️ **图标不是手改的**：所有 Logo / 应用图标 / 托盘图都由 `scripts/brand_spec.py` 这一份图元描述生成（`pnpm brand:icons`）。手工改 `src-tauri/icons/`、`src/assets/logo.svg`、`public/favicon.*` 或 `mobile/android-res/` 会被下次生成覆盖。各平台留白、iOS 必须不透明、Android adaptive 前景不能带底板等约定见 `docs/brand-assets.md`。
+- ⚠️ **Android 图标的事实来源是 `src-tauri/mobile/android-res/`**：`tauri android init` 往 `gen/android` 里放的是 **Tauri 默认图标**（黄蓝双环），所以 `scripts/setup-android-project.mjs` 每次都会把 android-res 注入进去，并删掉残留的 `drawable-v24/ic_launcher_foreground.xml`（部分 ROM 会优先解析它，导致图标时好时坏）。
+- ⚠️ **托盘图标用专用位图，不用 `default_window_icon()`**：后者是 tauri-build 塞进可执行文件的那一档，高 DPI 下放大发虚，且留白是按桌面图标优化的。`desktop/tray/icon.rs` 直接 `include_bytes!("icons/tray.png")`（加粗笔画的小尺寸变体）；macOS 走 `tray-template.png` + `icon_templated`，由系统按菜单栏明暗着色（代价：系统代理/TUN 的模式色提示在 macOS 上失效，模式信息由菜单与 tooltip 承载）。
 - ⚠️ **Android 的两个路径事实（都踩过坑）**：
   1. `Api::register_android_plugin(name, class)` 的第一个参数是**包名**，Tauri 内部会拼 `"{name 里的点换成斜杠}/{class}"` 再 `Class.forName`。传全限定类名会得到 `...VpnPlugin/VpnPlugin`，App 启动即 `ClassNotFoundException`。
   2. `app_data_dir()` 在 Android 上是 **`<dataDir>`（`/data/user/0/<包名>`）**，不是 `filesDir`，也不是 `filesDir/{identifier}`；`filesDir` 是 `<dataDir>/files`，且由系统**惰性创建**（第一次 `Context.getFilesDir()` 才建）。首次启动时直接拿 `<dataDir>/files` 可能还不存在，必须主动 `create_dir_all`，否则会回落到 `<dataDir>`，令 libbox 的 `basePath` 与配置目录分家、旧应用放在 `files/` 根下的数据在迁移时看不见。

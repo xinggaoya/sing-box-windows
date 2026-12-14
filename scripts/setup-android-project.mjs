@@ -93,10 +93,10 @@ function syncAndroidManifest() {
  * 把本仓库维护的 Android 图标注入到 Tauri 生成的工程里。
  *
  * `tauri android init` 会放一套 **Tauri 默认图标**（黄蓝双环），
- * 与本项目的树形 Logo 完全无关 —— 用户装了之后桌面图标还是 Tauri 的。
- * 图标由 `pnpm tauri icon src/assets/icon.png -o <tmp>` 生成后固化到
- * `src-tauri/mobile/android-res/`：它是构建产物目录之外的事实来源，
- * 重跑 init 后由本脚本恢复。
+ * 与本项目的品牌图形完全无关 —— 用户装了之后桌面图标还是 Tauri 的。
+ * 图标由 `python scripts/gen-android-icons.py` 从 `scripts/brand_spec.py`
+ * 生成后固化到 `src-tauri/mobile/android-res/`：它是构建产物目录之外的
+ * 事实来源，重跑 init 后由本脚本恢复（见 docs/brand-assets.md）。
  *
  * 同时删掉 Tauri 遗留的两份矢量默认图标：adaptive icon 走
  * `@mipmap/ic_launcher_foreground`，而残留的 `drawable-v24/..._foreground.xml`
@@ -128,7 +128,7 @@ function syncAndroidResources() {
       cpSync(join(source, name), join(target, name), { recursive: true, force: true })
     }
   }
-  log('Android 图标已注入（树形 Logo + adaptive icon）')
+  log('Android 图标已注入（S 徽标 + adaptive icon）')
 }
 
 /** 幂等地把一段文本插入到锚点之后（锚点不存在则抛错）。 */

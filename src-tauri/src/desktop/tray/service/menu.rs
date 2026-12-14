@@ -27,19 +27,55 @@ lazy_static! {
         RwLock::new(TrayRuntimeState::default());
 }
 
+/// 解析后的托盘图标：位图 + 是否按模板图（只取 alpha）绘制。
+pub(super) struct ResolvedTrayIcon {
+    pub icon: tauri::image::Image<'static>,
+    /// macOS 菜单栏模板图由系统着色，换色逻辑对它无效。
+    pub templated: bool,
+}
+
+/// 平台模板图：只有 macOS 有「模板图」概念（菜单栏图标跟随系统明暗反色）。
+///
+/// 用两个 `cfg` 函数而不是在函数体里写 `#[cfg]` 语句，避免表达式属性
+/// 在不同编译目标下的兼容性问题。
+#[cfg(target_os = "macos")]
+fn platform_template_icon() -> Option<tauri::image::Image<'static>> {
+    icon::tray_template_icon()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn platform_template_icon() -> Option<tauri::image::Image<'static>> {
+    None
+}
+
+/// 选托盘图标：
+///
+/// - macOS：用模板图，系统会自动跟随菜单栏明暗反色（彩色方块在菜单栏里
+///   很跳，也不符合平台习惯）；代价是系统代理 / TUN 的模式色提示失效，
+///   模式信息仍可从菜单与 tooltip 读到。
+/// - Windows / Linux：用品牌色徽标，系统代理（红）/ TUN（紫）按明度重着色。
 pub(super) fn resolve_tray_icon(
     app: &AppHandle,
     state: &TrayRuntimeState,
-) -> Option<tauri::image::Image<'static>> {
-    if let Some(icon) = app.default_window_icon() {
-        if let Some(recolored) = icon::recolor_icon_for_mode(icon, state.display_mode()) {
-            return Some(recolored);
-        }
-
-        return Some(icon.clone().to_owned());
+) -> Option<ResolvedTrayIcon> {
+    if let Some(icon) = platform_template_icon() {
+        return Some(ResolvedTrayIcon {
+            icon,
+            templated: true,
+        });
     }
 
-    None
+    // 优先用托盘专用位图；取不到再回落到安装包图标，避免托盘完全没图标。
+    let base = icon::tray_base_icon().or_else(|| {
+        app.default_window_icon()
+            .map(|icon| icon.clone().to_owned())
+    })?;
+    let tinted = icon::recolor_icon_for_mode(&base, state.display_mode()).unwrap_or(base);
+
+    Some(ResolvedTrayIcon {
+        icon: tinted,
+        templated: false,
+    })
 }
 
 pub(super) fn build_tray_menu(
@@ -213,7 +249,11 @@ pub(super) fn create_or_replace_tray_icon(
         });
 
     if let Some(icon) = icon {
-        builder = builder.icon(icon);
+        builder = if icon.templated {
+            builder.icon_templated(icon.icon)
+        } else {
+            builder.icon(icon.icon)
+        };
     }
 
     builder
@@ -242,7 +282,12 @@ pub fn refresh_tray(app: &AppHandle) -> Result<(), String> {
         if let Err(err) = tray.set_tooltip(Some(tooltip.as_str())) {
             debug!("更新托盘提示失败（可忽略的平台差异）: {}", err);
         }
-        if let Err(err) = tray.set_icon(icon) {
+        let icon_result = match icon {
+            Some(resolved) if resolved.templated => tray.set_icon_templated(Some(resolved.icon)),
+            Some(resolved) => tray.set_icon(Some(resolved.icon)),
+            None => tray.set_icon(None),
+        };
+        if let Err(err) = icon_result {
             warn!("更新托盘图标失败，尝试重建托盘: {}", err);
             return create_or_replace_tray_icon(app, &state);
         }

@@ -42,7 +42,9 @@ semver = "1.0"
 serde_yaml = "0.9"
 
 # Tauri 2.0 最新版本
-tauri = { version = "2.13", features = ["tray-icon", "unstable", "devtools"] }
+# `image-png`：托盘图标在运行时从内嵌 PNG 解码（见 desktop/tray/icon.rs），
+# 不开启该 feature 时 `Image::from_bytes` 不存在。
+tauri = { version = "2.13", features = ["tray-icon", "unstable", "devtools", "image-png"] }
 dirs = "5.0.1"
 tokio = { version = "1.48", features = ["full"] }
 futures = "0.3"

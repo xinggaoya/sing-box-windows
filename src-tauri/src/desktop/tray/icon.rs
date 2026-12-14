@@ -6,6 +6,27 @@ type Rgba = [u8; 4];
 const SYSTEM_ACCENT: Rgba = [220, 38, 56, 255];
 const TUN_ACCENT: Rgba = [168, 85, 247, 255];
 
+/// 托盘专用位图（与安装包图标同源，但留白更小、笔画更粗）。
+/// 由 `python scripts/gen-brand-assets.py` 从 `scripts/brand_spec.py` 生成。
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../icons/tray.png");
+/// macOS 菜单栏模板图：系统只取 alpha 并用菜单栏自身颜色重绘。
+#[cfg(target_os = "macos")]
+const TRAY_TEMPLATE_PNG: &[u8] = include_bytes!("../../../icons/tray-template.png");
+
+/// 托盘底图。
+///
+/// 不用 `app.default_window_icon()`：那是 tauri-build 从安装包图标里取的一档
+/// （通常是 32 或 256），高 DPI 下会被系统放大导致发虚；这里直接用为托盘
+/// 构图过的 64px 位图，16~32px 都有足够采样余量。
+pub fn tray_base_icon() -> Option<Image<'static>> {
+    Image::from_bytes(TRAY_ICON_PNG).ok()
+}
+
+#[cfg(target_os = "macos")]
+pub fn tray_template_icon() -> Option<Image<'static>> {
+    Image::from_bytes(TRAY_TEMPLATE_PNG).ok()
+}
+
 pub fn recolor_icon_for_mode(base_icon: &Image<'_>, mode: TrayProxyMode) -> Option<Image<'static>> {
     let accent = match mode {
         TrayProxyMode::System => SYSTEM_ACCENT,

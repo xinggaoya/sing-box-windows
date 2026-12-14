@@ -38,6 +38,10 @@ components.d.ts
 target
 .worktrees/
 
+# 品牌资产生成脚本（Python）的字节码缓存
+__pycache__/
+*.pyc
+
 # Cargo workspace：根目录的 Cargo.lock 需要入库（应用是二进制，必须锁依赖版本），
 # 各 crate 的构建产物目录已被上面的 `target` 覆盖。
 # ts-rs 的默认导出目录（本次仓库的 `export_to` 都指向仓库根的 src/types/generated/，

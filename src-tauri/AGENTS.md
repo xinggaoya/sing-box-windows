@@ -16,7 +16,8 @@ src-tauri/
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
 ├── tauri.conf.json # 应用窗口/打包配置（基线 decorations:false；macOS 由 tauri.macos.conf.json 切原生 Overlay，bundle 全平台目标）
 ├── resources/kernel/ # pnpm kernel:fetch 下载的内核二进制（不入库）
-└── icons/          # 多平台图标资源
+└── icons/          # 多平台图标资源（**生成物**，源自 scripts/brand_spec.py，见 docs/brand-assets.md）
+                    #   含 tray.png / tray-template.png：托盘专用位图，不走 default_window_icon()
 ```
 
 ## WHERE TO LOOK

@@ -64,7 +64,8 @@ import {
   SquareOutline,
   CloseOutline,
 } from '@vicons/ionicons5'
-import logo from '@/assets/icon.png'
+// 矢量母版：26px 下比位图清晰，且改色只需改 scripts/brand_spec.py 后重新生成
+import logo from '@/assets/logo.svg'
 import { formatSpeed } from '@/utils'
 import {
   shouldRenderCustomControls,
