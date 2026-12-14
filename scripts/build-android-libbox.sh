@@ -481,8 +481,11 @@ install_gomobile() {
 
 build_libbox() {
     pushd "$SING_BOX_DIR" >/dev/null
-    log "开始构建 libbox.aar（官方入口: cmd/internal/build_libbox）"
-    go run ./cmd/internal/build_libbox -target android
+    # 只构建实际要打包的 ABI。发布 APK 只打 aarch64，全量 4 ABI 既慢一倍，
+    # 又会在部分 runner + NDK 组合上让 32 位 c-shared 链接失败（退出码 74）。
+    local platforms="${ANDROID_LIBBOX_PLATFORMS:-android/arm64}"
+    log "开始构建 libbox.aar（官方入口: cmd/internal/build_libbox，平台: ${platforms}）"
+    go run ./cmd/internal/build_libbox -target android -platform "${platforms}"
     popd >/dev/null
 }
 
