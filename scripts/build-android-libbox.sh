@@ -552,7 +552,9 @@ verify_16kb_alignment() {
         #
         # 必须吃掉非 0 退出码：awk 命中后 exit 会关管道，readelf 被 SIGPIPE
         # 终止（141）；在 pipefail + set -e 下这会让整个脚本静默退出。
-        align="$("$readelf" -l "$so" 2>/dev/null | awk '$1 == "LOAD" { getline; print $NF; exit }')" || align=""
+        # 注意不能写 `|| align=""`：赋值已经拿到了正确输出，只是管道退出码
+        # 非 0，额外赋值会把结果覆盖成空。
+        align="$("$readelf" -l "$so" 2>/dev/null | awk '$1 == "LOAD" { getline; print $NF; exit }')" || true
         if [[ -z "$align" ]]; then
             log "警告：无法解析 LOAD 段对齐: $so"
             failed=1
