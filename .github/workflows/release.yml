@@ -205,6 +205,13 @@ jobs:
         with:
           workspaces: './src-tauri -> target'
 
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          # 固定与本地 libbox 构建一致的 Go 版本。
+          # runner 自带的 1.26 上 gomobile 编译 32 位 c-shared 会失败。
+          go-version: '1.27.0'
+
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --locked
 
