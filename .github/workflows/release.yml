@@ -288,6 +288,9 @@ jobs:
   release:
     name: Publish Pre-release
     needs: [build, build-android]
+    # 安卓产物是可选的补充：构建失败时仍应发布桌面预发布，
+    # 而不是把已经成功的多平台产物一起丢掉。
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -332,6 +335,7 @@ jobs:
 
       - name: Download Android artifacts
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: android-artifacts
           path: android-artifacts/

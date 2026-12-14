@@ -488,6 +488,7 @@ build_libbox() {
     local rc=0
     go run ./cmd/internal/build_libbox -target android -platform "${platforms}" || rc=$?
     popd >/dev/null
+    log "上游构建退出码: ${rc}"
 
     if (( rc != 0 )); then
         # 上游在 main 变体之后会继续构建 legacy 变体（SDK 21）。我们从不发布它，
