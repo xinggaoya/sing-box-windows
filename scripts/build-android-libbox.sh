@@ -485,8 +485,21 @@ build_libbox() {
     # 又会在部分 runner + NDK 组合上让 32 位 c-shared 链接失败（退出码 74）。
     local platforms="${ANDROID_LIBBOX_PLATFORMS:-android/arm64}"
     log "开始构建 libbox.aar（官方入口: cmd/internal/build_libbox，平台: ${platforms}）"
-    go run ./cmd/internal/build_libbox -target android -platform "${platforms}"
+    local rc=0
+    go run ./cmd/internal/build_libbox -target android -platform "${platforms}" || rc=$?
     popd >/dev/null
+
+    if (( rc != 0 )); then
+        # 上游在 main 变体之后会继续构建 legacy 变体（SDK 21）。我们从不发布它，
+        # 而它在部分 runner + NDK 组合上会在收尾阶段失败（退出码 74）——
+        # 此时主 AAR 已经写好。用「能解出 libbox.so」+ 后续 16 KB 对齐校验兜底。
+        if [[ -f "${SING_BOX_DIR}/libbox.aar" ]] &&
+            unzip -l "${SING_BOX_DIR}/libbox.aar" 2>/dev/null | grep -q 'jni/.*/libbox\.so'; then
+            log "legacy 变体构建失败（退出码 ${rc}），主 AAR 完整，继续"
+            return 0
+        fi
+        die "libbox 构建失败（退出码 ${rc}）"
+    fi
 }
 
 write_metadata() {
