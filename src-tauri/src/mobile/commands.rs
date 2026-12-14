@@ -19,6 +19,22 @@
 
 use tauri::AppHandle;
 
+/// 用系统安装器打开已下载的 APK（移动端）。
+///
+/// 不是 `#[tauri::command]`：它由共享层的应用内更新流程调用，
+/// 共享层不得直接依赖 `mobile::android`（平台模块只能经本门面分派）。
+pub async fn install_apk(app: &AppHandle, apk_path: &std::path::Path) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        crate::mobile::android::install_apk(app, apk_path).await
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, apk_path);
+        Err(crate::mobile::commands::unsupported_platform("安装 APK"))
+    }
+}
+
 /// 启动内核（移动端）。
 #[tauri::command]
 pub async fn mobile_start_kernel(app: AppHandle) -> Result<(), String> {

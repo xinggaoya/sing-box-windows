@@ -220,26 +220,6 @@ const ALLOWED_DESKTOP_ONLY_CALLS = [
     reason: '在「内核」tab 内，移动端按 supportsKernelManagement 隐藏整个 tab',
     guard: { file: 'src/views/SettingView.vue', text: KERNEL_TAB_GUARD },
   },
-  {
-    file: 'src/views/SettingView.vue',
-    method: 'checkUpdate',
-    reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
-    guard: { file: 'src/views/SettingView.vue', text: ':show-update="supportsUpdateCheck"' },
-  },
-  {
-    file: 'src/views/SettingView.vue',
-    method: 'downloadAndInstallUpdate',
-    reason: '在「维护」tab 的更新段内，移动端按 supportsUpdateCheck（= !is_mobile）隐藏',
-    guard: { file: 'src/views/SettingView.vue', text: ':show-update="supportsUpdateCheck"' },
-  },
-  {
-    file: 'src/components/layout/MainLayout.vue',
-    method: 'downloadAndInstallUpdate',
-    reason:
-      '由后端 update-available 事件触发；updateInfo.supportsInAppUpdate 在移动端不会为 true' +
-      '（该字段由 supports_in_app_update 决定，移动端为 false）',
-    guard: { file: 'src/components/layout/MainLayout.vue', text: 'if (updateInfo.value.supportsInAppUpdate)' },
-  },
 ]
 
 test('移动端可见范围内对桌面专属命令的调用点没有扩大', () => {

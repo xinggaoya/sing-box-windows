@@ -87,7 +87,9 @@ test('全部命令名（不分平台）与基线的并集一致', () => {
     fs.readFileSync(new URL('./tauri-commands.baseline.json', import.meta.url), 'utf8')
   )
   const all = new Set([...baseline.desktop, ...baseline.mobile])
-  assert.deepEqual(extractCommandNames(libRs).sort(), [...all].sort())
+  // 同名命令可能在 `#[cfg(desktop)]` 与 `#[cfg(not(desktop))]` 两段各注册一次
+  //（应用内更新这类两端共用的命令），这里是「命令名集合」，先去重再比。
+  assert.deepEqual([...new Set(extractCommandNames(libRs))].sort(), [...all].sort())
 })
 
 test('导入库文件不产生任何输出', () => {

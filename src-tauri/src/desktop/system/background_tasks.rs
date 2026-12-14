@@ -6,8 +6,8 @@ use tokio::sync::OnceCell;
 use tracing::{error, info, warn};
 
 use crate::desktop::kernel_service::status::kernel_check_health_ref;
-use crate::desktop::system::update_service::{check_update, UpdateInfo};
 use crate::shared::storage::enhanced_storage_service::EnhancedStorageService;
+use crate::shared::system::update_service::{check_update, UpdateInfo};
 
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60); // 4h
 const KERNEL_HEALTH_INTERVAL: Duration = Duration::from_secs(10 * 60); // 10min

@@ -69,6 +69,12 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
         lateinit var config_json: String
     }
 
+    @InvokeArg
+    class InstallApkArgs {
+        /** 已下载 APK 的绝对路径 */
+        lateinit var apk_path: String
+    }
+
     /**
      * 启动 VPN 与内核。
      *
@@ -178,6 +184,41 @@ class VpnPlugin(appActivity: Activity) : Plugin(appActivity) {
             }
         } catch (error: Throwable) {
             invoke.reject("重载内核失败：${error.message ?: error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * 用系统安装器打开已下载的 APK。
+     *
+     * Android 不允许静默自装，这里只把应用私有目录里的文件通过
+     * `FileProvider` 暴露成 `content://` URI，再拉起系统安装界面
+     *（用户仍需点「安装」，首次还会要求授予「安装未知应用」）。
+     */
+    @Command
+    fun installApk(invoke: Invoke) {
+        val args = invoke.parseArgs(InstallApkArgs::class.java)
+        val file = java.io.File(args.apk_path)
+        if (!file.isFile) {
+            invoke.reject("APK 文件不存在：${args.apk_path}")
+            return
+        }
+        try {
+            Log.i(TAG, "installApk: ${file.absolutePath}")
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                activity,
+                "${activity.packageName}.fileprovider",
+                file
+            )
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            activity.startActivity(intent)
+            invoke.resolve()
+        } catch (error: Throwable) {
+            Log.e(TAG, "installApk failed", error)
+            invoke.reject("打开系统安装器失败：${error.message ?: error.javaClass.simpleName}")
         }
     }
 

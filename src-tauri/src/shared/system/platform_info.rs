@@ -61,8 +61,10 @@ pub fn current_platform_info() -> PlatformInfo {
     let is_mobile = is_mobile_platform();
     PlatformInfo {
         arch: system_arch().to_string(),
-        supports_in_app_update: platform == "windows",
-        supports_update_check: !is_mobile,
+        // Android 走「下载 APK → 系统安装器」；iOS 只能跳商店，不支持应用内安装。
+        supports_in_app_update: matches!(platform.as_str(), "windows" | "android"),
+        // 两端都能检查更新：移动端检查到新版本后引导下载 APK。
+        supports_update_check: true,
         supports_system_proxy: !is_mobile,
         supports_privilege_escalation: !is_mobile,
         supports_tray: !is_mobile,
@@ -124,7 +126,10 @@ mod tests {
             assert!(!info.supports_tray, "移动端不应有托盘");
             assert!(!info.supports_window_controls, "移动端不应有窗口按钮");
             assert!(!info.supports_kernel_management, "移动端不应能下载内核");
-            assert!(!info.supports_update_check, "移动端不显示更新板块");
+            assert!(
+                info.supports_update_check,
+                "移动端也要能检查更新（Android 下载 APK 后交给系统安装器）"
+            );
         } else {
             assert!(info.supports_system_proxy, "桌面端应有系统代理");
             assert!(info.supports_privilege_escalation, "桌面端应支持提权");
@@ -142,8 +147,8 @@ mod tests {
         let info = current_platform_info();
         assert_eq!(
             info.supports_in_app_update,
-            info.platform == "windows",
-            "只有 Windows 支持下载安装更新"
+            matches!(info.platform.as_str(), "windows" | "android"),
+            "只有 Windows 与 Android 支持应用内下载安装"
         );
         if info.platform != "windows" && !info.is_mobile {
             assert!(

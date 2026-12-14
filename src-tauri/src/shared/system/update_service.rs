@@ -16,7 +16,8 @@ fn get_platform_identifier() -> &'static str {
 }
 
 fn supports_in_app_update_for_platform(platform: &str) -> bool {
-    platform == "windows"
+    // 移动端（Android）走「下载 APK → 系统安装器」的同一套流程。
+    matches!(platform, "windows" | "android")
 }
 
 fn supports_in_app_update() -> bool {
@@ -48,6 +49,8 @@ enum PackageKind {
     Rpm,
     Dmg,
     AppTarGz,
+    /// Android 安装包
+    Apk,
     Unknown,
 }
 
@@ -75,6 +78,8 @@ fn get_package_kind(filename: &str) -> PackageKind {
         PackageKind::Rpm
     } else if filename_lower.ends_with(".dmg") {
         PackageKind::Dmg
+    } else if filename_lower.ends_with(".apk") {
+        PackageKind::Apk
     } else {
         PackageKind::Unknown
     }
@@ -150,6 +155,11 @@ fn get_platform_priority_for(
         "windows" => match package_kind {
             PackageKind::Exe => 20,
             PackageKind::Msi => 10,
+            _ => 0,
+        },
+        // APK 是移动端唯一的安装包形式
+        "android" => match package_kind {
+            PackageKind::Apk => 20,
             _ => 0,
         },
         "linux" => match linux_preference {
@@ -234,10 +244,12 @@ fn resolve_update_filename(download_url: &str, platform: &str) -> &'static str {
         PackageKind::Rpm => "update.rpm",
         PackageKind::Dmg => "update.dmg",
         PackageKind::AppTarGz => "update.app.tar.gz",
+        PackageKind::Apk => "update.apk",
         PackageKind::Unknown => match platform {
             "windows" => "update.exe",
             "linux" => "update.AppImage",
             "macos" => "update.dmg",
+            "android" => "update.apk",
             _ => "update.bin",
         },
     }
@@ -256,6 +268,7 @@ fn resolve_install_message(platform: &str, download_url: &str) -> &'static str {
             PackageKind::AppTarGz => "正在解压应用程序...",
             _ => "正在启动安装程序...",
         },
+        "android" => "下载完成，请在系统弹窗中确认安装",
         _ => "正在启动安装程序...",
     }
 }
@@ -280,6 +293,7 @@ fn is_platform_compatible(filename: &str) -> bool {
             PackageKind::AppImage | PackageKind::Deb | PackageKind::Rpm
         ),
         "macos" => matches!(package_kind, PackageKind::Dmg | PackageKind::AppTarGz),
+        "android" => matches!(package_kind, PackageKind::Apk),
         _ => false,
     };
 
@@ -674,6 +688,14 @@ pub async fn download_and_install_update(
 
     // 启动安装程序（在后台运行）
     let install_result: Result<(), String> = match platform {
+        // Android 不能静默自装：把已下载的 APK 交给系统安装器，由用户确认。
+        // 非 android target 时该分支不会被执行（`is_platform_compatible`
+        // 与 `supports_in_app_update` 都按平台过滤），这里给一个明确的错误兜底。
+        "android" => {
+            // 经移动端门面分派：共享层不能直接依赖 `mobile::android`，
+            // 否则 iOS target 会被安卓专属代码挡住。
+            crate::mobile::commands::install_apk(&app_handle, &download_path).await
+        }
         "windows" => {
             // Windows: 根据文件类型选择不同的处理方式
             if matches!(get_package_kind(&download_url), PackageKind::Msi) {

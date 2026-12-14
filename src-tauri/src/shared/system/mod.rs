@@ -29,3 +29,6 @@ pub mod proxy_runtime;
 pub mod rule_set_cache_service;
 pub mod startup_refresh_service;
 pub mod startup_restore_service;
+
+// 应用内更新：桌面端安装 exe/msi/dmg，移动端安装 APK，检查逻辑共用。
+pub mod update_service;

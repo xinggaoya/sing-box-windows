@@ -63,9 +63,9 @@ const START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 6
 /// 所以要给足余量。
 const RELOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
-// 数据契约（VpnInfo / StartArgs / ReloadArgs / LegacySettings）定义在
-// `plugin_contract` 模块 —— 那里有把 Rust 与 Kotlin 字段名逐字比对的守护测试。
-pub use super::plugin_contract::{LegacySettings, ReloadArgs, StartArgs, VpnInfo};
+// 数据契约（VpnInfo / StartArgs / ReloadArgs / InstallApkArgs / LegacySettings）
+// 定义在 `plugin_contract` 模块 —— 那里有把 Rust 与 Kotlin 字段名逐字比对的守护测试。
+pub use super::plugin_contract::{InstallApkArgs, LegacySettings, ReloadArgs, StartArgs, VpnInfo};
 
 /// 注册安卓插件。
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
@@ -166,6 +166,35 @@ pub async fn reload<R: Runtime>(app: &AppHandle<R>, config_json: &str) -> Result
             .map(|_| ())
             .map_err(|e| format!("重载内核失败: {}", e)),
         Err(_) => Err(format!("重载内核超时（{}s）", RELOAD_TIMEOUT.as_secs())),
+    }
+}
+
+/// 用系统安装器打开已下载的 APK。
+///
+/// Android 不允许应用静默自装：这里只负责把文件通过 `FileProvider`
+/// 暴露成 `content://` URI 并拉起系统安装界面，用户仍需确认。
+pub async fn install_apk(app: &AppHandle, apk_path: &std::path::Path) -> Result<(), String> {
+    let path = apk_path
+        .to_str()
+        .ok_or_else(|| "APK 路径包含非 UTF-8 字符".to_string())?
+        .to_string();
+    let iface = plugin_handle(app)?;
+    match tokio::time::timeout(
+        PLUGIN_CALL_TIMEOUT,
+        iface.run_mobile_plugin_async::<serde_json::Value>(
+            "installApk",
+            InstallApkArgs { apk_path: path },
+        ),
+    )
+    .await
+    {
+        Ok(result) => result
+            .map(|_| ())
+            .map_err(|e| format!("打开系统安装器失败: {}", e)),
+        Err(_) => Err(format!(
+            "打开系统安装器超时（{}s）",
+            PLUGIN_CALL_TIMEOUT.as_secs()
+        )),
     }
 }
 

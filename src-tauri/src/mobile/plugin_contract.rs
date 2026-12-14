@@ -64,6 +64,15 @@ pub struct ReloadArgs {
     pub config_json: String,
 }
 
+/// Rust → Kotlin：用系统安装器打开已下载的 APK。
+///
+/// 字段名必须与 `VpnPlugin.kt` 的 `InstallApkArgs` 逐字一致。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct InstallApkArgs {
+    /// APK 的绝对路径（应用私有目录内）
+    pub apk_path: String,
+}
+
 /// Kotlin → Rust：旧安卓应用的 SharedPreferences 设置。
 ///
 /// 字段名必须与 `VpnPlugin.kt` 的 `readLegacySettings` 产出的 JSON key 逐字一致。
@@ -154,6 +163,17 @@ mod tests {
         let rust_keys: BTreeSet<String> = rust.as_object().unwrap().keys().cloned().collect();
 
         assert_eq!(rust_keys, kotlin_invoke_arg_fields("StartArgs"));
+    }
+
+    #[test]
+    fn install_apk_args_field_names_match_kotlin() {
+        let rust = serde_json::to_value(InstallApkArgs {
+            apk_path: "/data/update.apk".into(),
+        })
+        .unwrap();
+        let rust_keys: BTreeSet<String> = rust.as_object().unwrap().keys().cloned().collect();
+
+        assert_eq!(rust_keys, kotlin_invoke_arg_fields("InstallApkArgs"));
     }
 
     #[test]
