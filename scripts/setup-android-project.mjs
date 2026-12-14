@@ -128,7 +128,7 @@ function syncAndroidResources() {
       cpSync(join(source, name), join(target, name), { recursive: true, force: true })
     }
   }
-  log('Android 图标已注入（S 徽标 + adaptive icon）')
+  log('Android 图标已注入（品牌图形 + adaptive icon）')
 }
 
 /** 幂等地把一段文本插入到锚点之后（锚点不存在则抛错）。 */
