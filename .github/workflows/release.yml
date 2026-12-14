@@ -225,6 +225,9 @@ jobs:
         # 注入 Kotlin / Manifest / 图标 / gradle 补丁，并准备 libbox.aar。
         # runner 预装了多个 NDK；显式指到与本地一致的版本，避免脚本按
         # 「最大版本」选到上游不认的 NDK 30（构建会以退出码 74 失败）。
+        # GITHUB_TOKEN 用于把 GitHub API 匿名限额（60/h）提升到 1000/h。
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
           echo "using NDK: $ANDROID_NDK_HOME"

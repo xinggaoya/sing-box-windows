@@ -104,9 +104,17 @@ normalize_tag() {
 resolve_latest_release_tag() {
     local api="https://api.github.com/repos/SagerNet/sing-box/releases/latest"
     local tag
+    # GitHub API 要求 User-Agent，缺失会被直接 403（CI 上必然触发）。
+    # 带上 GITHUB_TOKEN 可把匿名限额（60/h）提升到 1000/h。
+    local auth=()
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
     tag="$(
         curl -fsSL \
+            -H "User-Agent: sing-box-windows-libbox-build" \
             -H "Accept: application/vnd.github+json" \
+            "${auth[@]}" \
             "$api" | sed -n 's/^[[:space:]]*"tag_name":[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
     )"
     [[ -n "$tag" ]] || die "无法从 GitHub API 获取最新 tag"
