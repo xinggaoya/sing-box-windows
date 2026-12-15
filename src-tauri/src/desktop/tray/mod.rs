@@ -8,6 +8,7 @@ pub use commands::*;
 pub use model::TrayCloseBehavior;
 pub use service::apply_startup_preferences;
 pub use service::close_main_window;
+pub use service::defer_show_main_window;
 pub use service::enter_startup_background_mode;
 pub use service::init_tray;
 pub use service::mark_main_thread;

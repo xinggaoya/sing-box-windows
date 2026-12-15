@@ -4,7 +4,7 @@ use std::sync::Arc;
 #[cfg(not(desktop))]
 use tauri::Manager;
 #[cfg(desktop)]
-use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 #[cfg(desktop)]
 use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::OnceCell;
@@ -114,8 +114,10 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             // 已有实例正在运行时的处理
             tracing::info!("应用已在运行中: {:?}, {:?}", argv, cwd);
-            // 让已运行的实例窗口显示到前台
-            show_window(app);
+            // 此回调在 Win32 同步消息（WM_COPYDATA）处理栈内执行，不能直接建窗：
+            // 在跨进程 SendMessage 回调里创建 WebView2 会卡死主线程。
+            // 投递到事件循环任务队列，让回调尽快返回给第二个实例。
+            crate::desktop::tray::defer_show_main_window(app, true);
         }))
         .plugin(tauri_plugin_window_state::Builder::default().build())
         // 浏览器调试桥：让普通浏览器直连运行中的真实后端（release 构建自动跳过）
@@ -527,17 +529,4 @@ pub fn run() {
             #[cfg(not(desktop))]
             let _ = event;
         });
-}
-
-#[cfg(desktop)]
-#[allow(dead_code)]
-fn show_window(app: &AppHandle) {
-    if let Err(err) = crate::desktop::tray::show_main_window(app, true) {
-        tracing::warn!("通过托盘服务恢复窗口失败，回退为旧逻辑: {}", err);
-        let windows = app.webview_windows();
-        if let Some(window) = windows.values().next() {
-            let _ = window.show();
-            let _ = window.set_focus();
-        }
-    }
 }

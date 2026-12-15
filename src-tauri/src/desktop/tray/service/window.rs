@@ -81,6 +81,26 @@ pub fn show_main_window(app: &AppHandle, emit_events: bool) -> Result<(), String
         .map_err(|e| format!("调度主窗口恢复失败: {}", e))
 }
 
+/// 把「显示（必要时重建）主窗口」投递到事件循环任务队列，不阻塞当前线程。
+///
+/// 用于运行在 Win32 同步消息回调里的入口（如 single-instance 的 `WM_COPYDATA`）。
+/// `show_main_window` 在主线程上会直接建窗，而在跨进程 `SendMessage` 的处理栈里
+/// 创建 WebView2 会卡死在嵌套消息泵上，主线程永久卡住（窗口不出现、托盘无响应）。
+/// 新线程只负责调用 `run_on_main_thread` 经事件循环代理排队，绝不 `join()` 主线程。
+pub fn defer_show_main_window(app: &AppHandle, emit_events: bool) {
+    let app_handle = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("show-main-window".into())
+        .spawn(move || {
+            if let Err(err) = show_main_window(&app_handle, emit_events) {
+                warn!("调度恢复主窗口失败: {}", err);
+            }
+        });
+    if let Err(err) = spawned {
+        warn!("创建恢复主窗口线程失败: {}", err);
+    }
+}
+
 fn show_main_window_on_main(app: &AppHandle, emit_events: bool) -> Result<(), String> {
     let (main_window, recreated) = ensure_main_window(app)?;
 
