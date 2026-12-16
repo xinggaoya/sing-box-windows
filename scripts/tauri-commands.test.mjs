@@ -92,6 +92,25 @@ test('全部命令名（不分平台）与基线的并集一致', () => {
   assert.deepEqual([...new Set(extractCommandNames(libRs))].sort(), [...all].sort())
 })
 
+test('capability 必须显式绑定窗口或 webview', () => {
+  // Tauri 的 ACL 匹配要求 capability 的 windows/webviews 列表至少有一个匹配项；
+  // 两者都缺省时不会“默认应用到所有窗口”，而是任何窗口都匹配不上 ——
+  // 表现为权限配置看起来还在，但运行时 invoke 全部被 ACL 拒绝。
+  const capabilitiesDir = new URL('../src-tauri/capabilities/', import.meta.url)
+  const files = fs.readdirSync(capabilitiesDir).filter((name) => name.endsWith('.json'))
+  assert.ok(files.length > 0, 'src-tauri/capabilities 下应至少有一个 capability 文件')
+
+  for (const file of files) {
+    const capability = JSON.parse(fs.readFileSync(new URL(file, capabilitiesDir), 'utf8'))
+    const windows = Array.isArray(capability.windows) ? capability.windows : []
+    const webviews = Array.isArray(capability.webviews) ? capability.webviews : []
+    assert.ok(
+      windows.length > 0 || webviews.length > 0,
+      `${file}（${capability.identifier}）缺少 windows / webviews 声明，权限将无法生效`
+    )
+  }
+})
+
 test('导入库文件不产生任何输出', () => {
   // 用**普通脚本**（非 `node --test`）导入纯库，捕获 stdout 断言为空字符串。
   // 如果库里混进了 `node:test` 的注册逻辑，这里会打印整段 TAP，测试立刻变红。

@@ -2,6 +2,12 @@
 
 ## [未发布]
 
+## [v2.6.3] - 2026-12-16
+
+### 🐛 修复
+
+- **设置页「开机自启」开关点击后提示保存失败**：桌面能力配置 `capabilities/desktop.json` 在插件权限搬迁后缺少 `windows` 作用域。Tauri 2.13 的 ACL 不会把未声明 `windows` / `webviews` 的 capability 应用到任何窗口，导致 `autostart` 插件的 `is_enabled` / `enable` / `disable` 命令全部被拒绝（启动同步静默失败、手动开关弹「保存失败」）。已为主窗口补上作用域，并为安卓 capability 一并补齐；新增守护测试，要求每个 capability 显式绑定窗口或 webview。
+
 ## [v2.6.2] - 2026-12-15
 
 ### 🐛 修复
