@@ -6,9 +6,11 @@
 //! - **macOS**：构建期配置为**系统原生 Overlay 标题栏**（`tauri.macos.conf.json`
 //!   里 `decorations: true` + `titleBarStyle: "Overlay"` + `hiddenTitle: true`），
 //!   内容延伸到标题栏下，左上角是系统红绿灯，并保留原生圆角与投影。
-//! - **Windows / Linux**：维持无边框自绘顶栏。实测 Windows 侧 tao 即使无边框也
-//!   保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影；Linux 的圆角
-//!   取决于 Wayland 合成器（X11 下 frameless 即直角）。
+//! - **Windows**：维持无边框自绘顶栏。实测 Windows 侧 tao 即使无边框也
+//!   保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影。
+//! - **Linux**：无边框自绘顶栏，构建期配置为**透明窗口**（`tauri.linux.conf.json`
+//!   里 `transparent: true`），窗口底色与圆角由页面 CSS 用 `clip-path` 画出
+//!   （见 `src/assets/main.css`），不再依赖 Wayland 合成器 / X11 WM 的差异。
 //!
 //! ⚠️ **不要在运行时用 `set_decorations(true)` 切换 macOS 窗口样式**：tao 的
 //! `set_style_mask_async` 走 GCD 主队列**延迟生效**，而随后的

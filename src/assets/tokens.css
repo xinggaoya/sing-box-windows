@@ -80,6 +80,8 @@
   --radius-xl: 20px;
   --radius-2xl: 24px;
   --radius-pill: 9999px;
+  /* Linux 无边框透明窗口的窗口圆角 */
+  --window-radius: 12px;
 
   /* 阴影（柔光统一） */
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);

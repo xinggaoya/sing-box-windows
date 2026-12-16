@@ -24,6 +24,38 @@
 }
 
 /* ============================================================
+ * Linux 无边框窗口：窗口本身透明，底色与圆角由页面画
+ * （见 src-tauri/tauri.linux.conf.json 与 composables/useWindowShape.ts）。
+ * 用 body 上的 clip-path 统一裁掉页面与 Teleport 到 body 的弹层，
+ * 最大化 / 全屏时去掉裁剪，避免屏幕四角露出透明缺口。
+ * ============================================================ */
+html.os-linux,
+html.os-linux #app {
+  background-color: transparent;
+}
+
+/* Naive UI 的 GlobalStyle 会往 body 写内联底色，必须用 !important 覆盖 */
+html.os-linux body {
+  background-color: transparent !important;
+  overflow: hidden;
+}
+
+html.os-linux:not(.window-maximized):not(.window-fullscreen) body {
+  -webkit-clip-path: inset(0 round var(--window-radius));
+  clip-path: inset(0 round var(--window-radius));
+}
+
+html.os-linux:not(.window-maximized):not(.window-fullscreen) body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  border: 1px solid var(--border-color);
+  border-radius: var(--window-radius);
+  pointer-events: none;
+  z-index: calc(var(--z-modal) + 100);
+}
+
+/* ============================================================
  * 移动端全局基础
  *
  * 只在窄屏生效：桌面窗口默认远大于 720px，这里不会影响桌面端。

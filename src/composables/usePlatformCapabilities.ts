@@ -92,6 +92,21 @@ const loaded = ref(false)
 const probed = ref(false)
 let pending: Promise<void> | null = null
 
+const KNOWN_PLATFORMS = ['windows', 'macos', 'linux', 'android', 'ios'] as const
+
+/**
+ * 把平台标识写到 `<html>` 的 `os-<platform>` class 上，供平台样式（如 Linux 窗口圆角）使用。
+ *
+ * 未知平台（探测失败 / 浏览器直连没有后端）不挂任何 `os-*` class。
+ */
+export function applyPlatformMarker(platform: string): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  for (const os of KNOWN_PLATFORMS) {
+    root.classList.toggle(`os-${os}`, platform === os)
+  }
+}
+
 /** 载入平台能力（并发调用只发一次请求） */
 async function loadPlatformCapabilities(): Promise<void> {
   if (loaded.value) return
@@ -101,9 +116,11 @@ async function loadPlatformCapabilities(): Promise<void> {
     try {
       const result = await systemService.getPlatformCapabilities()
       capabilities.value = { ...FALLBACK, ...result }
+      applyPlatformMarker(result.platform)
       probed.value = true
     } catch {
       capabilities.value = { ...FALLBACK }
+      applyPlatformMarker(FALLBACK.platform)
     } finally {
       loaded.value = true
       pending = null
@@ -155,4 +172,5 @@ export function __resetPlatformCapabilitiesForTest(): void {
   loaded.value = false
   probed.value = false
   pending = null
+  applyPlatformMarker('')
 }

@@ -67,7 +67,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '@/stores/app/ThemeStore'
 import { useWindowStore } from '@/stores/app/WindowStore'
@@ -94,6 +94,7 @@ import MobileTabBar from './MobileTabBar.vue'
 import { useKernelStatus } from '@/composables/useKernelStatus'
 import { useWindowChrome } from '@/composables/useWindowChrome'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
+import { watchWindowShape } from '@/composables/useWindowShape'
 
 defineOptions({
   name: 'MainLayout',
@@ -110,11 +111,22 @@ const { mode: windowControlMode, load: loadWindowChrome } = useWindowChrome()
 // 平台能力开关：移动端用底部 Tab 导航，并隐藏桌面专属入口
 const { isMobile, load: loadPlatformCapabilities } = usePlatformCapabilities()
 
+let stopWindowShapeSync: (() => void) | null = null
+
 onMounted(async () => {
   // 先拿平台能力再读窗口模式：`get_window_control_mode` 是桌面专属命令，
   // 移动端未注册，顺序反了会先打一条「命令不存在」并把 mode 粘成 custom。
   await loadPlatformCapabilities()
   await loadWindowChrome()
+  // Linux 圆角窗口最大化 / 全屏时要通过 class 去掉页面裁剪
+  if (!isMobile.value) {
+    stopWindowShapeSync = await watchWindowShape()
+  }
+})
+
+onBeforeUnmount(() => {
+  stopWindowShapeSync?.()
+  stopWindowShapeSync = null
 })
 
 // Stores

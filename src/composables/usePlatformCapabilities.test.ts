@@ -89,6 +89,27 @@ describe('usePlatformCapabilities', () => {
     expect(capabilitiesLoaded.value).toBe(false)
   })
 
+  it('把平台标识写到 html 的 os-* class 上（供平台样式使用）', async () => {
+    mockGet.mockResolvedValue({ ...DESKTOP, platform: 'linux' })
+    const { load } = usePlatformCapabilities()
+
+    await load()
+
+    expect(document.documentElement.classList.contains('os-linux')).toBe(true)
+    expect(document.documentElement.classList.contains('os-windows')).toBe(false)
+  })
+
+  it('探测失败时不挂任何 os-* class', async () => {
+    mockGet.mockRejectedValue(new Error('invoke failed'))
+    const { load } = usePlatformCapabilities()
+
+    await load()
+
+    for (const os of ['windows', 'macos', 'linux', 'android', 'ios']) {
+      expect(document.documentElement.classList.contains(`os-${os}`)).toBe(false)
+    }
+  })
+
   it('并发调用只发一次请求', async () => {
     mockGet.mockResolvedValue(DESKTOP)
     const { load } = usePlatformCapabilities()

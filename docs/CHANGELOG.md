@@ -2,6 +2,10 @@
 
 ## [未发布]
 
+### ✨ 新功能
+
+- **Linux 桌面端窗口恢复圆角**：`decorations: false` 的无边框窗口在 X11 与部分 Wayland 桌面环境下四角一直是直角。现在 Linux 构建期打开透明窗口（`tauri.linux.conf.json`），由页面 CSS 用 `clip-path` 裁出圆角并绘制 1px 外框，最大化 / 全屏时自动去掉圆角；Windows / macOS 行为不变。
+
 ## [v2.6.3] - 2026-12-16
 
 ### 🐛 修复

@@ -21,17 +21,19 @@ import { existsSync, readFileSync } from 'node:fs'
  * 两份配置因此天然会漂移：改了基础配置的尺寸，忘了同步 macOS 那份，
  * macOS 上的窗口就会和别的平台不一样。
  *
- * 这个测试把三件事钉死：
+ * 这个测试把几件事钉死：
  * 1. macOS 专属配置存在，且确实是原生 Overlay 标题栏
- * 2. 两份配置的共享字段一致（防漂移）
- * 3. 基础配置仍是无边框（Windows / Linux 外观不变）
+ * 2. Linux 专属配置存在，且打开透明窗口（页面 CSS 用 clip-path 画圆角）
+ * 3. 各份配置的共享字段一致（防漂移）
+ * 4. 基础配置仍是无边框（Windows 外观不变）
  */
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const BASE_CONF = path.join(ROOT, 'src-tauri', 'tauri.conf.json')
 const MACOS_CONF = path.join(ROOT, 'src-tauri', 'tauri.macos.conf.json')
+const LINUX_CONF = path.join(ROOT, 'src-tauri', 'tauri.linux.conf.json')
 
-/** 两份配置里必须保持一致的字段（macOS 那份是整份重写的） */
+/** 各平台配置里必须保持一致的字段（平台那份是整份重写的） */
 const SHARED_WINDOW_FIELDS = [
   'title',
   'width',
@@ -59,6 +61,18 @@ test('macOS 专属配置存在且切到系统原生 Overlay 标题栏', () => {
   assert.equal(window.hiddenTitle, true, 'macOS 需要隐藏标题文字（保留红绿灯）')
 })
 
+test('Linux 专属配置存在且打开透明窗口', () => {
+  assert.ok(
+    existsSync(LINUX_CONF),
+    '缺少 src-tauri/tauri.linux.conf.json：Linux 会退回不透明无边框窗口，页面圆角外会露出窗口底色'
+  )
+
+  const window = mainWindow(readJson(LINUX_CONF))
+  assert.ok(window, 'tauri.linux.conf.json 里没有 label 为 main 的窗口')
+  assert.equal(window.decorations, false, 'Linux 仍用页面内容充当标题栏')
+  assert.equal(window.transparent, true, 'Linux 需要透明窗口，页面 CSS 才能裁出圆角')
+})
+
 test('macOS 配置与基础配置的共享字段保持一致', () => {
   const base = mainWindow(readJson(BASE_CONF))
   const macos = mainWindow(readJson(MACOS_CONF))
@@ -72,10 +86,24 @@ test('macOS 配置与基础配置的共享字段保持一致', () => {
   }
 })
 
-test('基础配置保持无边框（Windows / Linux 外观不变）', () => {
+test('Linux 配置与基础配置的共享字段保持一致', () => {
+  const base = mainWindow(readJson(BASE_CONF))
+  const linux = mainWindow(readJson(LINUX_CONF))
+
+  for (const field of SHARED_WINDOW_FIELDS) {
+    assert.deepEqual(
+      linux[field],
+      base[field],
+      `字段 ${field} 在 tauri.conf.json 与 tauri.linux.conf.json 之间不一致`
+    )
+  }
+})
+
+test('基础配置保持无边框（Windows 外观不变）', () => {
   const base = mainWindow(readJson(BASE_CONF))
 
-  assert.equal(base.decorations, false, 'Windows / Linux 仍是自绘顶栏的无边框窗口')
+  assert.equal(base.decorations, false, 'Windows 仍是自绘顶栏的无边框窗口')
+  assert.equal(base.transparent, undefined, '基础配置不应打开透明窗口（Windows 保持不透明）')
   assert.equal(base.titleBarStyle, undefined, '基础配置不应设置 titleBarStyle')
   assert.equal(base.hiddenTitle, undefined, '基础配置不应设置 hiddenTitle')
 })

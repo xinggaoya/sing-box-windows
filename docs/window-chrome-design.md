@@ -2,7 +2,7 @@
 
 **编写日期**：2026-12-03
 **范围**：窗口装饰（decorations / 标题栏样式）与三平台原生外观，**不改**任何业务逻辑与内核链路。
-**状态**：待评审
+**状态**：已实施；Linux 圆角方案于 2026-12-16 更新（透明窗口 + 页面 CSS 圆角，见 §7）
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|---|---|
 | Windows 11 | **已经是**「系统原生窗口 + 内容延伸到标题栏」：Win11 原生圆角 ~8px + DWM 阴影 | ❌ 不改 | 保持 |
 | macOS | `decorations:false` → `NSWindowStyleMask::Borderless`：**方角、无原生阴影、无红绿灯** | ✅ 改 | 原生 Overlay 标题栏：内容延伸到标题栏 + 红绿灯 + 原生圆角/阴影/缩放动画 |
-| Linux | 取决于桌面环境：Wayland 由合成器画圆角+阴影；X11 下 frameless = 直角无阴影 | ❌ 不改（仅补文档与可选开关） | 与 Electron 同源，不模拟 |
+| Linux | `decorations:false` 无边框：X11 直角；Wayland 圆角取决于合成器/桌面环境 | ✅ 2026-12-16 改为透明窗口 + 页面 CSS 圆角 | 所有 Linux 桌面环境都有一致圆角 |
 
 核心判断：**用户引用的 macOS「方案一」= Tauri 的 `titleBarStyle:"Overlay"` + `hiddenTitle:true`**，语义 1:1 对应；Windows/Linux 不需要「标题栏覆盖内容」的 API，因为它们本来就是「保留系统 frame + 内容顶到最上面」。
 
@@ -63,6 +63,8 @@
 > **结论：Windows 侧不需要任何改动**，现状已符合「保留系统原生窗口行为、仅把内容延伸到标题栏」的目标。改动它反而有回归风险。
 
 ### 1.4 Linux 与 Electron 的真相（回应提问）
+
+> 注（2026-12-16）：本节是当时选择 L1 的调研结论。后续确认无边框窗口的圆角依赖桌面环境不可靠，已改为「透明窗口 + 页面 CSS `clip-path` 圆角」，见 §7。
 
 用户观察到「Electron 可以有圆角，Linux 为什么我们不行」——查证结果：
 
@@ -138,7 +140,7 @@
 
 1. **macOS**：窗口为原生标题栏窗口 → 可见红绿灯；内容从窗口最顶部开始（顶栏延伸到标题栏下）；左上/右上角为系统原生圆角；窗口有系统投影；缩放/最小化使用系统动画；标题文字不可见；点红绿灯关闭 → 走托盘策略（不退出）。
 2. **Windows**：外观与改动前**逐像素一致**（不改任何 Windows 行为；回归重点）。
-3. **Linux**：外观与改动前一致（Wayland 圆角由合成器提供）。
+3. **Linux**：透明窗口 + 页面 CSS `clip-path` 圆角（见 §7）；最大化 / 全屏时无圆角、不露透明角。
 4. 门禁全绿：`pnpm lint / type-check / format:check / test:i18n / test`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`。
 5. 文档同步：CHANGELOG `[未发布]` + 分层 AGENTS.md 已更新。
 
@@ -153,8 +155,30 @@
 
 ## 6. 明确不做（Non-goals）
 
-- ❌ 不做前端模拟的圆角/阴影（`border-radius` + `box-shadow` 画在窗口内）。
-- ❌ 不引入 `transparent: true` 透明窗口（Windows 白闪/GPU 开销，且与「系统原生」目标相悖）。
+- ❌ Windows / macOS 不做前端模拟的圆角/阴影；Linux 例外：用透明窗口 + 页面 `clip-path` 画窗口圆角与外框（不是用 CSS 模拟系统阴影）。
+- ❌ Windows / macOS 不引入 `transparent: true` 透明窗口（Windows 白闪/GPU 开销，且与「系统原生」目标相悖）；Linux 例外，见 §7。
 - ❌ 不做 Linux GTK CSD（L3）——需真机 spike 且内容会被压缩，收益不匹配。
 - ❌ 不改 Windows 窗口样式（实测已是原生效果）。
 - ❌ 不实现 Electron 式「原生窗口按钮覆盖内容」（WCO 在 Linux 不存在，Windows/macOS 由系统原生按钮承担）。
+
+## 7. 2026-12-16 更新：Linux 透明窗口 + 页面圆角
+
+### 7.1 为什么改
+
+`decorations: false` 的 Linux 窗口没有系统装饰，圆角取决于桌面环境：X11 下是直角，Wayland 下也并非所有合成器/窗口都会给无边框窗口裁圆角。为了和 Windows / macOS 保持一致的窗口观感，Linux 改为在**建窗期**打开透明窗口，由页面自己画底色和圆角。
+
+### 7.2 实现
+
+| 位置 | 改动 |
+|---|---|
+| `src-tauri/tauri.linux.conf.json` | 新增 Linux 平台配置：`decorations: false` + `transparent: true`，其余字段与基础配置一致（Tauri 平台配置的 `app.windows` 是整份替换，靠 `scripts/tauri-window-config.test.mjs` 守护不漂移） |
+| `src/composables/usePlatformCapabilities.ts` | 探测到平台后给 `<html>` 挂 `os-<platform>` class（Linux 为 `os-linux`） |
+| `src/assets/main.css` | `html.os-linux` 下让 `html/body/#app` 透明（`body` 用 `!important` 覆盖 Naive UI `GlobalStyle` 写的内联底色）；未最大化/未全屏时在 `body` 上 `clip-path: inset(0 round var(--window-radius))` 裁圆角，并绘制 1px 圆角外框；`clip-path` 同时裁掉 Teleport 到 `body` 的弹层 |
+| `src/composables/useWindowShape.ts` | 监听 Tauri 窗口 resize / fullscreen 状态，把 `window-maximized` / `window-fullscreen` 写到 `<html>`，CSS 据此去掉 `clip-path`，最大化/全屏时铺满屏幕不露透明角 |
+| `src/assets/tokens.css` | 新增 `--window-radius: 12px` |
+
+### 7.3 平台边界
+
+- macOS 仍是 `tauri.macos.conf.json` 的系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影），不使用透明页面方案；
+- Windows 仍是基础配置的无边框窗口（tao 保留 `WS_CAPTION`，Win11 原生圆角与 DWM 阴影），不打开 `transparent`；
+- 安卓使用 `tauri.android.conf.json`，不受影响。
