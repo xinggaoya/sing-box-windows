@@ -53,6 +53,8 @@ pub struct PlatformInfo {
     ///
     /// 移动端的内核以 AAR 形式内嵌在 APK 里，没有「下载 / 导入」的概念。
     pub supports_kernel_management: bool,
+    /// 是否支持 Windows 高优先级开机启动器服务
+    pub supports_launcher_service: bool,
 }
 
 /// 取当前平台的完整信息与能力开关。
@@ -70,6 +72,7 @@ pub fn current_platform_info() -> PlatformInfo {
         supports_tray: !is_mobile,
         supports_window_controls: !is_mobile,
         supports_kernel_management: !is_mobile,
+        supports_launcher_service: platform == "windows",
         is_mobile,
         platform,
     }

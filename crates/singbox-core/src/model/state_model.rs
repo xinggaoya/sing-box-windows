@@ -242,6 +242,7 @@ pub struct StartupPreferences {
     pub auto_start_app: bool,
     pub auto_hide_to_tray_on_autostart: bool,
     pub tray_close_behavior: String,
+    pub tun_enabled: bool,
 }
 
 impl Default for StartupPreferences {
@@ -250,6 +251,7 @@ impl Default for StartupPreferences {
             auto_start_app: false,
             auto_hide_to_tray_on_autostart: true,
             tray_close_behavior: "hide".to_string(),
+            tun_enabled: false,
         }
     }
 }

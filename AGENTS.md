@@ -26,7 +26,7 @@
 │       ├── desktop/         # 桌面专属层（kernel_service/tray/platform/process/system/utils）
 │       ├── mobile/          # 移动端层（commands 跨平台门面 / android 安卓实现 / legacy_migration 旧数据迁移）
 │       ├── constants/       # 应用常量
-│       ├── lib.rs           # 命令注册入口（桌面 89 个 / 移动端 57 个）
+│       ├── lib.rs           # 命令注册入口（桌面 92 个 / 移动端 57 个）
 │       └── main.rs          # 进程入口（逻辑薄）
 │   └── mobile/             # 安卓手写源码的事实来源（Kotlin + AndroidManifest）
 │                          # setup-android-project.mjs 把它注入 gen/android/（gen/ 是 Tauri 生成物，init 会重建）
@@ -67,6 +67,7 @@
 | 应用配置字段         | `src/stores/app/composables/appConfigSchema.ts`     | 54 个字段的单一事实来源；load/save/watch 全自动生成 |
 | TUN 切换状态机       | `src/composables/useTunToggle.ts`                    | 置位→应用→重启→失败回滚（含运行态恢复）；含 sudo 重试与提权 |
 | 提权状态判定（后端） | `src-tauri/src/desktop/system/elevation/`                | Windows 读进程 token 判定提权；Unix 查 UID |
+| Windows 高优先级自启服务 | `src-tauri/src/desktop/system/launcher_service/` | 启动器服务（`SingBoxWindowsLauncher`）：登录时拉起 GUI，详见 `docs/windows-launcher-service.md` |
 | 排序/分组列表        | `src/composables/useSortableGroupedList.ts`          | 日志页与连接页共用 |
 | 内核错误归因         | `src/utils/kernel-errors.ts`                         | sudo 错误码识别 + 权限不足识别 + 失败文案三级回退 |
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
@@ -75,7 +76,7 @@
 | gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
-| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
+| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 92 个桌面命令；setup 同步+异步初始化链       |
 | 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive（外置进程，桌面专属） |
 | 内核存活判定         | `src-tauri/src/shared/system/kernel_health.rs`   | 唯一判定入口：端口 > 托管句柄 > 平台扫描（两端共用） |
 | 内核安装态判定       | `src-tauri/src/shared/system/kernel_installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |

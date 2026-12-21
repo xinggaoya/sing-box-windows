@@ -20,7 +20,9 @@ export default {
     gotIt: 'Got it',
     running: 'Running',
     stopped: 'Stopped',
-    minimizedToTray: 'Minimized to tray',
+    minimizedToTray: 'Minimized to system tray',
+    minimizedToNotificationArea: 'Minimized to notification area',
+    minimizedToMenuBar: 'Minimized to menu bar',
   },
   nav: {
     home: 'Home',
@@ -621,25 +623,41 @@ export default {
       noPreview: 'No validation result yet. Restore will ask you to pick a backup file.',
     },
     autoStart: {
-      app: 'Startup with System',
-      appDesc: 'Automatically run application on system startup',
-      error: 'Failed to set auto-start',
+      app: 'Launch on Desktop Sign-in',
+      appDesc: 'Automatically run the application when signing in to the desktop',
+      error: 'Failed to configure launch on sign-in',
     },
     startup: {
       title: 'Startup Settings',
       description: 'Configure application startup and auto-run options',
-      autoHideToTrayOnAutostart: 'Hide to Tray on Autostart',
+      autoHideToTrayOnAutostart: 'Hide to System Tray on Auto-Launch',
+      autoHideToNotificationAreaOnAutostart: 'Hide to Notification Area on Auto-Launch',
+      autoHideToMenuBarOnAutostart: 'Hide to Menu Bar on Auto-Launch',
       autoHideToTrayOnAutostartDesc:
-        'Only applies when the app is launched by system autostart. Disable it to show the main window on login.',
+        'Only applies when the app is auto-launched at sign-in. Disable it to show the main window on sign-in.',
+      highPriority: 'High-Priority Startup (Windows Service)',
+      highPriorityDesc:
+        'Launched immediately at sign-in by a system service, bypassing Windows startup delay. When TUN is enabled, the app starts elevated without a UAC prompt. Enabling or disabling requires one administrator prompt.',
+      highPriorityUacCancelled: 'Administrator authorization was cancelled; no changes were made.',
+      highPriorityFailed: 'Failed to update the high-priority startup service. Please try again.',
+      highPriorityNeedsRepair:
+        'The launcher service version or app path has changed. Repair is recommended.',
+      highPriorityRepair: 'Repair',
       closeBehavior: 'Close Button Behavior',
       closeBehaviorDesc:
-        'Choose whether closing the window hides it to tray or destroys it for lower background memory usage',
-      closeBehaviorHide: 'Hide to Tray',
+        'Choose whether closing the window hides it to the system tray or destroys it for lower background memory usage',
+      closeBehaviorNotificationAreaDesc:
+        'Choose whether closing the window hides it to the notification area or destroys it for lower background memory usage',
+      closeBehaviorMenuBarDesc:
+        'Choose whether closing the window hides it to the menu bar or destroys it for lower background memory usage',
+      closeBehaviorHide: 'Hide to System Tray',
+      closeBehaviorHideNotificationArea: 'Hide to Notification Area',
+      closeBehaviorHideMenuBar: 'Hide to Menu Bar',
       closeBehaviorLightweight: 'Lightweight Mode (Destroy Window)',
-      enabled: 'Startup with system enabled',
-      disabled: 'Startup with system disabled',
-      enableSuccess: 'Startup with system setting successful',
-      disableSuccess: 'Startup with system disabled',
+      enabled: 'Launch on sign-in enabled',
+      disabled: 'Launch on sign-in disabled',
+      enableSuccess: 'Launch on sign-in configured successfully',
+      disableSuccess: 'Launch on sign-in disabled',
     },
     kernel: {
       title: 'Kernel Management',

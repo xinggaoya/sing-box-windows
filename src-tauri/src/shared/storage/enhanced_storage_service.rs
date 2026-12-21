@@ -457,11 +457,18 @@ fn resolve_startup_preferences_path<R: tauri::Runtime>(
     resolve_app_data_dir(app_handle).join(STARTUP_PREFERENCES_FILE)
 }
 
+pub fn startup_preferences_path<R: tauri::Runtime>(
+    app_handle: &AppHandle<R>,
+) -> std::path::PathBuf {
+    resolve_startup_preferences_path(app_handle)
+}
+
 fn build_startup_preferences(config: &AppConfig) -> StartupPreferences {
     StartupPreferences {
         auto_start_app: config.auto_start_app,
         auto_hide_to_tray_on_autostart: config.auto_hide_to_tray_on_autostart,
         tray_close_behavior: config.tray_close_behavior.clone(),
+        tun_enabled: config.tun_enabled,
     }
 }
 

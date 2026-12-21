@@ -40,6 +40,8 @@ src/
 | 高级设置表单                | `views/setting/useAdvancedSettingsForm.ts` + `components/SettingsAdvancedTab.vue`                                     | sing-box 高级选项（DNS / 规则 / 实验性）；文案一律走 locale 语言包                        |
 | TUN 切换 / 提权             | `composables/useTunToggle.ts`                                                                                         | 统一状态机；平台提权经 `ensurePrivilege` 注入，首页与托盘共用 `ensureWindowsTunPrivilege` |
 | 窗口按钮模式                | `composables/useWindowChrome.ts` + `components/layout/AppHeader.vue`                                                  | macOS 用系统红绿灯（顶栏留白、不画自绘按钮）；其余平台自绘；拿不到则回退自绘              |
+| Windows 高优先级自启服务    | `services/launcher-service.ts` + `stores/app/AppStore.ts` + `views/setting/components/SettingsBasicTab.vue`           | 封装 `launcher_service_*` 三条命令；按 `supportsLauncherService` 显隐，与 Run 项互斥      |
+| 平台自适应驻留区域文案      | `composables/useTrayAreaText.ts`                                                                                      | Windows「通知区域」、macOS「菜单栏」、Linux「系统托盘」；静态字面量供 i18n 校验           |
 
 ## CONVENTIONS (FRONTEND ONLY)
 

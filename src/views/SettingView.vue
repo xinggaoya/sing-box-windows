@@ -26,12 +26,18 @@
             :show-startup="supportsTray"
             :auto-start="autoStart"
             :auto-hide-to-tray-on-autostart="autoHideToTrayOnAutostart"
+            :show-high-priority-autostart="supportsLauncherService"
+            :high-priority-autostart="highPriorityAutostart"
+            :high-priority-loading="highPriorityLoading"
+            :high-priority-needs-repair="highPriorityNeedsRepair"
             :tray-close-behavior="trayCloseBehavior"
             :language-options="languageOptions"
             :tray-close-behavior-options="trayCloseBehaviorOptions"
             :accent-presets="accentPresets"
             :on-auto-start-change="onAutoStartChange"
             :on-auto-hide-to-tray-on-autostart-change="onAutoHideToTrayOnAutostartChange"
+            :on-high-priority-autostart-change="onHighPriorityAutostartChange"
+            :on-high-priority-repair="onHighPriorityRepair"
             :on-tray-close-behavior-change="onTrayCloseBehaviorChange"
             :on-change-language="handleChangeLanguage"
             :on-theme-mode-change="onThemeModeChange"
@@ -179,6 +185,8 @@ import PortSettingsDialog from '@/components/common/PortSettingsDialog.vue'
 import { ACCENT_PRESETS, TUN_STACK_OPTIONS } from '@/views/setting/setting-options'
 import { useKernelDownload } from '@/views/setting/useKernelDownload'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
+import { formatCloseBehaviorHide } from '@/composables/useTrayAreaText'
+import { LAUNCHER_SERVICE_UAC_CANCELLED } from '@/services/launcher-service'
 import { useUpdateProgressListener } from '@/views/setting/useUpdateProgressListener'
 import SettingsBasicTab from '@/views/setting/components/SettingsBasicTab.vue'
 import SettingsKernelTab from '@/views/setting/components/SettingsKernelTab.vue'
@@ -193,7 +201,9 @@ const { t } = useI18n()
 
 // 平台能力开关：移动端隐藏「下载 / 导入内核」tab、开机自启与托盘行为、应用内更新
 const {
+  capabilities,
   supportsTray,
+  supportsLauncherService,
   supportsUpdateCheck,
   supportsKernelManagement,
   load: loadPlatformCapabilities,
@@ -213,6 +223,13 @@ const platformInfo = ref<{ os: string; arch: string; display_name: string } | nu
 
 const autoStart = ref(false)
 const autoHideToTrayOnAutostart = ref(true)
+const highPriorityLoading = ref(false)
+const highPriorityAutostart = computed(() => appStore.highPriorityAutostart)
+const highPriorityNeedsRepair = computed(() => {
+  const status = appStore.launcherServiceStatus
+  if (!status?.registered_for_current_user) return false
+  return !status.exe_path_matches || status.needs_upgrade
+})
 const trayCloseBehavior = ref<TrayCloseBehavior>('hide')
 const checkingUpdate = ref(false)
 const backupExporting = ref(false)
@@ -281,7 +298,7 @@ const updateChannelOptions = computed<{ label: string; value: UpdateChannel }[]>
   { label: t('setting.update.channelAutobuild'), value: 'autobuild' },
 ])
 const trayCloseBehaviorOptions = computed<{ label: string; value: TrayCloseBehavior }[]>(() => [
-  { label: t('setting.startup.closeBehaviorHide'), value: 'hide' },
+  { label: formatCloseBehaviorHide(t, capabilities.value.platform), value: 'hide' },
   { label: t('setting.startup.closeBehaviorLightweight'), value: 'lightweight' },
 ])
 
@@ -397,6 +414,27 @@ const onAutoHideToTrayOnAutostartChange = async (value: boolean) => {
     autoHideToTrayOnAutostart.value = previous
     message.error(t('common.saveFailed'))
   }
+}
+
+const onHighPriorityAutostartChange = async (value: boolean) => {
+  highPriorityLoading.value = true
+  try {
+    await appStore.setHighPriorityAutostart(value)
+    message.success(t('common.saveSuccess'))
+  } catch (error) {
+    if (String(error).includes(LAUNCHER_SERVICE_UAC_CANCELLED)) {
+      message.info(t('setting.startup.highPriorityUacCancelled'))
+    } else {
+      console.error('切换高优先级开机启动失败:', error)
+      message.error(t('setting.startup.highPriorityFailed'))
+    }
+  } finally {
+    highPriorityLoading.value = false
+  }
+}
+
+const onHighPriorityRepair = async () => {
+  await onHighPriorityAutostartChange(true)
 }
 const handleChangeLanguage = async (value: string) => {
   if (!isSupportedLocale(value)) {

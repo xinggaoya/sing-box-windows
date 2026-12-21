@@ -2,7 +2,7 @@
   <div class="blank-view">
     <div class="tray-indicator" v-show="showIndicator">
       <div class="tray-icon"></div>
-      <span class="tray-text">{{ t('common.minimizedToTray') }}</span>
+      <span class="tray-text">{{ minimizedToTrayText }}</span>
     </div>
   </div>
 </template>
@@ -11,13 +11,16 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores'
+import { useTrayAreaText } from '@/composables/useTrayAreaText'
 
 const { t } = useI18n()
+const { minimizedToTrayText, loadPlatformCapabilities } = useTrayAreaText(t)
 const showIndicator = ref(false)
 
 let indicatorTimer: number | null = null
 
 onMounted(() => {
+  void loadPlatformCapabilities()
   // 进入空白页时清理消息，避免提示在托盘模式下悬挂
   useAppStore().clearMessages()
 

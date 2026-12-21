@@ -24,6 +24,7 @@ const DESKTOP = {
   supports_tray: true,
   supports_window_controls: true,
   supports_kernel_management: true,
+  supports_launcher_service: true,
 }
 
 const MOBILE = {
@@ -37,6 +38,7 @@ const MOBILE = {
   supports_tray: false,
   supports_window_controls: false,
   supports_kernel_management: false,
+  supports_launcher_service: false,
 }
 
 describe('usePlatformCapabilities', () => {

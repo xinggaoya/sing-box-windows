@@ -21,7 +21,9 @@ export default {
     gotIt: '了解しました',
     running: '実行中',
     stopped: '停止中',
-    minimizedToTray: 'トレイに最小化しました',
+    minimizedToTray: 'システムトレイに最小化しました',
+    minimizedToNotificationArea: '通知領域に最小化しました',
+    minimizedToMenuBar: 'メニューバーに最小化しました',
   },
 
   // 导航菜单
@@ -670,27 +672,43 @@ export default {
 
     // 自启动设置
     autoStart: {
-      app: 'システム起動時に起動',
-      appDesc: 'システム起動時にアプリを自動的に実行',
-      error: 'システム起動時の自動起動の設定に失敗しました',
+      app: 'サインイン時に自動起動',
+      appDesc: 'デスクトップへのサインイン時にアプリを自動的に実行します',
+      error: 'サインイン時の自動起動の設定に失敗しました',
     },
 
     // 启动设置
     startup: {
       title: '起動設定',
       description: 'アプリ起動と自動実行オプションを設定',
-      autoHideToTrayOnAutostart: '自動起動時にトレイへ隠す',
+      autoHideToTrayOnAutostart: '自動起動時にシステムトレイへ隠す',
+      autoHideToNotificationAreaOnAutostart: '自動起動時に通知領域へ隠す',
+      autoHideToMenuBarOnAutostart: '自動起動時にメニューバーへ隠す',
       autoHideToTrayOnAutostartDesc:
-        'システムの自動起動でアプリが起動した時だけ有効です。無効にするとログイン時にメインウィンドウを表示します。',
+        'サインイン時の自動起動でアプリが起動した時だけ有効です。無効にするとサインイン時にメインウィンドウを表示します。',
+      highPriority: '高優先度起動（Windows サービス）',
+      highPriorityDesc:
+        'サインイン時にシステムサービスが即座に起動し、Windows の起動遅延を受けません。TUN が有効な場合は UAC プロンプトなしで管理者権限で起動します。有効化・無効化にはそれぞれ 1 回の管理者許可が必要です。',
+      highPriorityUacCancelled: '管理者許可がキャンセルされたため、設定は変更されませんでした。',
+      highPriorityFailed: '高優先度起動サービスの更新に失敗しました。もう一度お試しください。',
+      highPriorityNeedsRepair:
+        'ランチャーサービスのバージョンまたはアプリパスが変更されました。修復を推奨します。',
+      highPriorityRepair: '修復',
       closeBehavior: '閉じるボタンの動作',
       closeBehaviorDesc:
-        '閉じる時にトレイへ隠すか、ウィンドウを破棄してバックグラウンドのメモリ使用量を下げるかを選択します',
-      closeBehaviorHide: 'トレイに隠す',
+        '閉じる時にシステムトレイへ隠すか、ウィンドウを破棄してバックグラウンドのメモリ使用量を下げるかを選択します',
+      closeBehaviorNotificationAreaDesc:
+        '閉じる時に通知領域へ隠すか、ウィンドウを破棄してバックグラウンドのメモリ使用量を下げるかを選択します',
+      closeBehaviorMenuBarDesc:
+        '閉じる時にメニューバーへ隠すか、ウィンドウを破棄してバックグラウンドのメモリ使用量を下げるかを選択します',
+      closeBehaviorHide: 'システムトレイに隠す',
+      closeBehaviorHideNotificationArea: '通知領域に隠す',
+      closeBehaviorHideMenuBar: 'メニューバーに隠す',
       closeBehaviorLightweight: '軽量モード（ウィンドウ破棄）',
-      enabled: 'システム起動が有効',
-      disabled: 'システム起動が無効',
-      enableSuccess: 'システム起動設定が成功しました',
-      disableSuccess: 'システム起動が無効になりました',
+      enabled: 'サインイン時の自動起動が有効',
+      disabled: 'サインイン時の自動起動が無効',
+      enableSuccess: 'サインイン時の自動起動を設定しました',
+      disableSuccess: 'サインイン時の自動起動を無効にしました',
     },
 
     // 内核管理
