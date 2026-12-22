@@ -37,6 +37,8 @@
 | TUN-09 | P1 | 切换失败回滚只还原开关，不恢复运行态 | `useTunToggle.ts:145` | ✅ 已修 |
 | TUN-10 | P1 | 管理员重启失败后网络出口丢失 | `useTunToggle.ts:171` | ✅ 已修 |
 | TUN-11 | P2 | 提权被绑定到整个 GUI（需重启整个应用） | `system_service.rs` / `process/manager.rs:589` | ⏸️ **本次不做（保持现状）** |
+
+> **补充（2026-12-21）**：Windows 开机阶段已可通过「高优先级启动（Windows 服务）」（见 `docs/windows-launcher-service.md`）在 `tun_enabled=true` 时以管理员关联令牌免 UAC 拉起 GUI；运行中切换 TUN 仍走重启提权，`elevated_launch_available()` 保持 `false`。
 | TUN-12 | P2 | TUN inbound 存在两份并行渲染实现，字段不一致 | `config_render.rs:46` / `tun_profile.rs:156` | ✅ 已修（配置内容有变） |
 
 > **TUN-11 的处置**：按需求「**不再改变当前的方式（保持程序重启提权），仅作补充完善修复**」，

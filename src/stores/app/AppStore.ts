@@ -3,6 +3,8 @@ import { ref, computed } from 'vue'
 import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart'
 import type { MessageApi } from 'naive-ui/es/message'
 import { kernelService } from '@/services/kernel-service'
+import { launcherService, type LauncherServiceStatus } from '@/services/launcher-service'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useAppMessaging } from './composables/messaging'
 import { createAppPersistence } from './composables/persistence'
 import {
@@ -126,10 +128,41 @@ export const useAppStore = defineStore(
     } = createAppPersistence(fields)
 
     // 同步开机自启设置与系统状态
+    const launcherServiceStatus = ref<LauncherServiceStatus | null>(null)
+    const highPriorityAutostart = computed(() =>
+      Boolean(launcherServiceStatus.value?.registered_for_current_user),
+    )
+
+    const refreshLauncherServiceStatus = async (): Promise<LauncherServiceStatus | null> => {
+      const { supportsLauncherService, load } = usePlatformCapabilities()
+      await load()
+      if (!supportsLauncherService.value) {
+        launcherServiceStatus.value = null
+        return null
+      }
+      try {
+        const status = await launcherService.getStatus()
+        launcherServiceStatus.value = status
+        return status
+      } catch (error) {
+        console.warn('查询启动器服务状态失败:', error)
+        return launcherServiceStatus.value
+      }
+    }
+
     const syncAutoStartWithSystem = async () => {
       try {
+        const status = await refreshLauncherServiceStatus()
         // 检查系统实际的自启状态
         const systemEnabled = await isEnabled()
+
+        // 若已启用 Windows 高优先级启动器服务，与 HKCU Run 项严格互斥：绝不再 enable。
+        if (status?.supported && status.registered_for_current_user) {
+          if (systemEnabled) {
+            await disable()
+          }
+          return
+        }
 
         // 如果数据库中设置为启用，但系统未注册，则重新注册
         if (autoStartApp.value && !systemEnabled) {
@@ -142,6 +175,20 @@ export const useAppStore = defineStore(
       } catch (error) {
         console.error('同步开机自启状态失败:', error)
         // 不抛出错误，避免影响应用正常启动
+      }
+    }
+
+    const setHighPriorityAutostart = async (enabled: boolean) => {
+      if (enabled) {
+        await launcherService.enable()
+      } else {
+        await launcherService.disable()
+      }
+      await refreshLauncherServiceStatus()
+      try {
+        await isEnabled()
+      } catch {
+        // 忽略探测异常，后端已完成互斥切换
       }
     }
 
@@ -194,10 +241,14 @@ export const useAppStore = defineStore(
     // 切换系统开机自启
     const toggleAutoStart = async (enabled: boolean) => {
       try {
-        if (enabled) {
-          await enable()
-        } else {
-          await disable()
+        // 已注册 Windows 高优先级启动器服务时，不操作 HKCU Run 项，
+        // 只更新 autoStartApp，服务会通过 startup_preferences.json 决定是否拉起。
+        if (!highPriorityAutostart.value) {
+          if (enabled) {
+            await enable()
+          } else {
+            await disable()
+          }
         }
 
         // 更新并持久化系统自启动状态
@@ -465,6 +516,10 @@ export const useAppStore = defineStore(
       markDataRestored,
       waitForDataRestore,
       syncAutoStartWithSystem,
+      launcherServiceStatus,
+      highPriorityAutostart,
+      refreshLauncherServiceStatus,
+      setHighPriorityAutostart,
       loadFromBackend,
       saveToBackend,
       setActiveConfigPath,

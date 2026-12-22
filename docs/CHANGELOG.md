@@ -4,7 +4,12 @@
 
 ### ✨ 新功能
 
+- **Windows 高优先级登录自启动（启动器服务）**：参考知名壁纸应用的启动器架构，新增受保护的 `SingBoxWindowsLauncher` Windows 服务，在用户登录（`WTS_SESSION_LOGON`）时立即拉起 GUI，避开 `HKCU\...\Run` 启动延迟。开启 TUN 且当前账户为管理员时使用管理员关联令牌免 UAC 启动（标准用户账户自动降级为普通权限）；与 Run 项严格互斥。设置页「登录时自动启动」下新增子开关及状态修复入口，同时补齐同步启动崩溃日志（`startup-crash.log`）、拉起后 60s 存活观察与退避重试、基于服务 exe 存在性与版本号及 SHA-256 的状态修复判定、以及 NSIS 卸载 hook、独立后台线程 30s 宽限期失效注册清理与延迟目录清理兜底，详见 `docs/windows-launcher-service.md`。
 - **Linux 桌面端窗口恢复圆角**：`decorations: false` 的无边框窗口在 X11 与部分 Wayland 桌面环境下四角一直是直角。现在 Linux 构建期打开透明窗口（`tauri.linux.conf.json`），由页面 CSS 用 `clip-path` 裁出圆角并绘制 1px 外框，最大化 / 全屏时自动去掉圆角；Windows / macOS 行为不变。
+
+### 🎨 优化
+
+- **优化自启动与驻留图标区域的多语言术语准确性**：将 `zh-CN` / `en-US` / `ja-JP` / `ru-RU` 四语中的自启动文案统一为「登录时自动启动」（`Launch on Desktop Sign-in`）；驻留图标区域通过 `useTrayAreaText` 按当前操作系统自适应显示官方名称（Windows「通知区域 / Notification Area」、macOS「菜单栏 / Menu Bar」、Linux 与兜底「系统托盘 / System Tray」）。
 
 ## [v2.6.3] - 2026-12-16
 

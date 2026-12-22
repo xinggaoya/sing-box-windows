@@ -40,6 +40,9 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(app: &tauri::App<R>) -> Sta
     let launched_via_autostart = args
         .iter()
         .any(|arg| arg == "--autostart" || arg == "--hide");
+    if args.iter().any(|arg| arg == "--launched-by-service") {
+        tracing::info!("当前实例由 Windows 启动器服务拉起");
+    }
     let startup_preferences =
         crate::shared::storage::enhanced_storage_service::read_startup_preferences_sync(
             app.handle(),
@@ -67,6 +70,21 @@ fn resolve_startup_launch_context<R: tauri::Runtime>(_app: &tauri::App<R>) -> St
     }
 }
 
+/// 在 `main.rs` 里于 `run()` 之前分流 CLI 特殊模式（Windows 启动器服务 / helper）。
+///
+/// 返回 `Some(exit_code)` 时，进程必须直接退出，不能进入 Tauri 或单实例插件。
+pub fn run_special_mode_if_requested() -> Option<i32> {
+    #[cfg(desktop)]
+    {
+        crate::desktop::system::launcher_service::run_special_mode_if_requested()
+    }
+
+    #[cfg(not(desktop))]
+    {
+        None
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 记录主线程 id：重建主窗口必须在事件循环所在线程，
@@ -83,6 +101,31 @@ pub fn run() {
     // 日志目录，供后续定时清理使用
     let log_dir = log_util::current_log_dir();
     log_util::announce_log_dir();
+
+    // 桌面端安装同步崩溃钩子：tracing_appender 的异步 writer 在 panic/早退时来不及 flush。
+    #[cfg(desktop)]
+    {
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let payload = if let Some(s) = info.payload().downcast_ref::<&str>() {
+                (*s).to_string()
+            } else if let Some(s) = info.payload().downcast_ref::<String>() {
+                s.clone()
+            } else {
+                "<non-string panic payload>".to_string()
+            };
+            let location = info
+                .location()
+                .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                .unwrap_or_else(|| "<unknown>".to_string());
+            let backtrace = std::backtrace::Backtrace::force_capture();
+            log_util::append_crash_report(
+                "panic",
+                &format!("location={location}\npayload={payload}\nbacktrace:\n{backtrace}"),
+            );
+            prev_hook(info);
+        }));
+    }
 
     let builder = tauri::Builder::default();
     let builder = builder.plugin(tauri_plugin_os::init()); // 添加 OS 信息插件（两端共用）
@@ -235,6 +278,9 @@ pub fn run() {
                 }
 
                 tracing::info!("✅ 增强存储服务初始化成功");
+
+                #[cfg(desktop)]
+                crate::desktop::system::launcher_service::on_app_started(&app_handle).await;
 
                 // 移动端：从旧安卓应用迁移数据（同一个 applicationId，数据原地保留）。
                 // 必须在存储初始化之后——迁移要写数据库。
@@ -443,6 +489,12 @@ pub fn run() {
             crate::desktop::system::system_service::wait_for_network_ready,
             #[cfg(desktop)]
             crate::desktop::system::system_service::open_devtools,
+            #[cfg(desktop)]
+            crate::desktop::system::launcher_service::launcher_service_status,
+            #[cfg(desktop)]
+            crate::desktop::system::launcher_service::launcher_service_enable,
+            #[cfg(desktop)]
+            crate::desktop::system::launcher_service::launcher_service_disable,
             crate::shared::system::backup_service::backup_export_snapshot,
             crate::shared::system::backup_service::backup_import_snapshot,
             // System - Sudo service commands (Linux/macOS TUN 提权)
@@ -516,7 +568,11 @@ pub fn run() {
             crate::desktop::tray::commands::tray_request_app_exit,
         ])
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
+        .unwrap_or_else(|e| {
+            tracing::error!("error while building tauri application: {:?}", e);
+            log_util::append_crash_report("build-error", &format!("{e:?}"));
+            std::process::exit(2);
+        })
         .run(|_, event| {
             // 桌面端关闭主窗口后保留托盘与后台任务；移动端没有托盘，直接退出。
             #[cfg(desktop)]

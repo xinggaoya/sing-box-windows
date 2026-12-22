@@ -24,7 +24,7 @@ src-tauri/
 
 | Task           | Location          | Notes                               |
 | -------------- | ----------------- | ----------------------------------- |
-| 命令注册总入口 | `src/lib.rs`      | `invoke_handler`（88 个命令）暴露边界 |
+| 命令注册总入口 | `src/lib.rs`      | `invoke_handler`（桌面 92 个 / 移动端 57 个命令）暴露边界 |
 | 进程主入口     | `src/main.rs`     | 仅启动入口，逻辑薄                  |
 | 后端分层实现   | `src/shared/` + `src/desktop/` | shared = 两端共用；desktop = 桌面专属 |
 | gRPC API 客户端 | `crates/singbox-api/` | 替代 experimental.clash_api；桌面端经 `src/lib.rs` 的 `pub use singbox_api;` 保持旧路径兼容 |
@@ -33,8 +33,9 @@ src-tauri/
 | 配置生成 / 补丁 | `crates/singbox-core/src/config/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
 | 应用内更新     | `src/desktop/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
 | 平台差异实现   | `src/desktop/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
-| 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
+| 打包行为       | `tauri.conf.json` + `windows/hooks.nsh` | 窗口、bundle 与 NSIS 卸载钩子（非升级模式注销启动器服务） |
 | 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` + `tauri.linux.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Linux 建窗期打开透明窗口，页面 CSS 用 `clip-path` 画圆角；后端只探测不切换；`get_window_control_mode` 回读结果给前端 |
+| Windows 启动器服务 | `src/desktop/system/launcher_service/` | `launcher_service_status` / `launcher_service_enable` / `launcher_service_disable`；CLI 模式在 `main.rs` 分流，不进 `run()` |
 | 日志目录 / 写入器   | `src/shared/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
 ## CONVENTIONS

@@ -93,7 +93,7 @@
       <div v-if="props.autoStart" class="setting-row" style="padding-left: 24px">
         <div class="setting-info">
           <div class="setting-label">
-            {{ props.t('setting.startup.autoHideToTrayOnAutostart') }}
+            {{ autoHideOnAutostartText }}
           </div>
           <div class="setting-desc">
             {{ props.t('setting.startup.autoHideToTrayOnAutostartDesc') }}
@@ -105,10 +105,48 @@
         />
       </div>
 
+      <div
+        v-if="props.autoStart && props.showHighPriorityAutostart"
+        class="setting-row"
+        style="padding-left: 24px"
+      >
+        <div class="setting-info">
+          <div class="setting-label">
+            {{ props.t('setting.startup.highPriority') }}
+          </div>
+          <div class="setting-desc">
+            {{ props.t('setting.startup.highPriorityDesc') }}
+          </div>
+          <div
+            v-if="props.highPriorityAutostart && props.highPriorityNeedsRepair"
+            class="setting-desc"
+            style="color: var(--n-color-warning, #f0a020); margin-top: 4px"
+          >
+            {{ props.t('setting.startup.highPriorityNeedsRepair') }}
+            <n-button
+              text
+              type="warning"
+              size="tiny"
+              :loading="props.highPriorityLoading"
+              style="margin-left: 8px"
+              @click="props.onHighPriorityRepair"
+            >
+              {{ props.t('setting.startup.highPriorityRepair') }}
+            </n-button>
+          </div>
+        </div>
+        <n-switch
+          :value="props.highPriorityAutostart"
+          :loading="props.highPriorityLoading"
+          :disabled="props.highPriorityLoading"
+          @update:value="props.onHighPriorityAutostartChange"
+        />
+      </div>
+
       <div class="setting-row">
         <div class="setting-info">
           <div class="setting-label">{{ props.t('setting.startup.closeBehavior') }}</div>
-          <div class="setting-desc">{{ props.t('setting.startup.closeBehaviorDesc') }}</div>
+          <div class="setting-desc">{{ closeBehaviorDescText }}</div>
         </div>
         <n-select
           :value="props.trayCloseBehavior"
@@ -125,6 +163,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { SunnyOutline, MoonOutline, DesktopOutline } from '@vicons/ionicons5'
+import { useTrayAreaText } from '@/composables/useTrayAreaText'
 import type { Locale } from '@/stores/app/LocaleStore'
 import type { ThemeMode } from '@/stores/app/ThemeStore'
 import type { TrayCloseBehavior } from '@/stores/app/AppStore'
@@ -146,12 +185,18 @@ const props = defineProps<{
   showStartup?: boolean
   autoStart: boolean
   autoHideToTrayOnAutostart: boolean
+  showHighPriorityAutostart?: boolean
+  highPriorityAutostart?: boolean
+  highPriorityLoading?: boolean
+  highPriorityNeedsRepair?: boolean
   trayCloseBehavior: TrayCloseBehavior
   languageOptions: Option<Locale>[]
   trayCloseBehaviorOptions: Option<TrayCloseBehavior>[]
   accentPresets: string[]
   onAutoStartChange: (value: boolean) => void | Promise<void>
   onAutoHideToTrayOnAutostartChange: (value: boolean) => void | Promise<void>
+  onHighPriorityAutostartChange?: (value: boolean) => void | Promise<void>
+  onHighPriorityRepair?: () => void | Promise<void>
   onTrayCloseBehaviorChange: (value: TrayCloseBehavior) => void | Promise<void>
   onChangeLanguage: (value: string) => void | Promise<void>
   onThemeModeChange: (value: ThemeMode) => void | Promise<void>
@@ -159,6 +204,8 @@ const props = defineProps<{
   selectAccentPreset: (value: string) => void | Promise<void>
   onCompactModeChange: (value: boolean) => void | Promise<void>
 }>()
+
+const { autoHideOnAutostartText, closeBehaviorDescText } = useTrayAreaText(props.t)
 
 const themeModes = computed(() => [
   {

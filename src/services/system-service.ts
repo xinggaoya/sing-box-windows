@@ -31,6 +31,7 @@ export interface PlatformCapabilities {
   supports_tray: boolean
   supports_window_controls: boolean
   supports_kernel_management: boolean
+  supports_launcher_service: boolean
 }
 
 export interface PlatformDetailedInfo {

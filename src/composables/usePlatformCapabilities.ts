@@ -47,6 +47,8 @@ export interface PlatformCapabilities {
   supports_window_controls: boolean
   /** 是否支持下载 / 导入内核 */
   supports_kernel_management: boolean
+  /** 是否支持 Windows 高优先级开机启动器服务 */
+  supports_launcher_service: boolean
 }
 
 /**
@@ -77,6 +79,7 @@ const FALLBACK: PlatformCapabilities = {
   // 而误判成 native 会让桌面窗口既没有原生红绿灯也没有自绘按钮。
   supports_window_controls: true,
   supports_kernel_management: true,
+  supports_launcher_service: false,
 }
 
 /**
@@ -162,6 +165,7 @@ export function usePlatformCapabilities() {
     supportsTray: computed(() => capabilities.value.supports_tray),
     supportsWindowControls: computed(() => capabilities.value.supports_window_controls),
     supportsKernelManagement: computed(() => capabilities.value.supports_kernel_management),
+    supportsLauncherService: computed(() => capabilities.value.supports_launcher_service),
     load: loadPlatformCapabilities,
   }
 }

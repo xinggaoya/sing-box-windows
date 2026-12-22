@@ -250,6 +250,42 @@ fn perform_cleanup(log_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// 以同步 `std::fs` 追加写入启动崩溃报告（不依赖异步 tracing worker）。
+///
+/// 写入 `<日志目录>/startup-crash.log`；所有 IO 错误均被忽略。
+pub fn append_crash_report(kind: &str, message: &str) {
+    use std::io::Write;
+
+    let dir = current_log_dir().unwrap_or_else(|| {
+        std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+            .join("sing-box-windows")
+            .join("logs")
+    });
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("startup-crash.log");
+
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    else {
+        return;
+    };
+
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let args = std::env::args().collect::<Vec<_>>().join(" ");
+    let _ = writeln!(
+        file,
+        "=== [epoch={ts}][pid={pid}][kind={kind}] args={args} ===\n{message}\n"
+    );
+}
+
 #[cfg(test)]
 #[path = "log_util.tests.rs"]
 mod tests;
