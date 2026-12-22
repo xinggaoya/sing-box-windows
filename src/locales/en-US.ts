@@ -637,7 +637,7 @@ export default {
         'Only applies when the app is auto-launched at sign-in. Disable it to show the main window on sign-in.',
       highPriority: 'High-Priority Startup (Windows Service)',
       highPriorityDesc:
-        'Launched immediately at sign-in by a system service, bypassing Windows startup delay. When TUN is enabled, the app starts elevated without a UAC prompt. Enabling or disabling requires one administrator prompt.',
+        'Launched immediately at sign-in by a system service, bypassing Windows startup delay. When TUN is enabled and the current account is an administrator, the app starts elevated without a UAC prompt (standard user accounts still need to authorize manually). Enabling or disabling requires one administrator prompt.',
       highPriorityUacCancelled: 'Administrator authorization was cancelled; no changes were made.',
       highPriorityFailed: 'Failed to update the high-priority startup service. Please try again.',
       highPriorityNeedsRepair:

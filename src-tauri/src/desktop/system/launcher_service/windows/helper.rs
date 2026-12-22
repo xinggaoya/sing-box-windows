@@ -4,8 +4,9 @@ use super::super::model::{
     ARG_UNINSTALL, EXIT_BAD_ARGS, EXIT_COPY_FAILED, EXIT_OK, EXIT_OTHER, EXIT_REGISTRY_FAILED,
     EXIT_SCM_FAILED,
 };
-use super::{elevate, log, registry, scm, service_main, session_launch};
+use super::{elevate, log, registry, scm, session_launch};
 use std::fs;
+use std::io;
 use std::time::Duration;
 
 fn resolve_sid(raw: &str) -> Result<String, String> {
@@ -146,18 +147,34 @@ pub fn run_uninstall(raw_sid: &str, if_registered: bool) -> i32 {
             return EXIT_REGISTRY_FAILED;
         }
         if let Ok(dir) = scm::service_install_dir() {
-            if let Err(err) = fs::remove_dir_all(&dir) {
+            let mut last_err = None;
+            for attempt in 0..10 {
+                match fs::remove_dir_all(&dir) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(err) => {
+                        last_err = Some(err);
+                        if attempt < 9 {
+                            std::thread::sleep(Duration::from_millis(300));
+                        }
+                    }
+                }
+            }
+            if let Some(err) = last_err {
                 log::log_line(
                     "WARN",
                     &format!(
-                        "uninstall 立即删除目录 {:?} 失败，安排重启后删除: {}",
+                        "uninstall 立即删除目录 {:?} 失败，启动后台延迟清理: {}",
                         dir, err
                     ),
                 );
-                if let Ok(exe) = scm::service_exe_path() {
-                    service_main::schedule_delete_on_reboot(&exe);
-                }
-                service_main::schedule_delete_on_reboot(&dir);
+                super::spawn_delayed_dir_cleanup(&dir, 3);
             }
         }
     }

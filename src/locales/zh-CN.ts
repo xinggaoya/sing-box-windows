@@ -628,7 +628,7 @@ export default {
         '仅在登录时自动启动拉起应用时生效。关闭后，应用会在登录自动启动时直接显示主窗口。',
       highPriority: '高优先级启动（Windows 服务）',
       highPriorityDesc:
-        '登录时由系统服务立即启动，不受 Windows 登录启动项延迟影响；开启 TUN 时会以管理员身份启动，无需再次授权；开启或关闭各需要一次管理员授权。',
+        '登录时由系统服务立即启动，不受 Windows 登录启动项延迟影响；开启 TUN 且当前账户为管理员时，会以管理员身份启动而无需再次授权（标准用户账户仍需手动授权）；开启或关闭各需要一次管理员授权。',
       highPriorityUacCancelled: '已取消管理员授权，高优先级启动设置未更改。',
       highPriorityFailed: '操作高优先级启动服务失败，请稍后重试。',
       highPriorityNeedsRepair: '检测到启动器服务版本或程序路径已变化，建议修复。',

@@ -5,13 +5,11 @@ use super::super::model::{
 };
 use super::{log, registry, scm, session_launch};
 use std::collections::HashSet;
-use std::ffi::{OsStr, OsString};
-use std::os::windows::ffi::OsStrExt;
+use std::ffi::OsString;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
-use windows::core::PCWSTR;
-use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::SystemInformation::GetTickCount64;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
@@ -26,28 +24,9 @@ const EARLY_BOOT_RESCAN_MS: u64 = 180_000;
 
 enum ServiceEvent {
     Stop,
+    SelfUninstall,
     SessionLogon(u32),
     SessionLogoff(u32),
-}
-
-fn to_wide_null(value: &str) -> Vec<u16> {
-    OsStr::new(value)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
-}
-
-/// 安排文件或目录在下次重启时删除。
-pub fn schedule_delete_on_reboot(path: &Path) {
-    let wide = to_wide_null(&path.to_string_lossy());
-    // SAFETY: `wide` 为 NUL 结尾宽字符串；`lpNewFileName` 为 null 表示重启时删除。
-    unsafe {
-        let _ = MoveFileExW(
-            PCWSTR(wide.as_ptr()),
-            PCWSTR::null(),
-            MOVEFILE_DELAY_UNTIL_REBOOT,
-        );
-    }
 }
 
 /// 清理已卸载用户的失效注册。若清理后无任何注册用户，返回 `true` 表示应自卸载。
@@ -94,15 +73,26 @@ fn prune_stale_users_and_check_empty() -> bool {
 fn self_uninstall() {
     log::log_line("INFO", "无已注册用户，启动器服务执行自卸载");
     let _ = registry::delete_base_key();
-    if let Ok(exe) = scm::service_exe_path() {
-        schedule_delete_on_reboot(&exe);
-    }
-    if let Ok(dir) = scm::service_install_dir() {
-        schedule_delete_on_reboot(&dir);
-    }
     if let Err(err) = scm::delete_self_service() {
         log::log_line("WARN", &format!("自卸载 DeleteService 失败: {}", err));
     }
+    if let Ok(dir) = scm::service_install_dir() {
+        super::spawn_delayed_dir_cleanup(&dir, 5);
+    }
+}
+
+/// 在独立后台线程检查并清理失效用户注册，避免阻塞登录拉起路径。
+fn spawn_prune_check(tx: mpsc::Sender<ServiceEvent>, in_progress: Arc<AtomicBool>) {
+    if in_progress.swap(true, Ordering::SeqCst) {
+        return;
+    }
+
+    std::thread::spawn(move || {
+        if prune_stale_users_and_check_empty() {
+            let _ = tx.send(ServiceEvent::SelfUninstall);
+        }
+        in_progress.store(false, Ordering::SeqCst);
+    });
 }
 
 fn spawn_launch_if_needed(handled: Arc<Mutex<HashSet<u32>>>, session_id: u32) {
@@ -117,10 +107,6 @@ fn spawn_launch_if_needed(handled: Arc<Mutex<HashSet<u32>>>, session_id: u32) {
     }
 
     std::thread::spawn(move || {
-        if prune_stale_users_and_check_empty() {
-            self_uninstall();
-            return;
-        }
         let mut attempt = 0usize;
         loop {
             let outcome = session_launch::launch_for_session(session_id);
@@ -205,11 +191,8 @@ fn run_service() -> Result<(), String> {
     set_status(ServiceState::Running);
     log::log_line("INFO", "启动器服务已进入 Running 状态");
 
-    if prune_stale_users_and_check_empty() {
-        self_uninstall();
-        set_status(ServiceState::Stopped);
-        return Ok(());
-    }
+    let prune_in_progress = Arc::new(AtomicBool::new(false));
+    spawn_prune_check(tx.clone(), Arc::clone(&prune_in_progress));
 
     let handled_sessions: Arc<Mutex<HashSet<u32>>> = Arc::new(Mutex::new(HashSet::new()));
 
@@ -232,9 +215,16 @@ fn run_service() -> Result<(), String> {
                 log::log_line("INFO", "收到 Stop/Shutdown 控制事件，服务退出");
                 break;
             }
+            ServiceEvent::SelfUninstall => {
+                if !registry::has_any_user_entries() {
+                    self_uninstall();
+                    break;
+                }
+            }
             ServiceEvent::SessionLogon(session_id) => {
                 log::log_line("INFO", &format!("收到 SessionLogon session={}", session_id));
                 spawn_launch_if_needed(Arc::clone(&handled_sessions), session_id);
+                spawn_prune_check(tx.clone(), Arc::clone(&prune_in_progress));
             }
             ServiceEvent::SessionLogoff(session_id) => {
                 if let Ok(mut set) = handled_sessions.lock() {

@@ -161,6 +161,7 @@ fn compute_status_computes_registration_match_and_upgrade() {
         true,
         true,
         true,
+        true,
         Some(r"C:\App\sing-box-windows.exe"),
         Some(r"\\?\c:\app\sing-box-windows.exe"),
         Some("2.6.2"),
@@ -180,6 +181,7 @@ fn compute_status_computes_registration_match_and_upgrade() {
         true,
         true,
         false,
+        true,
         Some(r"C:\Old\app.exe"),
         Some(r"C:\New\app.exe"),
         Some("2.6.3"),
@@ -190,7 +192,22 @@ fn compute_status_computes_registration_match_and_upgrade() {
     assert!(!same_version_and_hash.exe_path_matches);
     assert!(!same_version_and_hash.needs_upgrade);
 
+    let missing_service_exe = compute_status(
+        true,
+        true,
+        false,
+        false,
+        Some(r"C:\App\app.exe"),
+        Some(r"C:\App\app.exe"),
+        Some("2.6.3"),
+        "2.6.3",
+        Some("deadbeef"),
+        Some("DEADBEEF"),
+    );
+    assert!(missing_service_exe.needs_upgrade);
+
     let same_version_diff_hash = compute_status(
+        true,
         true,
         true,
         true,
@@ -207,6 +224,7 @@ fn compute_status_computes_registration_match_and_upgrade() {
         true,
         true,
         true,
+        true,
         Some(r"C:\App\app.exe"),
         Some(r"C:\App\app.exe"),
         Some("2.6.3"),
@@ -218,6 +236,7 @@ fn compute_status_computes_registration_match_and_upgrade() {
 
     let unsupported = compute_status(
         false,
+        true,
         true,
         true,
         Some("a"),

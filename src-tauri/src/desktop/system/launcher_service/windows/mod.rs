@@ -44,12 +44,40 @@ pub fn file_sha256_hex(path: &std::path::Path) -> Option<String> {
     Some(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// 在独立隐藏进程中延迟删除目录（替代 `MoveFileExW(MOVEFILE_DELAY_UNTIL_REBOOT)`，
+/// 避免服务卸载后又立即重装时，重启把新拷贝的服务 exe 误删）。
+pub fn spawn_delayed_dir_cleanup(dir: &std::path::Path, delay_secs: u32) {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+
+    let cmd_arg = format!(
+        "\"ping -n {n} 127.0.0.1 >nul & rmdir /s /q \"{dir}\"\"",
+        n = delay_secs.saturating_add(1),
+        dir = dir.display()
+    );
+    if let Err(err) = Command::new("cmd.exe")
+        .args(["/d", "/s", "/c"])
+        .raw_arg(cmd_arg)
+        .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
+        .spawn()
+    {
+        log::log_line(
+            "WARN",
+            &format!("启动延迟目录清理进程失败 dir={:?}: {}", dir, err),
+        );
+    }
+}
+
 /// 查询当前用户的启动器服务状态（非提权可读）。
 pub fn query_status<R: tauri::Runtime>(
     _app: &tauri::AppHandle<R>,
 ) -> Result<LauncherServiceStatus, String> {
     let sid = session_launch::current_user_sid()?;
     let (service_installed, service_running) = scm::query_service_state();
+    let service_exe_exists = scm::service_exe_path().map(|p| p.exists()).unwrap_or(false);
     let installed_version = registry::read_installed_version();
     let installed_exe_sha256 = registry::read_installed_exe_sha256();
     let user_entry = registry::read_user_entry(&sid);
@@ -61,6 +89,7 @@ pub fn query_status<R: tauri::Runtime>(
         true,
         service_installed,
         service_running,
+        service_exe_exists,
         user_entry.as_ref().map(|e| e.exe_path.as_str()),
         current_exe.as_deref(),
         installed_version.as_deref(),

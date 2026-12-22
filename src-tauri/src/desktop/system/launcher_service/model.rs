@@ -255,6 +255,7 @@ pub fn compute_status(
     supported: bool,
     service_installed: bool,
     service_running: bool,
+    service_exe_exists: bool,
     registered_exe_path: Option<&str>,
     current_exe_path: Option<&str>,
     installed_version: Option<&str>,
@@ -288,7 +289,8 @@ pub fn compute_status(
         (Some(installed), Some(current)) => !installed.eq_ignore_ascii_case(current),
         _ => true,
     };
-    let needs_upgrade = service_installed && (version_differs || hash_differs);
+    let needs_upgrade =
+        service_installed && (!service_exe_exists || version_differs || hash_differs);
 
     LauncherServiceStatus {
         supported: true,
