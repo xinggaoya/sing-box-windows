@@ -137,6 +137,9 @@ export default {
         '关闭 TUN 模式需要以管理员权限重启应用（普通权限无法结束以管理员身份启动的内核进程），是否立即以管理员身份重启？',
       confirm: '以管理员身份重启',
     },
+    macosTunHelper: {
+      installing: '正在安装 macOS TUN 辅助服务（仅内核以管理员权限运行，应用本身保持普通权限）…',
+    },
     sudoPassword: {
       title: '需要系统密码',
       description:

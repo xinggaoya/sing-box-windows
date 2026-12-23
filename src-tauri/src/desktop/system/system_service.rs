@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::constants::messages;
 
 #[cfg(target_os = "windows")]
@@ -219,77 +220,25 @@ fn find_terminal_emulator() -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn restart_as_admin_macos(app_handle: tauri::AppHandle) -> Result<(), String> {
-    // 检查当前是否已经有管理员权限
-    if check_admin() {
-        return Ok(());
+fn restart_as_admin_macos(_app_handle: tauri::AppHandle) -> Result<(), String> {
+    // macOS 的 TUN 已改由独立 LaunchDaemon helper 托管内核，GUI 永远不需要 root 权限。
+    // 保留命令仅为兼容旧前端调用，明确拒绝而不是再次把整个应用以 root 重启。
+    Err("macOS 不需要以管理员身份重启应用：TUN 会按需安装系统辅助服务并仅提升内核权限".to_string())
+}
+
+/// 确保 macOS TUN 辅助服务已安装，并与其 root 内核副本保持一致。
+///
+/// 首次启用 TUN（或升级内核后）会弹出一次 macOS 管理员授权；不保存密码、不重启应用。
+/// 其他平台为无操作。
+#[tauri::command]
+pub async fn ensure_macos_tun_helper() -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::desktop::system::macos_tun_helper::ensure_installed().await
     }
-
-    // 获取当前可执行文件路径
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("{}: {}", messages::ERR_GET_EXE_PATH_FAILED, e))?;
-
-    // 确保文件存在
-    if !current_exe.exists() {
-        return Err(format!("找不到程序可执行文件: {}", current_exe.display()));
-    }
-
-    let exe_path = current_exe.to_string_lossy();
-    // 转义路径中的单引号，避免 AppleScript 语法错误
-    let escaped_path = exe_path.replace("'", "'\\''");
-
-    // 使用 osascript 通过 shell 以管理员权限运行应用
-    // 注意：使用 open -n 来启动新实例，--args --elevated 可用于传递标志
-    let apple_script = format!(
-        r#"do shell script "open -n -a '{}' --args --elevated" with administrator privileges"#,
-        escaped_path
-    );
-
-    tracing::info!("尝试使用 osascript 提权启动应用");
-
-    let result = std::process::Command::new("osascript")
-        .arg("-e")
-        .arg(&apple_script)
-        .spawn();
-
-    match result {
-        Ok(_) => {
-            // 延迟一下确保新进程启动
-            std::thread::sleep(std::time::Duration::from_millis(500));
-            // 启动成功，退出当前进程
-            app_handle.exit(0);
-            Ok(())
-        }
-        Err(e) => {
-            tracing::warn!("osascript 提权失败: {}，尝试备用方法", e);
-
-            // 备用方法：使用 Terminal 运行 sudo 命令
-            let terminal_script = format!(
-                r#"tell application "Terminal"
-                    activate
-                    do script "sudo '{}'"
-                end tell"#,
-                escaped_path
-            );
-
-            let result = std::process::Command::new("osascript")
-                .arg("-e")
-                .arg(&terminal_script)
-                .spawn();
-
-            match result {
-                Ok(_) => {
-                    app_handle.exit(0);
-                    Ok(())
-                }
-                Err(e2) => Err(format!(
-                    "{}: {} 然后尝试备用方法失败: {}",
-                    messages::ERR_RESTART_FAILED,
-                    e,
-                    e2
-                )),
-            }
-        }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(true)
     }
 }
 

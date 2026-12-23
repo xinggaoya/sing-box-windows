@@ -2,6 +2,8 @@
 
 pub mod background_tasks;
 pub mod elevation;
+#[cfg(target_os = "macos")]
+pub mod macos_tun_helper;
 pub mod sudo_service;
 pub mod system_service;
 pub mod window_chrome;

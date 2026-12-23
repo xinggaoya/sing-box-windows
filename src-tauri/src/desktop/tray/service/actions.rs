@@ -127,7 +127,15 @@ pub(super) async fn apply_tun_toggle_from_tray(
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(target_os = "macos")]
+    {
+        // macOS TUN 使用独立 LaunchDaemon helper；未安装时交给前端弹引导（不保存密码）。
+        if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
+            return queue_proxy_toggle_for_frontend(app, "tun", true);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     {
         let sudo_status =
             crate::desktop::system::sudo_service::sudo_password_status(app.clone()).await?;
@@ -177,7 +185,7 @@ pub(super) async fn apply_tun_toggle_from_tray(
             .unwrap_or("启用 TUN 后重启内核失败")
             .to_string();
 
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         if message.contains(crate::desktop::system::sudo_service::SUDO_PASSWORD_REQUIRED)
             || message.contains(crate::desktop::system::sudo_service::SUDO_PASSWORD_INVALID)
         {

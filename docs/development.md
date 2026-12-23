@@ -395,7 +395,7 @@ pnpm tauri dev      # 桌面应用与 vite dev server 一同启动
 
 ### 状态机与可复用逻辑
 
-- TUN 开关切换（含失败回滚、sudo 密码重试、平台提权）统一用 `composables/useTunToggle.ts`，
+- TUN 开关切换（含失败回滚、sudo 密码重试、平台提权）统一用 `composables/useTunToggle.ts`；macOS 提权走 `systemService.ensureMacosTunHelper()`（独立 LaunchDaemon helper，不保存密码、不重启 GUI），Linux 仍走 sudo 密码流程，
   不要在页面里另写一份
 - 可排序 / 可分组列表统一用 `composables/useSortableGroupedList.ts`
 - 内核错误归因（sudo 错误码识别、失败文案三级回退）统一用 `utils/kernel-errors.ts`

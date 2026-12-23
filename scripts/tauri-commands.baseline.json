@@ -31,6 +31,7 @@
     "download_kernel",
     "download_subscription",
     "download_update",
+    "ensure_macos_tun_helper",
     "get_api_token",
     "get_clash_mode_status",
     "get_current_config",

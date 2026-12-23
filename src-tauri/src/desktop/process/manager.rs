@@ -16,8 +16,55 @@ use tracing::{debug, error, info, warn};
 
 const STDERR_TAIL_LIMIT: usize = 200;
 
+/// 由本进程拉起的本地内核，或由 macOS 特权 helper 托管的 TUN 内核会话。
+enum ManagedProcess {
+    Local(Child),
+    #[cfg(target_os = "macos")]
+    MacosTun(crate::desktop::system::macos_tun_helper::HelperSession),
+}
+
+impl ManagedProcess {
+    fn pid(&self) -> u32 {
+        match self {
+            Self::Local(child) => child.id(),
+            #[cfg(target_os = "macos")]
+            Self::MacosTun(session) => session.pid(),
+        }
+    }
+
+    fn is_running(&mut self) -> bool {
+        match self {
+            Self::Local(child) => matches!(child.try_wait(), Ok(None)),
+            #[cfg(target_os = "macos")]
+            Self::MacosTun(session) => session.is_running(),
+        }
+    }
+
+    fn kill(&mut self) -> std::io::Result<()> {
+        match self {
+            Self::Local(child) => {
+                let result = child.kill();
+                if result.is_ok() {
+                    let _ = child.wait();
+                }
+                result
+            }
+            #[cfg(target_os = "macos")]
+            Self::MacosTun(session) => session.stop().map_err(std::io::Error::other),
+        }
+    }
+
+    fn stderr_tail(&self) -> Option<String> {
+        match self {
+            Self::Local(_) => None,
+            #[cfg(target_os = "macos")]
+            Self::MacosTun(session) => session.read_stderr_tail(),
+        }
+    }
+}
+
 pub struct ProcessManager {
-    process: Arc<RwLock<Option<Child>>>,
+    process: Arc<RwLock<Option<ManagedProcess>>>,
     stderr_tail: Arc<StdMutex<VecDeque<String>>>,
 }
 
@@ -212,6 +259,7 @@ impl ProcessManager {
         kernel_name: &str,
         tun_enabled: bool,
     ) {
+        // macOS TUN 会话由 helper 返回真实内核 PID，直接记录即可（不再有 sudo 包装进程）。
         #[cfg(target_os = "linux")]
         {
             if tun_enabled {
@@ -283,10 +331,10 @@ impl ProcessManager {
             return Ok(());
         }
 
-        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        #[cfg(not(target_os = "linux"))]
         let _ = app_handle;
 
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(target_os = "linux")]
         if let Some(app_handle) = app_handle {
             warn!(
                 "普通权限终止 PID {} 失败，尝试使用 sudo 继续清理 {}",
@@ -310,13 +358,31 @@ impl ProcessManager {
             }
         }
 
-        // TUN-07：进程终止不掉。在 Windows 上最常见的原因是该内核进程以更高权限
-        // （管理员）启动，而当前进程不是管理员 —— 这种情况必须**明确报出来**，
-        // 否则用户只会看到「内核停止失败」，不知道该以管理员身份重启应用。
+        // macOS：旧版本 root 内核（sudo 时代遗留）交给特权 helper 清理；helper 会话内的内核
+        // 正常路径由 HelperSession::stop 终止，不会走到这里。
+        #[cfg(target_os = "macos")]
+        {
+            warn!(
+                "普通权限终止 PID {} 失败，尝试通过 macOS TUN 辅助服务清理 {}",
+                pid, kernel_name
+            );
+            crate::desktop::system::macos_tun_helper::cleanup_legacy_kernels().await;
+            sleep(Duration::from_millis(250)).await;
+            if !self.is_managed_kernel_pid_active(pid, kernel_name).await {
+                info!("已通过 macOS TUN 辅助服务终止内核进程 PID: {}", pid);
+                return Ok(());
+            }
+        }
+
+        // TUN-07：进程终止不掉必须明确报出来，否则用户只会看到「内核停止失败」。
         warn!("PID {} 在终止后仍处于活跃状态", pid);
+        #[cfg(target_os = "macos")]
+        let hint = "请重新开启 TUN（重新安装辅助服务）或手动结束该进程后再试";
+        #[cfg(not(target_os = "macos"))]
+        let hint = "请以管理员身份重启应用后再试";
         Err(ProcessError::PermissionError(format!(
-            "内核进程 PID {} 仍在运行（可能以管理员权限启动，当前进程无权限结束它）；请以管理员身份重启应用后再试",
-            pid
+            "内核进程 PID {} 仍在运行（可能以管理员权限启动，当前进程无权限结束它）；{}",
+            pid, hint
         )))
     }
 
@@ -422,48 +488,26 @@ impl ProcessManager {
         }
 
         // 检查本实例中是否已经有进程在运行
-        {
+        let existing = {
             let mut process_guard = self.process.write().await;
-            if let Some(ref mut proc) = *process_guard {
-                // 尝试获取进程状态，如果可以获取则说明进程还在运行
-                match proc.try_wait() {
-                    Ok(None) => {
-                        // 进程在运行，需要先停止
-                        info!("内核已经在运行中，将重新启动");
-                        match proc.kill() {
-                            Ok(_) => {
-                                info!("已终止现有内核进程");
-                                match proc.wait() {
-                                    Ok(status) => info!("内核进程已终止，退出状态: {}", status),
-                                    Err(e) => warn!("等待内核进程终止失败: {}", e),
-                                }
-                                *process_guard = None;
-                                self.clear_managed_pid();
-                            }
-                            Err(e) => {
-                                warn!("终止现有内核进程失败: {}", e);
-                                // 尝试使用更强力的方式终止
-                                let pid = proc.id();
-                                if let Err(e) = kill_process_by_pid(pid) {
-                                    error!("强制终止进程失败: {}", e);
-                                }
-                                *process_guard = None;
-                                self.clear_managed_pid();
-                            }
-                        }
+            process_guard.take()
+        };
+        if let Some(mut proc) = existing {
+            if proc.is_running() {
+                info!("内核已经在运行中，将重新启动");
+                let pid = proc.pid();
+                if let Err(e) = proc.kill() {
+                    warn!("终止现有内核进程失败: {}", e);
+                    if let Err(e) = kill_process_by_pid(pid) {
+                        error!("强制终止进程失败: {}", e);
                     }
-                    Ok(Some(status)) => {
-                        info!("发现已退出的内核进程，退出状态: {}", status);
-                        *process_guard = None;
-                        self.clear_managed_pid();
-                    }
-                    Err(e) => {
-                        warn!("检查内核进程状态失败: {}", e);
-                        *process_guard = None;
-                        self.clear_managed_pid();
-                    }
+                } else {
+                    info!("已终止现有内核进程 (pid={})", pid);
                 }
+            } else {
+                info!("发现已退出的内核进程，清理进程句柄");
             }
+            self.clear_managed_pid();
         }
 
         // 获取内核路径和配置路径
@@ -492,12 +536,12 @@ impl ProcessManager {
                 .await
             {
                 Ok(child) => {
-                    let child_pid = child.id();
+                    let child_pid = child.pid();
                     KERNEL_STATE.update_readiness(|readiness| {
                         readiness.process_spawned = Some(true);
                         readiness.process_alive = true;
                     });
-                    // 保存进程句柄
+                    // 保存进程句柄（本地子进程或 macOS helper 会话租约）
                     {
                         let mut process_guard = self.process.write().await;
                         *process_guard = Some(child);
@@ -609,7 +653,7 @@ impl ProcessManager {
         kernel_work_dir: &std::path::Path,
         config_path: &std::path::Path,
         tun_enabled: bool,
-    ) -> Result<std::process::Child> {
+    ) -> Result<ManagedProcess> {
         let kernel_str = kernel_path
             .to_str()
             .ok_or_else(|| ProcessError::StartFailed("内核路径包含无效字符".to_string()))?;
@@ -633,7 +677,7 @@ impl ProcessManager {
                 .spawn()
                 .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
             self.attach_stderr_drain(&mut child)?;
-            Ok(child)
+            Ok(ManagedProcess::Local(child))
         }
 
         // Linux: TUN 模式使用 sudo + 系统密钥环提权（由前端首次收集系统密码）
@@ -648,7 +692,8 @@ impl ProcessManager {
                     config_str,
                 )
                 .await
-                .map_err(ProcessError::StartFailed);
+                .map_err(ProcessError::StartFailed)
+                .map(ManagedProcess::Local);
             } else {
                 let mut cmd = Command::new(kernel_path);
                 cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
@@ -658,33 +703,38 @@ impl ProcessManager {
                     .spawn()
                     .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
                 self.attach_stderr_drain(&mut child)?;
-                Ok(child)
+                Ok(ManagedProcess::Local(child))
             }
         }
 
-        // macOS: TUN 模式使用 sudo + 系统钥匙串提权（由前端首次收集系统密码）
+        // macOS: 普通模式本地启动；TUN 模式交给 root LaunchDaemon helper，
+        // GUI 保持普通用户，连接本身即会话租约（断开即停止内核）。
         #[cfg(target_os = "macos")]
         {
+            let _ = kernel_str;
             if tun_enabled {
-                info!("🔐 TUN 模式启用，使用 sudo 提升内核权限");
-                return crate::desktop::system::sudo_service::spawn_kernel_with_saved_password(
-                    app_handle,
-                    kernel_str,
-                    work_dir_str,
-                    config_str,
+                let _ = app_handle;
+                info!("🔐 macOS TUN 模式启用，通过特权辅助服务启动内核");
+                if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
+                    return Err(ProcessError::PermissionError(
+                        "MACOS_TUN_HELPER_NOT_READY: macOS TUN 辅助服务尚未安装或版本不匹配，请重新开启 TUN 完成一次管理员授权".to_string(),
+                    ));
+                }
+                let session = crate::desktop::system::macos_tun_helper::HelperSession::start(
+                    config_path,
+                    kernel_work_dir,
                 )
-                .await
-                .map_err(ProcessError::StartFailed);
+                .map_err(ProcessError::StartFailed)?;
+                Ok(ManagedProcess::MacosTun(session))
             } else {
                 let mut cmd = Command::new(kernel_path);
                 cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
                 cmd.stdout(Stdio::null()).stderr(Stdio::piped());
-
                 let mut child = cmd
                     .spawn()
                     .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
                 self.attach_stderr_drain(&mut child)?;
-                Ok(child)
+                Ok(ManagedProcess::Local(child))
             }
         }
 
@@ -700,11 +750,11 @@ impl ProcessManager {
                 .spawn()
                 .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
             self.attach_stderr_drain(&mut child)?;
-            Ok(child)
+            Ok(ManagedProcess::Local(child))
         }
     }
 
-    // 说明：旧版 Linux(pkexec)/macOS(osascript) 提权方案已替换为 sudo + 密钥环保存密码，
+    // 说明：Linux 仍使用 sudo 保存密码方案；macOS 已改为 LaunchDaemon helper + 会话租约。
     // 以满足“首次弹窗输入密码、后续自动提权”的产品需求。
     // 验证启动是否成功
     async fn verify_startup(&self) -> bool {
@@ -730,15 +780,19 @@ impl ProcessManager {
     async fn cleanup_failed_process(&self) -> Result<()> {
         let mut process_guard = self.process.write().await;
         if let Some(mut child) = process_guard.take() {
+            let pid = child.pid();
             if let Err(e) = child.kill() {
                 warn!("清理失败进程时出错: {}", e);
                 // 尝试强制终止
                 #[cfg(windows)]
                 {
-                    let pid = child.id();
                     if let Err(e) = kill_process_by_pid(pid) {
                         error!("强制终止进程失败: {}", e);
                     }
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = kill_process_by_pid(pid);
                 }
             }
         }
@@ -747,17 +801,29 @@ impl ProcessManager {
     }
 
     /// Read kernel process stderr for startup failure diagnostics.
-    /// The pipe is drained continuously after process spawn, so this returns the bounded tail.
+    /// 本地进程从持续排空的 stderr 环形缓冲读取；macOS helper 会话读取其固定 stderr 文件尾部。
     pub async fn read_stderr_output(&self) -> Option<String> {
-        let Ok(guard) = self.stderr_tail.lock() else {
-            return None;
+        let local = {
+            let Ok(guard) = self.stderr_tail.lock() else {
+                return None;
+            };
+            if guard.is_empty() {
+                None
+            } else {
+                Some(guard.iter().cloned().collect::<Vec<_>>().join("\n"))
+            }
         };
-
-        if guard.is_empty() {
-            return None;
+        if local.is_some() {
+            return local;
         }
-
-        Some(guard.iter().cloned().collect::<Vec<_>>().join("\n"))
+        #[cfg(target_os = "macos")]
+        {
+            let guard = self.process.read().await;
+            if let Some(proc) = guard.as_ref() {
+                return proc.stderr_tail();
+            }
+        }
+        None
     }
 
     // 仅清理本程序托管过的内核 PID，避免误杀用户自行运行的 sing-box 进程。
@@ -898,7 +964,35 @@ impl ProcessManager {
             Ok(())
         }
 
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "macos")]
+        {
+            if let Err(err) = plain_kill_result {
+                warn!("普通权限按名称终止内核失败: {}", err);
+            }
+            // 旧版 sudo 方案可能留下 root 内核；helper 只清理本应用内核路径 / 旧版用户目录内核。
+            // helper 尚未安装时给出专用错误码，前端会先完成一次管理员授权安装再重试。
+            if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
+                return Err(
+                    "MACOS_TUN_HELPER_NOT_READY: 清理旧版 TUN 内核前需要安装 macOS TUN 辅助服务"
+                        .to_string(),
+                );
+            }
+            crate::desktop::system::macos_tun_helper::cleanup_legacy_kernels().await;
+            sleep(Duration::from_millis(300)).await;
+            match crate::desktop::platform::is_process_running(kernel_name).await {
+                Ok(true) => Err(format!(
+                    "强制清理后仍检测到 {} 进程在运行，可能存在权限不足",
+                    kernel_name
+                )),
+                Ok(false) => Ok(()),
+                Err(e) => {
+                    warn!("强制清理后状态复核失败，继续后续流程: {}", e);
+                    Ok(())
+                }
+            }
+        }
+
+        #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
         {
             plain_kill_result?;
             sleep(Duration::from_millis(350)).await;
@@ -933,38 +1027,55 @@ impl ProcessManager {
         };
 
         if let Some(mut child) = child_opt.take() {
-            // Windows 优先使用强制终止，避免长时间等待
-            #[cfg(windows)]
-            {
-                let pid = child.id();
-                if let Err(e) = kill_process_by_pid(pid) {
-                    warn!("强制终止内核进程失败: {}", e);
-                } else {
-                    info!("已强制终止内核进程 (pid={})", pid);
-                }
-            }
-
-            // 其他平台或兜底再尝试优雅 kill
-            match child.kill() {
-                Ok(_) => {
-                    info!("{}", messages::INFO_PROCESS_STOPPED);
-                    if let Err(e) = child.wait() {
-                        warn!("等待内核进程终止失败: {}", e);
-                    }
-                }
-                Err(e) => {
-                    warn!("终止内核进程失败: {}", e);
+            match &mut child {
+                ManagedProcess::Local(local) => {
+                    // Windows 优先使用强制终止，避免长时间等待
                     #[cfg(windows)]
                     {
-                        let pid = child.id();
+                        let pid = local.id();
                         if let Err(e) = kill_process_by_pid(pid) {
-                            error!("强制终止进程失败: {}", e);
-                            return Err(ProcessError::StopFailed(format!(
-                                "强制终止进程失败: {}",
-                                e
-                            )));
+                            warn!("强制终止内核进程失败: {}", e);
+                        } else {
+                            info!("已强制终止内核进程 (pid={})", pid);
                         }
                     }
+
+                    // 其他平台或兜底再尝试优雅 kill
+                    match local.kill() {
+                        Ok(_) => {
+                            info!("{}", messages::INFO_PROCESS_STOPPED);
+                            if let Err(e) = local.wait() {
+                                warn!("等待内核进程终止失败: {}", e);
+                            }
+                        }
+                        Err(e) => {
+                            warn!("终止内核进程失败: {}", e);
+                            #[cfg(windows)]
+                            {
+                                let pid = local.id();
+                                if let Err(e) = kill_process_by_pid(pid) {
+                                    error!("强制终止进程失败: {}", e);
+                                    return Err(ProcessError::StopFailed(format!(
+                                        "强制终止进程失败: {}",
+                                        e
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                ManagedProcess::MacosTun(session) => {
+                    // 通过 socket 发 stop，helper 负责 SIGTERM→SIGKILL 并回收 root 内核；
+                    // 随后关闭连接即释放租约。
+                    if let Err(e) = session.stop() {
+                        warn!("通过 macOS TUN 辅助服务停止内核失败: {}", e);
+                        return Err(ProcessError::StopFailed(format!(
+                            "停止 TUN 内核失败: {}",
+                            e
+                        )));
+                    }
+                    info!("{}", messages::INFO_PROCESS_STOPPED);
                 }
             }
             self.clear_managed_pid();
@@ -1074,29 +1185,22 @@ impl ProcessManager {
         };
 
         if has_process_handle {
-            let mut wrapper_exited = false;
-
-            {
+            let wrapper_exited = {
                 let mut process_guard = self.process.write().await;
-                if let Some(ref mut proc) = *process_guard {
-                    match proc.try_wait() {
-                        Ok(None) => return true,
-                        Ok(Some(status)) => {
-                            info!("托管启动子进程已退出，状态: {}", status);
-                            *process_guard = None;
-                            wrapper_exited = true;
-                        }
-                        Err(err) => {
-                            warn!("检查托管启动子进程状态失败: {}", err);
-                            *process_guard = None;
-                            wrapper_exited = true;
-                        }
+                if let Some(proc) = process_guard.as_mut() {
+                    if proc.is_running() {
+                        return true;
                     }
+                    info!("托管内核进程/会话已退出");
+                    *process_guard = None;
+                    true
+                } else {
+                    false
                 }
-            }
+            };
 
             if wrapper_exited && self.has_active_managed_kernel_pid().await {
-                info!("托管启动子进程已退出，但记录的内核 PID 仍在运行");
+                info!("托管会话已退出，但记录的内核 PID 仍在运行");
                 return true;
             }
         }

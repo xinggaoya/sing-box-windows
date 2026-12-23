@@ -8,6 +8,20 @@
 
 ---
 
+## macOS 适配（2026-12-22）
+
+> 本文其余章节聚焦 Windows；macOS 此前直接复用了 Linux 的 `sudo + 保存密码` 方案，实际会出现 GUI 被以 root 重启、root 内核无法被普通权限停止、缓存/日志归 root 所有、应用无法正常退出等问题。
+
+macOS 现改为独立的 root LaunchDaemon helper（`crates/singbox-macos-helper` + `src-tauri/src/desktop/system/macos_tun_helper.rs`）：
+
+- GUI 始终普通权限，仅内核由 helper 以 root 运行；不再保存系统密码、不再以管理员身份重启整个应用。
+- helper 安装与更新只在首次开启 TUN（或内核变化）时通过一次 `osascript` 管理员授权完成，写入 `/Library/PrivilegedHelperTools/cn.moncn.singbox/` 与 `/Library/LaunchDaemons/cn.moncn.singbox.tun-helper.plist`。
+- 会话租约绑定 Unix socket 连接：GUI 停止/退出/崩溃断开连接，helper 自动 `SIGTERM → SIGKILL` 回收内核，消除 root 内核残留。
+- 启动前清洗配置的 `log.output` / `cache_file.path` 到用户工作目录，并设置 `SUDO_UID`/`SUDO_GID` 让 sing-box 把新建文件归属回用户；helper 启动时清理旧版 sudo 方案遗留的 root sing-box。
+- 参考实现：Clash Verge Rev（launchd service + IPC）、Proxy Bridge（LaunchDaemon + 0600 socket + 连接租约 + peer 校验）、v2rayR（固定 helper + 租约管道）。
+
+---
+
 ## 0. 一句话结论
 
 用户感知到的「TUN 必须重启并以管理员身份运行」实际上由**三类不同性质的原因**叠加而成：

@@ -74,6 +74,13 @@ export async function main(rawArgs = process.argv.slice(2)) {
     args = insertBeforeSeparator(args, ['--config', generatedConfigPath])
   }
 
+  if (target?.platform === 'macos' && (command === 'dev' || command === 'build')) {
+    const helperExitCode = await buildMacosHelper(args, target)
+    if (helperExitCode !== 0) {
+      return helperExitCode
+    }
+  }
+
   if (shouldFetch && target) {
     const fetchMode = String(process.env.SING_BOX_KERNEL_FETCH_MODE ?? 'skip').toLowerCase()
     const fetchArgs = [
@@ -99,6 +106,45 @@ export async function main(rawArgs = process.argv.slice(2)) {
   return runCommand(tauriCommand.command, tauriCommand.args, {
     shell: tauriCommand.shell
   })
+}
+
+/**
+ * 构建并放置 macOS TUN 特权 helper。
+ *
+ * - 放在 Cargo 产物目录：开发模式与主程序同目录，应用用 current_exe().with_file_name(...) 即可找到；
+ * - 同时复制到 src-tauri/binaries/singbox-tun-helper-<target-triple> 供 Tauri externalBin 打进 .app。
+ */
+export async function buildMacosHelper(args, target) {
+  const explicitTarget = getOptionValue(args, '--target', '-t')
+  const command = args[0] ?? ''
+  const profile = command === 'build' ? 'release' : 'debug'
+  const cargoArgs = ['build', '-p', 'singbox-macos-helper', '--bin', 'singbox-tun-helper']
+  if (profile === 'release') {
+    cargoArgs.push('--release')
+  }
+  if (explicitTarget) {
+    cargoArgs.push('--target', explicitTarget)
+  }
+  const exitCode = await runCommand('cargo', cargoArgs)
+  if (exitCode !== 0) {
+    return exitCode
+  }
+  const targetRoot = process.env.CARGO_TARGET_DIR
+    ? path.resolve(process.env.CARGO_TARGET_DIR)
+    : path.resolve('src-tauri', 'target')
+  const builtPath = explicitTarget
+    ? path.join(targetRoot, explicitTarget, profile, 'singbox-tun-helper')
+    : path.join(targetRoot, profile, 'singbox-tun-helper')
+  if (!fs.existsSync(builtPath)) {
+    console.error(`macOS TUN helper build output not found: ${builtPath}`)
+    return 1
+  }
+  const binDir = path.resolve('src-tauri', 'binaries')
+  fs.mkdirSync(binDir, { recursive: true })
+  const sidecarPath = path.join(binDir, `singbox-tun-helper-${target.tauriTarget}`)
+  fs.copyFileSync(builtPath, sidecarPath)
+  fs.chmodSync(sidecarPath, 0o755)
+  return 0
 }
 
 export function requireTarget(platform, arch) {

@@ -36,6 +36,7 @@ auto-imports.d.ts
 components.d.ts
 
 target
+src-tauri/binaries/
 .worktrees/
 
 # 品牌资产生成脚本（Python）的字节码缓存

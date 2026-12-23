@@ -240,8 +240,7 @@ const {
 } = useKernelStatus(kernelStore)
 // 运行环境探测（平台 / 管理员权限）与节点模式（Clash mode）逻辑已抽到 composables：
 // 前者决定 TUN 可用性，后者决定 sing-box 内部路由策略，与代理开关是三件不同的事。
-const { isAdmin, isWindowsPlatform, isUnixPlatform, detectPlatform, checkAdmin } =
-  useHomeEnvironment()
+const { platform, isAdmin, isWindowsPlatform, detectPlatform, checkAdmin } = useHomeEnvironment()
 
 // 平台能力开关：移动端没有系统代理 / TUN（VPN 接管全部流量），
 // 主操作也从「重启内核」变成「连接 / 断开 VPN」。
@@ -277,7 +276,7 @@ const { pending: tunTogglePending, applyTunSwitch } = useTunToggle({
     applyFailed: () => t('notification.proxyModeChangeFailed'),
     restartFailed: () => t('home.restartFailed'),
   },
-  // Unix 下内核启动前需要 sudo 密码；缺失时先索要再继续
+  // 平台提权前置：Windows 管理员重启 / macOS 安装一次性特权辅助服务 / Linux sudo 密码
   ensurePrivilege: async (target) => {
     // Windows：开启与关闭**都需要**管理员权限。
     // 关闭同样要结束一个高权限内核进程，普通权限杀不掉（TUN-08），
@@ -287,7 +286,20 @@ const { pending: tunTogglePending, applyTunSwitch } = useTunToggle({
       // 因此这里不传 onFailure（避免双重报错）。
       return ensureWindowsTunPrivilege(target, { confirm: confirmTunSwitch })
     }
-    if (!target || !isUnixPlatform.value) return 'proceed'
+    // macOS：TUN 内核由独立 LaunchDaemon helper 托管，GUI 不提权、不保存密码。
+    // 首次开启（或内核升级后）只弹一次系统管理员授权；关闭 TUN 不需要安装 helper。
+    if (platform.value === 'macos') {
+      if (!target) return 'proceed'
+      try {
+        await systemService.ensureMacosTunHelper()
+        return 'proceed'
+      } catch (error) {
+        const details = extractKernelErrorMessage(error)
+        message.error(details || t('notification.proxyModeChangeFailed'))
+        return 'escalated'
+      }
+    }
+    if (!target || platform.value !== 'linux') return 'proceed'
 
     const status = await sudoService.getStatus()
     if (!status.supported) {

@@ -75,6 +75,13 @@ export const systemService = {
     return invokeWithAppContext<void>('restart_as_admin', undefined, { skipDataRestore: true })
   },
 
+  /** macOS：确保 TUN 特权辅助服务已安装且内核副本一致（首次会弹出一次系统授权） */
+  ensureMacosTunHelper() {
+    return invokeWithAppContext<boolean>('ensure_macos_tun_helper', undefined, {
+      skipDataRestore: true,
+    })
+  },
+
   getSystemUptime() {
     return invokeWithAppContext<number>('get_system_uptime', undefined, { skipDataRestore: true })
   },

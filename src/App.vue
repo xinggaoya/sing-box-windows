@@ -79,6 +79,8 @@ const themeOverrides = computed(() => themeStore.themeOverrides)
 
 const cleanupFunctions: (() => void)[] = []
 let sudoPromptRunning = false
+let macosHelperPromptRunning = false
+let macosHelperAutoInstallAttempted = false
 let eventServiceDestroyed = false
 const FAILURE_DEDUP_WINDOW_MS = 10_000
 const recentKernelFailureMap = new Map<string, number>()
@@ -227,17 +229,44 @@ onMounted(async () => {
         kernelStore.handleKernelFailureEvent(payload)
         notifyKernelFailure(failure)
 
-        if (sudoPromptRunning) return
-        const code = parseSudoCode(payload)
-        if (!code) return
+        if (sudoPromptRunning || macosHelperPromptRunning) return
+        const platform = await systemService.getPlatformInfo().catch(() => 'unknown')
+
+        // macOS：持久化的 TUN 配置在内核升级 / 重装后启动时若 helper 未就绪（或旧版
+        // root 内核残留需要 helper 清理），自动弹出一次管理员授权完成安装并重启内核。
+        if (platform === 'macos') {
+          const detail = `${failure.details} ${failure.userMessage}`
+          if (
+            macosHelperAutoInstallAttempted ||
+            (!detail.includes('MACOS_TUN_HELPER_NOT_READY') &&
+              !detail.includes('macOS TUN 辅助服务'))
+          ) {
+            return
+          }
+          macosHelperAutoInstallAttempted = true
+          try {
+            macosHelperPromptRunning = true
+            appStore.showWarningMessage?.(t('home.macosTunHelper.installing'))
+            await systemService.ensureMacosTunHelper()
+            await kernelService.autoManageKernel({ forceRestart: true })
+          } catch (error) {
+            const details = extractKernelErrorMessage(error)
+            appStore.showErrorMessage?.(details || t('notification.proxyModeChangeFailed'))
+          } finally {
+            macosHelperPromptRunning = false
+          }
+          return
+        }
 
         // 仅在 TUN 开启时处理（避免手动模式下误触发）
         if (!appStore.tunEnabled) return
 
+        const code = parseSudoCode(payload)
+        if (!code) return
+
         try {
           sudoPromptRunning = true
-          const platform = await systemService.getPlatformInfo().catch(() => 'unknown')
-          if (platform !== 'linux' && platform !== 'macos') return
+          if (platform !== 'linux') return
 
           // 提示原因：密码缺失/失效
           appStore.showWarningMessage?.(

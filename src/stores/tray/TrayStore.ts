@@ -214,7 +214,21 @@ export const useTrayStore = defineStore('tray', () => {
         })
       }
 
-      if (platform === 'linux' || platform === 'macos') {
+      if (platform === 'macos') {
+        if (!target) return 'proceed'
+        try {
+          await systemService.ensureMacosTunHelper()
+          return 'proceed'
+        } catch (error) {
+          const details = error instanceof Error ? error.message : String(error ?? '')
+          appStore.showErrorMessage?.(
+            details || i18n.global.t('notification.proxyModeChangeFailed'),
+          )
+          return 'escalated'
+        }
+      }
+
+      if (platform === 'linux') {
         const status = await sudoService.getStatus()
         if (!status.supported) {
           appStore.showErrorMessage?.(i18n.global.t('home.sudoPassword.unsupported'))
