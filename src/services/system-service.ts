@@ -75,9 +75,23 @@ export const systemService = {
     return invokeWithAppContext<void>('restart_as_admin', undefined, { skipDataRestore: true })
   },
 
-  /** macOS：确保 TUN 特权辅助服务已安装且内核副本一致（首次会弹出一次系统授权） */
-  ensureMacosTunHelper() {
-    return invokeWithAppContext<boolean>('ensure_macos_tun_helper', undefined, {
+  /** 确保 TUN 特权辅助服务已安装且内核副本一致（macOS/Linux/Windows 统一，首次弹一次系统授权） */
+  ensureTunService() {
+    return invokeWithAppContext<boolean>('ensure_tun_service', undefined, {
+      skipDataRestore: true,
+    })
+  },
+
+  /** 应用升级后：服务已安装但版本/内核过期时自动更新一次 */
+  maybeUpdateTunService() {
+    return invokeWithAppContext<boolean>('maybe_update_tun_service', undefined, {
+      skipDataRestore: true,
+    })
+  },
+
+  /** 卸载 TUN 辅助服务及安装目录 */
+  uninstallTunService() {
+    return invokeWithAppContext<void>('uninstall_tun_service', undefined, {
       skipDataRestore: true,
     })
   },

@@ -120,32 +120,9 @@ pub(super) async fn apply_tun_toggle_from_tray(
         return refresh_runtime_state_from_backend(app, false).await;
     }
 
-    #[cfg(target_os = "windows")]
-    {
-        if !crate::desktop::system::system_service::check_admin() {
-            return queue_proxy_toggle_for_frontend(app, "tun", true);
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        // macOS TUN 使用独立 LaunchDaemon helper；未安装时交给前端弹引导（不保存密码）。
-        if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
-            return queue_proxy_toggle_for_frontend(app, "tun", true);
-        }
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let sudo_status =
-            crate::desktop::system::sudo_service::sudo_password_status(app.clone()).await?;
-        if !sudo_status.supported {
-            return Err("当前平台暂不支持该操作".to_string());
-        }
-
-        if !sudo_status.has_saved {
-            return queue_proxy_toggle_for_frontend(app, "tun", true);
-        }
+    // 三端统一：TUN 通过特权辅助服务运行；未安装/未就绪时交给前端弹一次授权安装引导。
+    if !crate::desktop::system::tun_service::helper_ready_for_current_kernel() {
+        return queue_proxy_toggle_for_frontend(app, "tun", true);
     }
 
     let apply_result = apply_proxy_settings(app.clone(), None, Some(true)).await?;
@@ -185,10 +162,7 @@ pub(super) async fn apply_tun_toggle_from_tray(
             .unwrap_or("启用 TUN 后重启内核失败")
             .to_string();
 
-        #[cfg(target_os = "linux")]
-        if message.contains(crate::desktop::system::sudo_service::SUDO_PASSWORD_REQUIRED)
-            || message.contains(crate::desktop::system::sudo_service::SUDO_PASSWORD_INVALID)
-        {
+        if message.contains(crate::desktop::system::tun_service::NOT_READY_MARKER) {
             return queue_proxy_toggle_for_frontend(app, "tun", true);
         }
 

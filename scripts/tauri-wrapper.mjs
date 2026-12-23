@@ -74,8 +74,8 @@ export async function main(rawArgs = process.argv.slice(2)) {
     args = insertBeforeSeparator(args, ['--config', generatedConfigPath])
   }
 
-  if (target?.platform === 'macos' && (command === 'dev' || command === 'build')) {
-    const helperExitCode = await buildMacosHelper(args, target)
+  if (target && (command === 'dev' || command === 'build')) {
+    const helperExitCode = await buildTunHelper(args, target)
     if (helperExitCode !== 0) {
       return helperExitCode
     }
@@ -109,16 +109,16 @@ export async function main(rawArgs = process.argv.slice(2)) {
 }
 
 /**
- * 构建并放置 macOS TUN 特权 helper。
+ * 构建并放置跨平台 TUN 辅助服务（macOS LaunchDaemon / Linux systemd / Windows Service）。
  *
  * - 放在 Cargo 产物目录：开发模式与主程序同目录，应用用 current_exe().with_file_name(...) 即可找到；
- * - 同时复制到 src-tauri/binaries/singbox-tun-helper-<target-triple> 供 Tauri externalBin 打进 .app。
+ * - 同时复制到 src-tauri/binaries/singbox-tun-helper-<target-triple>[.exe] 供 Tauri externalBin 打包。
  */
-export async function buildMacosHelper(args, target) {
+export async function buildTunHelper(args, target) {
   const explicitTarget = getOptionValue(args, '--target', '-t')
   const command = args[0] ?? ''
   const profile = command === 'build' ? 'release' : 'debug'
-  const cargoArgs = ['build', '-p', 'singbox-macos-helper', '--bin', 'singbox-tun-helper']
+  const cargoArgs = ['build', '-p', 'singbox-tun-helper', '--bin', 'singbox-tun-helper']
   if (profile === 'release') {
     cargoArgs.push('--release')
   }
@@ -132,16 +132,20 @@ export async function buildMacosHelper(args, target) {
   const targetRoot = process.env.CARGO_TARGET_DIR
     ? path.resolve(process.env.CARGO_TARGET_DIR)
     : path.resolve('src-tauri', 'target')
+  const exeSuffix = target.platform === 'windows' ? '.exe' : ''
   const builtPath = explicitTarget
-    ? path.join(targetRoot, explicitTarget, profile, 'singbox-tun-helper')
-    : path.join(targetRoot, profile, 'singbox-tun-helper')
+    ? path.join(targetRoot, explicitTarget, profile, `singbox-tun-helper${exeSuffix}`)
+    : path.join(targetRoot, profile, `singbox-tun-helper${exeSuffix}`)
   if (!fs.existsSync(builtPath)) {
-    console.error(`macOS TUN helper build output not found: ${builtPath}`)
+    console.error(`TUN helper build output not found: ${builtPath}`)
     return 1
   }
   const binDir = path.resolve('src-tauri', 'binaries')
   fs.mkdirSync(binDir, { recursive: true })
-  const sidecarPath = path.join(binDir, `singbox-tun-helper-${target.tauriTarget}`)
+  const sidecarPath = path.join(
+    binDir,
+    `singbox-tun-helper-${target.tauriTarget}${exeSuffix}`
+  )
   fs.copyFileSync(builtPath, sidecarPath)
   fs.chmodSync(sidecarPath, 0o755)
   return 0

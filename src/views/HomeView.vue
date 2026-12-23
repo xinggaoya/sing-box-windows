@@ -45,16 +45,6 @@
             </template>
             {{ primaryActionLabel }}
           </n-button>
-          <n-tooltip v-if="isWindowsPlatform && !isAdmin" trigger="hover">
-            <template #trigger>
-              <n-button secondary type="warning" @click="restartAsAdmin">
-                <template #icon>
-                  <n-icon><ShieldCheckmarkOutline /></n-icon>
-                </template>
-              </n-button>
-            </template>
-            {{ t('home.restartAsAdmin') }}
-          </n-tooltip>
         </div>
       </div>
     </section>
@@ -208,12 +198,7 @@ import KernelDiagnosisCard from '@/components/kernel/KernelDiagnosisCard.vue'
 import TrafficChart from '@/components/layout/TrafficChart.vue'
 import SectionCard from '@/components/common/SectionCard.vue'
 import { useKernelStatus } from '@/composables/useKernelStatus'
-import {
-  ensureWindowsTunPrivilege,
-  prepareTunAndRestartAsAdmin,
-  useTunToggle,
-} from '@/composables/useTunToggle'
-import { useSudoStore } from '@/stores'
+import { useTunToggle } from '@/composables/useTunToggle'
 import { formatBytes, formatSpeed } from '@/utils'
 import { extractKernelErrorMessage, resolveKernelFailureText } from '@/utils/kernel-errors'
 
@@ -223,14 +208,12 @@ defineOptions({
 
 const { t } = useI18n()
 const message = useMessage()
-const dialog = useDialog()
 
 const appStore = useAppStore()
 const kernelStore = useKernelStore()
 const trafficStore = useTrafficStore()
 const connectionStore = useConnectionStore()
 const proxyStore = useProxyStore()
-const sudoStore = useSudoStore()
 
 const {
   statusClass,
@@ -240,7 +223,7 @@ const {
 } = useKernelStatus(kernelStore)
 // 运行环境探测（平台 / 管理员权限）与节点模式（Clash mode）逻辑已抽到 composables：
 // 前者决定 TUN 可用性，后者决定 sing-box 内部路由策略，与代理开关是三件不同的事。
-const { platform, isAdmin, isWindowsPlatform, detectPlatform, checkAdmin } = useHomeEnvironment()
+const { platform, isWindowsPlatform, detectPlatform, checkAdmin } = useHomeEnvironment()
 
 // 平台能力开关：移动端没有系统代理 / TUN（VPN 接管全部流量），
 // 主操作也从「重启内核」变成「连接 / 断开 VPN」。
@@ -264,8 +247,6 @@ const primaryActionLabel = computed(() => {
 
 /** 系统代理开关进行中：与 TUN 切换互斥，避免两条状态机并发改入站 */
 const proxyModePending = ref(false)
-/** 「以管理员身份重启」确认弹窗流程进行中 */
-const tunConfirmPending = ref(false)
 const showPortModal = ref(false)
 
 // 平台无关的 TUN 切换状态机；平台提权与 sudo 密码交互通过回调注入。
@@ -276,50 +257,18 @@ const { pending: tunTogglePending, applyTunSwitch } = useTunToggle({
     applyFailed: () => t('notification.proxyModeChangeFailed'),
     restartFailed: () => t('home.restartFailed'),
   },
-  // 平台提权前置：Windows 管理员重启 / macOS 安装一次性特权辅助服务 / Linux sudo 密码
+  // 三端统一：首次开启 TUN（或服务/内核升级后）弹一次系统授权安装/更新辅助服务；
+  // GUI 始终保持普通权限，不保存密码，也不重启整个应用。
   ensurePrivilege: async (target) => {
-    // Windows：开启与关闭**都需要**管理员权限。
-    // 关闭同样要结束一个高权限内核进程，普通权限杀不掉（TUN-08），
-    // 因此关闭方向也走「确认 + 保存配置 + 管理员重启」。
-    if (isWindowsPlatform.value) {
-      // 确认弹窗与失败提示都在 confirmTunSwitch 内部处理，
-      // 因此这里不传 onFailure（避免双重报错）。
-      return ensureWindowsTunPrivilege(target, { confirm: confirmTunSwitch })
-    }
-    // macOS：TUN 内核由独立 LaunchDaemon helper 托管，GUI 不提权、不保存密码。
-    // 首次开启（或内核升级后）只弹一次系统管理员授权；关闭 TUN 不需要安装 helper。
-    if (platform.value === 'macos') {
-      if (!target) return 'proceed'
-      try {
-        await systemService.ensureMacosTunHelper()
-        return 'proceed'
-      } catch (error) {
-        const details = extractKernelErrorMessage(error)
-        message.error(details || t('notification.proxyModeChangeFailed'))
-        return 'escalated'
-      }
-    }
-    if (!target || platform.value !== 'linux') return 'proceed'
-
-    const status = await sudoService.getStatus()
-    if (!status.supported) {
-      message.error(t('home.sudoPassword.unsupported'))
-      // 不阻断：交给核心流程，最终会失败并回滚
+    if (!target) return 'proceed'
+    try {
+      await systemService.ensureTunService()
       return 'proceed'
+    } catch (error) {
+      const details = extractKernelErrorMessage(error)
+      message.error(details || t('notification.proxyModeChangeFailed'))
+      return 'escalated'
     }
-    if (!status.has_saved) {
-      const ok = await sudoStore.requestPassword()
-      if (!ok) {
-        message.error(t('home.sudoPassword.required'))
-      }
-    }
-    return 'proceed'
-  },
-  handleSudoFailure: async (code) => {
-    message.error(
-      code === 'invalid' ? t('home.sudoPassword.invalid') : t('home.sudoPassword.required'),
-    )
-    return sudoStore.requestPassword()
   },
 })
 
@@ -390,44 +339,6 @@ const toggleSystemProxy = async (value: boolean) => {
   }
 }
 
-const confirmTunSwitch = (target: boolean) => {
-  let dialogReactive: DialogReactive | null = null
-  let resolved = false
-
-  return new Promise<boolean>((resolve) => {
-    const finish = (result: boolean) => {
-      if (resolved) return
-      resolved = true
-      resolve(result)
-    }
-
-    const handlePositiveClick = async () => {
-      tunConfirmPending.value = true
-      if (dialogReactive) dialogReactive.loading = true
-
-      try {
-        const success = await prepareTunModeWithAdminRestart(target)
-        finish(success)
-        return success
-      } finally {
-        tunConfirmPending.value = false
-        if (dialogReactive) dialogReactive.loading = false
-      }
-    }
-
-    dialogReactive = dialog.warning({
-      title: t('home.tunConfirm.title'),
-      content: target ? t('home.tunConfirm.description') : t('home.tunConfirm.disableDescription'),
-      positiveText: t('home.tunConfirm.confirm'),
-      negativeText: t('common.cancel'),
-      maskClosable: false,
-      onPositiveClick: handlePositiveClick,
-      onNegativeClick: () => finish(false),
-      onClose: () => finish(false),
-    })
-  })
-}
-
 const toggleTunProxy = async (value: boolean) => {
   if (modeSwitchPending.value) return
 
@@ -438,14 +349,9 @@ const toggleTunProxy = async (value: boolean) => {
       break
     case 'failed':
       message.error(outcome.failure.text)
-      // TUN-05：权限不足时给出「以管理员身份重启」的入口 ——
-      // 内核因无权创建 TUN 设备而失败时，这是唯一能真正跑起来的办法。
-      if (outcome.failure.requiresElevation && isWindowsPlatform.value) {
-        await confirmTunSwitch(value)
-      }
       break
     default:
-      // 'skipped'（状态未变）/ 'escalated'（已转交管理员重启）无需提示
+      // 'skipped'（状态未变）/ 'escalated'（已转交授权/服务安装流程）无需额外提示
       break
   }
 }
@@ -483,27 +389,6 @@ const restartKernel = async () => {
   } catch {
     message.error(t('home.restartFailed'))
   }
-}
-
-const restartAsAdmin = async () => {
-  try {
-    await requestRestartAsAdmin()
-  } catch (error) {
-    const details = extractKernelErrorMessage(error)
-    message.error(details ? `${t('home.restartFailed')}：${details}` : t('home.restartFailed'))
-  }
-}
-
-const requestRestartAsAdmin = async () => {
-  await systemService.restartAsAdmin()
-}
-
-const prepareTunModeWithAdminRestart = async (target: boolean) => {
-  const success = await prepareTunAndRestartAsAdmin(target)
-  if (!success) {
-    message.error(t('notification.proxyModeChangeFailed'))
-  }
-  return success
 }
 
 onMounted(async () => {

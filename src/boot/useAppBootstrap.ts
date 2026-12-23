@@ -2,6 +2,7 @@ import { watch, type Ref } from 'vue'
 import { Window } from '@tauri-apps/api/window'
 import type { Router } from 'vue-router'
 import { subscriptionService } from '@/services/subscription-service'
+import { systemService } from '@/services/system-service'
 import { eventService } from '@/services/event-service'
 import { APP_EVENTS } from '@/constants/events'
 import type { UpdateAvailablePayload } from '@/types/events'
@@ -173,6 +174,11 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     // 子组件（MainLayout / HomeView）的 onMounted 早于这里的 App.onMounted，
     // 所以它们各自也会 await 一次；模块级单例保证只发一次请求。
     await loadPlatformCapabilities()
+
+    // 应用升级后：若 TUN 辅助服务已安装且版本/内核过期，自动更新一次服务（不阻塞启动）。
+    if (!isMobile.value) {
+      void systemService.maybeUpdateTunService().catch(() => undefined)
+    }
 
     await themeStore.initializeStore()
     await appStore.initializeStore()

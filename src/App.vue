@@ -229,57 +229,28 @@ onMounted(async () => {
         kernelStore.handleKernelFailureEvent(payload)
         notifyKernelFailure(failure)
 
-        if (sudoPromptRunning || macosHelperPromptRunning) return
-        const platform = await systemService.getPlatformInfo().catch(() => 'unknown')
+        if (macosHelperPromptRunning) return
 
-        // macOS：持久化的 TUN 配置在内核升级 / 重装后启动时若 helper 未就绪（或旧版
-        // root 内核残留需要 helper 清理），自动弹出一次管理员授权完成安装并重启内核。
-        if (platform === 'macos') {
-          const detail = `${failure.details} ${failure.userMessage}`
-          if (
-            macosHelperAutoInstallAttempted ||
-            (!detail.includes('MACOS_TUN_HELPER_NOT_READY') &&
-              !detail.includes('macOS TUN 辅助服务'))
-          ) {
-            return
-          }
-          macosHelperAutoInstallAttempted = true
-          try {
-            macosHelperPromptRunning = true
-            appStore.showWarningMessage?.(t('home.macosTunHelper.installing'))
-            await systemService.ensureMacosTunHelper()
-            await kernelService.autoManageKernel({ forceRestart: true })
-          } catch (error) {
-            const details = extractKernelErrorMessage(error)
-            appStore.showErrorMessage?.(details || t('notification.proxyModeChangeFailed'))
-          } finally {
-            macosHelperPromptRunning = false
-          }
+        // 三端统一：持久化的 TUN 配置在内核/服务升级后启动时若辅助服务未就绪
+        //（或旧版高权限内核残留需要服务清理），自动弹出一次管理员授权完成安装/更新并重启内核。
+        const detail = `${failure.details} ${failure.userMessage}`
+        if (
+          macosHelperAutoInstallAttempted ||
+          (!detail.includes('TUN_SERVICE_NOT_READY') && !detail.includes('TUN 辅助服务'))
+        ) {
           return
         }
-
-        // 仅在 TUN 开启时处理（避免手动模式下误触发）
-        if (!appStore.tunEnabled) return
-
-        const code = parseSudoCode(payload)
-        if (!code) return
-
+        macosHelperAutoInstallAttempted = true
         try {
-          sudoPromptRunning = true
-          if (platform !== 'linux') return
-
-          // 提示原因：密码缺失/失效
-          appStore.showWarningMessage?.(
-            code === 'invalid' ? t('home.sudoPassword.invalid') : t('home.sudoPassword.required'),
-          )
-
-          const ok = await sudoStore.requestPassword()
-          if (!ok) return
-
-          // 用户保存后，重新触发一次自动管理（尊重用户当前配置）
+          macosHelperPromptRunning = true
+          appStore.showWarningMessage?.(t('home.tunService.installing'))
+          await systemService.ensureTunService()
           await kernelService.autoManageKernel({ forceRestart: true })
+        } catch (error) {
+          const details = extractKernelErrorMessage(error)
+          appStore.showErrorMessage?.(details || t('notification.proxyModeChangeFailed'))
         } finally {
-          sudoPromptRunning = false
+          macosHelperPromptRunning = false
         }
       },
     )

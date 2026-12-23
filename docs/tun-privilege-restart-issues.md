@@ -12,7 +12,7 @@
 
 > 本文其余章节聚焦 Windows；macOS 此前直接复用了 Linux 的 `sudo + 保存密码` 方案，实际会出现 GUI 被以 root 重启、root 内核无法被普通权限停止、缓存/日志归 root 所有、应用无法正常退出等问题。
 
-macOS 现改为独立的 root LaunchDaemon helper（`crates/singbox-macos-helper` + `src-tauri/src/desktop/system/macos_tun_helper.rs`）：
+macOS 现改为独立的 root LaunchDaemon helper（`crates/singbox-tun-helper` + `src-tauri/src/desktop/system/tun_service.rs`）：
 
 - GUI 始终普通权限，仅内核由 helper 以 root 运行；不再保存系统密码、不再以管理员身份重启整个应用。
 - helper 安装与更新只在首次开启 TUN（或内核变化）时通过一次 `osascript` 管理员授权完成，写入 `/Library/PrivilegedHelperTools/cn.moncn.singbox/` 与 `/Library/LaunchDaemons/cn.moncn.singbox.tun-helper.plist`。

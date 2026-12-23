@@ -30,6 +30,22 @@
   },
   "bundle": {
     "active": true,
+    "externalBin": ["binaries/singbox-tun-helper"],
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer-hooks.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "preRemoveScript": "linux/pre-remove.sh",
+        "postRemoveScript": "linux/post-remove.sh"
+      },
+      "rpm": {
+        "preRemoveScript": "linux/pre-remove.sh",
+        "postRemoveScript": "linux/post-remove.sh"
+      }
+    },
     "targets": [
       "msi",
       "nsis",

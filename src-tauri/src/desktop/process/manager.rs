@@ -19,24 +19,21 @@ const STDERR_TAIL_LIMIT: usize = 200;
 /// 由本进程拉起的本地内核，或由 macOS 特权 helper 托管的 TUN 内核会话。
 enum ManagedProcess {
     Local(Child),
-    #[cfg(target_os = "macos")]
-    MacosTun(crate::desktop::system::macos_tun_helper::HelperSession),
+    TunService(crate::desktop::system::tun_service::HelperSession),
 }
 
 impl ManagedProcess {
     fn pid(&self) -> u32 {
         match self {
             Self::Local(child) => child.id(),
-            #[cfg(target_os = "macos")]
-            Self::MacosTun(session) => session.pid(),
+            Self::TunService(session) => session.pid(),
         }
     }
 
     fn is_running(&mut self) -> bool {
         match self {
             Self::Local(child) => matches!(child.try_wait(), Ok(None)),
-            #[cfg(target_os = "macos")]
-            Self::MacosTun(session) => session.is_running(),
+            Self::TunService(session) => session.is_running(),
         }
     }
 
@@ -49,16 +46,14 @@ impl ManagedProcess {
                 }
                 result
             }
-            #[cfg(target_os = "macos")]
-            Self::MacosTun(session) => session.stop().map_err(std::io::Error::other),
+            Self::TunService(session) => session.stop().map_err(std::io::Error::other),
         }
     }
 
     fn stderr_tail(&self) -> Option<String> {
         match self {
             Self::Local(_) => None,
-            #[cfg(target_os = "macos")]
-            Self::MacosTun(session) => session.read_stderr_tail(),
+            Self::TunService(session) => session.read_stderr_tail(),
         }
     }
 }
@@ -331,58 +326,31 @@ impl ProcessManager {
             return Ok(());
         }
 
-        #[cfg(not(target_os = "linux"))]
         let _ = app_handle;
-
-        #[cfg(target_os = "linux")]
-        if let Some(app_handle) = app_handle {
-            warn!(
-                "普通权限终止 PID {} 失败，尝试使用 sudo 继续清理 {}",
-                pid, kernel_name
-            );
-            match crate::desktop::system::sudo_service::kill_process_by_pid_with_saved_password(
-                app_handle, pid,
-            )
-            .await
-            {
-                Ok(_) => {
-                    sleep(Duration::from_millis(250)).await;
-                    if !self.is_managed_kernel_pid_active(pid, kernel_name).await {
-                        info!("已通过 sudo 终止内核进程 PID: {}", pid);
-                        return Ok(());
-                    }
-                }
-                Err(err) => {
-                    warn!("使用 sudo 终止 PID {} 失败: {}", pid, err);
-                }
-            }
+        // 旧版本以 root/管理员身份启动的内核（sudo/UAC 时代遗留）交给 TUN 辅助服务清理；
+        // helper 会话内的内核正常路径由 HelperSession::stop 终止，不会走到这里。
+        warn!(
+            "普通权限终止 PID {} 失败，尝试通过 TUN 辅助服务清理 {}",
+            pid, kernel_name
+        );
+        if !crate::desktop::system::tun_service::helper_ready_for_current_kernel() {
+            return Err(ProcessError::PermissionError(format!(
+                "{}: 清理旧版 TUN 内核前需要安装/更新 TUN 辅助服务",
+                crate::desktop::system::tun_service::NOT_READY_MARKER
+            )));
         }
-
-        // macOS：旧版本 root 内核（sudo 时代遗留）交给特权 helper 清理；helper 会话内的内核
-        // 正常路径由 HelperSession::stop 终止，不会走到这里。
-        #[cfg(target_os = "macos")]
-        {
-            warn!(
-                "普通权限终止 PID {} 失败，尝试通过 macOS TUN 辅助服务清理 {}",
-                pid, kernel_name
-            );
-            crate::desktop::system::macos_tun_helper::cleanup_legacy_kernels().await;
-            sleep(Duration::from_millis(250)).await;
-            if !self.is_managed_kernel_pid_active(pid, kernel_name).await {
-                info!("已通过 macOS TUN 辅助服务终止内核进程 PID: {}", pid);
-                return Ok(());
-            }
+        crate::desktop::system::tun_service::cleanup_legacy_kernels().await;
+        sleep(Duration::from_millis(300)).await;
+        if !self.is_managed_kernel_pid_active(pid, kernel_name).await {
+            info!("已通过 TUN 辅助服务终止内核进程 PID: {}", pid);
+            return Ok(());
         }
 
         // TUN-07：进程终止不掉必须明确报出来，否则用户只会看到「内核停止失败」。
         warn!("PID {} 在终止后仍处于活跃状态", pid);
-        #[cfg(target_os = "macos")]
-        let hint = "请重新开启 TUN（重新安装辅助服务）或手动结束该进程后再试";
-        #[cfg(not(target_os = "macos"))]
-        let hint = "请以管理员身份重启应用后再试";
         Err(ProcessError::PermissionError(format!(
-            "内核进程 PID {} 仍在运行（可能以管理员权限启动，当前进程无权限结束它）；{}",
-            pid, hint
+            "内核进程 PID {} 仍在运行（可能以管理员权限启动，当前进程无权限结束它）；请重新开启 TUN（安装/更新辅助服务）或手动结束该进程后再试",
+            pid
         )))
     }
 
@@ -644,8 +612,28 @@ impl ProcessManager {
         Ok(())
     }
 
-    // 尝试启动内核进程
-    // tun_enabled 参数用于在 Linux/macOS 上启用 TUN 时进行权限提升
+    /// 统一的 TUN 启动入口：校验辅助服务与内核副本一致，然后建立租约会话。
+    fn start_tun_via_service(
+        &self,
+        config_path: &std::path::Path,
+        kernel_work_dir: &std::path::Path,
+    ) -> Result<ManagedProcess> {
+        info!("🔐 TUN 模式启用，通过 TUN 辅助服务启动内核");
+        if !crate::desktop::system::tun_service::helper_ready_for_current_kernel() {
+            return Err(ProcessError::PermissionError(format!(
+                "{}: TUN 辅助服务尚未安装、未运行或版本不匹配，请重新开启 TUN 完成一次管理员授权",
+                crate::desktop::system::tun_service::NOT_READY_MARKER
+            )));
+        }
+        let session = crate::desktop::system::tun_service::HelperSession::start(
+            config_path,
+            kernel_work_dir,
+        )
+        .map_err(ProcessError::StartFailed)?;
+        Ok(ManagedProcess::TunService(session))
+    }
+
+    // 尝试启动内核进程：TUN 模式由辅助服务托管，普通模式本地启动
     async fn try_start_kernel_process(
         &self,
         app_handle: &AppHandle,
@@ -664,15 +652,18 @@ impl ProcessManager {
             .to_str()
             .ok_or_else(|| ProcessError::StartFailed("配置文件路径包含无效字符".to_string()))?;
 
-        // Windows: 直接启动（假设应用已以管理员权限运行）
+        let _ = (app_handle, kernel_str);
+        // 三端统一：TUN 模式交给已安装的特权辅助服务（root/SYSTEM 运行内核）；
+        // 普通模式仍是当前用户本地子进程，GUI 不提升权限。
         #[cfg(target_os = "windows")]
         {
-            let _ = (tun_enabled, kernel_str, app_handle); // Windows 不使用这些参数，由应用整体权限控制
+            if tun_enabled {
+                return self.start_tun_via_service(config_path, kernel_work_dir);
+            }
             let mut cmd = Command::new(kernel_path);
             cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
             cmd.stdout(Stdio::null()).stderr(Stdio::piped());
             crate::desktop::platform::configure_std_command(&mut cmd);
-
             let mut child = cmd
                 .spawn()
                 .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
@@ -680,62 +671,19 @@ impl ProcessManager {
             Ok(ManagedProcess::Local(child))
         }
 
-        // Linux: TUN 模式使用 sudo + 系统密钥环提权（由前端首次收集系统密码）
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             if tun_enabled {
-                info!("🔐 TUN 模式启用，使用 sudo 提升内核权限");
-                return crate::desktop::system::sudo_service::spawn_kernel_with_saved_password(
-                    app_handle,
-                    kernel_str,
-                    work_dir_str,
-                    config_str,
-                )
-                .await
-                .map_err(ProcessError::StartFailed)
-                .map(ManagedProcess::Local);
-            } else {
-                let mut cmd = Command::new(kernel_path);
-                cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
-                cmd.stdout(Stdio::null()).stderr(Stdio::piped());
-
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
-                self.attach_stderr_drain(&mut child)?;
-                Ok(ManagedProcess::Local(child))
+                return self.start_tun_via_service(config_path, kernel_work_dir);
             }
-        }
-
-        // macOS: 普通模式本地启动；TUN 模式交给 root LaunchDaemon helper，
-        // GUI 保持普通用户，连接本身即会话租约（断开即停止内核）。
-        #[cfg(target_os = "macos")]
-        {
-            let _ = kernel_str;
-            if tun_enabled {
-                let _ = app_handle;
-                info!("🔐 macOS TUN 模式启用，通过特权辅助服务启动内核");
-                if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
-                    return Err(ProcessError::PermissionError(
-                        "MACOS_TUN_HELPER_NOT_READY: macOS TUN 辅助服务尚未安装或版本不匹配，请重新开启 TUN 完成一次管理员授权".to_string(),
-                    ));
-                }
-                let session = crate::desktop::system::macos_tun_helper::HelperSession::start(
-                    config_path,
-                    kernel_work_dir,
-                )
-                .map_err(ProcessError::StartFailed)?;
-                Ok(ManagedProcess::MacosTun(session))
-            } else {
-                let mut cmd = Command::new(kernel_path);
-                cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
-                cmd.stdout(Stdio::null()).stderr(Stdio::piped());
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
-                self.attach_stderr_drain(&mut child)?;
-                Ok(ManagedProcess::Local(child))
-            }
+            let mut cmd = Command::new(kernel_path);
+            cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
+            cmd.stdout(Stdio::null()).stderr(Stdio::piped());
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| ProcessError::StartFailed(format!("启动内核进程失败: {}", e)))?;
+            self.attach_stderr_drain(&mut child)?;
+            Ok(ManagedProcess::Local(child))
         }
 
         // 其他平台回退
@@ -754,8 +702,6 @@ impl ProcessManager {
         }
     }
 
-    // 说明：Linux 仍使用 sudo 保存密码方案；macOS 已改为 LaunchDaemon helper + 会话租约。
-    // 以满足“首次弹窗输入密码、后续自动提权”的产品需求。
     // 验证启动是否成功
     async fn verify_startup(&self) -> bool {
         info!("🔍 验证内核启动状态...");
@@ -816,7 +762,6 @@ impl ProcessManager {
         if local.is_some() {
             return local;
         }
-        #[cfg(target_os = "macos")]
         {
             let guard = self.process.read().await;
             if let Some(proc) = guard.as_ref() {
@@ -906,107 +851,36 @@ impl ProcessManager {
         }
         self.clear_managed_pid();
 
-        #[cfg(target_os = "linux")]
-        {
-            const VERIFY_ATTEMPTS: usize = 5;
-            const VERIFY_INTERVAL_MS: u64 = 400;
-
-            if let Err(err) = plain_kill_result {
-                warn!("普通权限按名称终止内核失败: {}", err);
-            }
-
-            for attempt in 1..=VERIFY_ATTEMPTS {
-                sleep(Duration::from_millis(VERIFY_INTERVAL_MS)).await;
-
-                match crate::desktop::platform::list_active_processes_by_name(kernel_name).await {
-                    Ok(active_pids) if active_pids.is_empty() => {
-                        info!("按进程名强制清理完成，未发现活跃 {} 进程", kernel_name);
-                        return Ok(());
-                    }
-                    Ok(active_pids) => {
-                        #[cfg(any(target_os = "linux", target_os = "macos"))]
-                        if attempt == 1 {
-                            if let Some(app_handle) = app_handle {
-                                warn!(
-                                    "普通权限按名称清理后仍检测到活跃 {} 进程 {:?}，尝试使用 sudo 继续清理",
-                                    kernel_name, active_pids
-                                );
-                                match crate::desktop::system::sudo_service::kill_processes_by_name_with_saved_password(app_handle, kernel_name).await {
-                                    Ok(_) => {
-                                        continue;
-                                    }
-                                    Err(err) => {
-                                        warn!("使用 sudo 按名称终止 {} 失败: {}", kernel_name, err);
-                                    }
-                                }
-                            }
-                        }
-
-                        if attempt == VERIFY_ATTEMPTS {
-                            return Err(format!(
-                                "强制清理后仍检测到 {} 活跃进程在运行，PID: {:?}，可能存在权限不足",
-                                kernel_name, active_pids
-                            ));
-                        }
-
-                        info!(
-                            "第{}次复核时仍检测到活跃 {} 进程: {:?}，继续等待退出",
-                            attempt, kernel_name, active_pids
-                        );
-                    }
-                    Err(e) => {
-                        warn!("强制清理后状态复核失败，继续后续流程: {}", e);
-                        return Ok(());
-                    }
-                }
-            }
-
-            Ok(())
+        let _ = app_handle;
+        if let Err(err) = plain_kill_result {
+            warn!("普通权限按名称终止内核失败: {}", err);
         }
-
-        #[cfg(target_os = "macos")]
-        {
-            if let Err(err) = plain_kill_result {
-                warn!("普通权限按名称终止内核失败: {}", err);
+        let running_after_plain = crate::desktop::platform::is_process_running(kernel_name)
+            .await
+            .unwrap_or(false);
+        if running_after_plain {
+            // 旧版 sudo/UAC 方案留下高权限内核：交给已安装的 TUN 辅助服务清理。
+            if !crate::desktop::system::tun_service::helper_ready_for_current_kernel() {
+                return Err(format!(
+                    "{}: 清理旧版 TUN 内核前需要安装/更新 TUN 辅助服务",
+                    crate::desktop::system::tun_service::NOT_READY_MARKER
+                ));
             }
-            // 旧版 sudo 方案可能留下 root 内核；helper 只清理本应用内核路径 / 旧版用户目录内核。
-            // helper 尚未安装时给出专用错误码，前端会先完成一次管理员授权安装再重试。
-            if !crate::desktop::system::macos_tun_helper::helper_ready_for_current_kernel() {
-                return Err(
-                    "MACOS_TUN_HELPER_NOT_READY: 清理旧版 TUN 内核前需要安装 macOS TUN 辅助服务"
-                        .to_string(),
-                );
-            }
-            crate::desktop::system::macos_tun_helper::cleanup_legacy_kernels().await;
-            sleep(Duration::from_millis(300)).await;
-            match crate::desktop::platform::is_process_running(kernel_name).await {
-                Ok(true) => Err(format!(
-                    "强制清理后仍检测到 {} 进程在运行，可能存在权限不足",
-                    kernel_name
-                )),
-                Ok(false) => Ok(()),
-                Err(e) => {
-                    warn!("强制清理后状态复核失败，继续后续流程: {}", e);
-                    Ok(())
-                }
-            }
-        }
-
-        #[cfg(all(not(target_os = "linux"), not(target_os = "macos")))]
-        {
-            plain_kill_result?;
+            crate::desktop::system::tun_service::cleanup_legacy_kernels().await;
             sleep(Duration::from_millis(350)).await;
-            match crate::desktop::platform::is_process_running(kernel_name).await {
-                Ok(true) => Err(format!(
-                    "强制清理后仍检测到 {} 进程在运行，可能存在权限不足",
-                    kernel_name
-                )),
-                Ok(false) => Ok(()),
-                Err(e) => {
-                    // 检测失败时不直接阻断：终止命令已成功执行，交由上层启动稳定性校验兜底。
-                    warn!("强制清理后状态复核失败，继续后续流程: {}", e);
-                    Ok(())
-                }
+        }
+        match crate::desktop::platform::is_process_running(kernel_name).await {
+            Ok(true) => Err(format!(
+                "强制清理后仍检测到 {} 进程在运行，可能存在权限不足",
+                kernel_name
+            )),
+            Ok(false) => {
+                info!("按进程名强制清理完成，未发现活跃 {} 进程", kernel_name);
+                Ok(())
+            }
+            Err(e) => {
+                warn!("强制清理后状态复核失败，继续后续流程: {}", e);
+                Ok(())
             }
         }
     }
@@ -1064,10 +938,8 @@ impl ProcessManager {
                         }
                     }
                 }
-                #[cfg(target_os = "macos")]
-                ManagedProcess::MacosTun(session) => {
-                    // 通过 socket 发 stop，helper 负责 SIGTERM→SIGKILL 并回收 root 内核；
-                    // 随后关闭连接即释放租约。
+                ManagedProcess::TunService(session) => {
+                    // 通过 IPC 发 stop，辅助服务负责停止并回收内核；随后关闭连接即释放租约。
                     if let Err(e) = session.stop() {
                         warn!("通过 macOS TUN 辅助服务停止内核失败: {}", e);
                         return Err(ProcessError::StopFailed(format!(

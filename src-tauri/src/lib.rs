@@ -446,7 +446,11 @@ pub fn run() {
             #[cfg(desktop)]
             crate::desktop::system::system_service::restart_as_admin,
             #[cfg(desktop)]
-            crate::desktop::system::system_service::ensure_macos_tun_helper,
+            crate::desktop::system::system_service::ensure_tun_service,
+            #[cfg(desktop)]
+            crate::desktop::system::system_service::maybe_update_tun_service,
+            #[cfg(desktop)]
+            crate::desktop::system::system_service::uninstall_tun_service,
             #[cfg(desktop)]
             crate::desktop::system::system_service::check_network_connectivity,
             #[cfg(desktop)]

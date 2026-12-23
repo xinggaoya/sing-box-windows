@@ -11,7 +11,7 @@
 //! Windows 构建为无操作桩，不参与桌面功能。
 
 #[cfg(unix)]
-mod unix_impl {
+pub mod unix_impl {
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
@@ -26,7 +26,10 @@ mod unix_impl {
     use std::time::{Duration, Instant};
 
     pub const PROTOCOL_VERSION: u32 = 1;
+    #[cfg(target_os = "macos")]
     pub const DEFAULT_SOCKET: &str = "/var/run/cn.moncn.singbox.tun-helper.sock";
+    #[cfg(not(target_os = "macos"))]
+    pub const DEFAULT_SOCKET: &str = "/run/cn.moncn.singbox.tun-helper.sock";
     pub const VERSION: &str = env!("CARGO_PKG_VERSION");
     const STDERR_FILE: &str = "sing-box-stderr.log";
     const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -46,8 +49,25 @@ mod unix_impl {
         (rc == 0).then_some((uid as u32, gid as u32))
     }
 
+    #[cfg(target_os = "linux")]
+    fn peer_credentials(stream: &UnixStream) -> Option<(u32, u32)> {
+        let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+        let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                stream.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_PEERCRED,
+                &mut cred as *mut libc::ucred as *mut libc::c_void,
+                &mut len,
+            )
+        };
+        (rc == 0).then_some((cred.uid, cred.gid))
+    }
+
     #[cfg(not(any(
         target_os = "macos",
+        target_os = "linux",
         target_os = "freebsd",
         target_os = "openbsd",
         target_os = "netbsd"
@@ -113,6 +133,11 @@ mod unix_impl {
             hasher.update(&buf[..n]);
         }
         Ok(format!("{:x}", hasher.finalize()))
+    }
+
+    fn is_owned_kernel_path(executable: &str, kernel: &str) -> bool {
+        executable == kernel
+            || executable.ends_with("/sing-box-windows/sing-box/sing-box")
     }
 
     #[derive(Debug, Clone)]
@@ -331,6 +356,7 @@ mod unix_impl {
             let _ = self.stop_session(None);
         }
 
+        #[cfg(target_os = "macos")]
         fn kill_stale_kernels(&self) -> usize {
             let active_pid = self
                 .active
@@ -359,9 +385,43 @@ mod unix_impl {
                 if Some(pid) == active_pid || pid == std::process::id() {
                     continue;
                 }
-                let is_owned_kernel = comm == kernel;
-                let is_legacy_app_kernel = comm.ends_with("/sing-box-windows/sing-box/sing-box");
-                if !is_owned_kernel && !is_legacy_app_kernel {
+                if !is_owned_kernel_path(&comm, &kernel) {
+                    continue;
+                }
+                let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+                if rc == 0 {
+                    killed += 1;
+                }
+            }
+            killed
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        fn kill_stale_kernels(&self) -> usize {
+            let active_pid = self
+                .active
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_ref()
+                .map(|s| s.pid);
+            let kernel = self.options.kernel.to_string_lossy().to_string();
+            let mut killed = 0usize;
+            let Ok(entries) = fs::read_dir("/proc") else {
+                return 0;
+            };
+            for entry in entries.flatten() {
+                let pid = match entry.file_name().to_string_lossy().parse::<u32>() {
+                    Ok(pid) => pid,
+                    Err(_) => continue,
+                };
+                if Some(pid) == active_pid || pid == std::process::id() {
+                    continue;
+                }
+                let Ok(exe) = fs::read_link(format!("/proc/{}/exe", pid)) else {
+                    continue;
+                };
+                let exe = exe.to_string_lossy();
+                if !is_owned_kernel_path(&exe, &kernel) {
                     continue;
                 }
                 let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -917,18 +977,4 @@ mod unix_impl {
             let _ = fs::remove_dir_all(&root);
         }
     }
-}
-
-#[cfg(unix)]
-fn main() {
-    if let Err(err) = unix_impl::run() {
-        eprintln!("[helper] fatal: {}", err);
-        std::process::exit(1);
-    }
-}
-
-#[cfg(not(unix))]
-fn main() {
-    eprintln!("singbox-tun-helper is only supported on macOS");
-    std::process::exit(1);
 }

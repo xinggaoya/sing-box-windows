@@ -122,7 +122,7 @@
 | 浏览器调试桥         | 外部插件 `xinggaoya/tauri-plugin-web-dev-bridge` | 让普通浏览器直连**运行中**的真实后端（真实数据，非 mock）；Rust 侧 git 依赖 + 前端 npm git 依赖，详见 `docs/development.md` |
 | 浏览器自动化测试     | `docs/automation.md`                              | AI/脚本驱动浏览器做端到端调试与回归；基于浏览器调试桥，含 agent-browser 命令清单与常见坑 |
 | TUN 提权/重启问题清单 | `docs/tun-privilege-restart-issues.md`             | 12 条问题的定位与修复状态；TUN 相关改动先看这里 |
-| macOS TUN 特权 helper | `src-tauri/src/desktop/system/macos_tun_helper.rs` + `crates/singbox-macos-helper/` | GUI 不提权/不保存密码；首次开启经一次 osascript 安装 LaunchDaemon；socket 连接即租约，断开即停 root 内核 |
+| 三端 TUN 特权服务 | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | GUI 不提权/不保存密码；首次开启经一次 osascript 安装 LaunchDaemon；socket 连接即租约，断开即停 root 内核 |
 | 窗口装饰 / 平台原生外观 | `src-tauri/src/desktop/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` + `src/composables/useWindowShape.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows 保留原生 frame；Linux 透明窗口 + 页面 CSS `clip-path` 圆角（`tauri.linux.conf.json` + `src/assets/main.css`）；设计与实测见 `docs/window-chrome-design.md` |
 
 ## CODE MAP

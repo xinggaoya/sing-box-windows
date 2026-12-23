@@ -10,7 +10,7 @@
 ### 🐛 修复
 
 - **macOS TUN 模式无法正常启停 / 以 root 运行残留导致应用关不掉**：旧实现直接复用 Linux 的 `sudo + 保存密码` 方案，并在需要提权时用 `osascript` 把整个 GUI 以管理员身份重启；实际会出现应用以 root 运行、配置与缓存文件归 root 所有、root 内核无法被普通权限 GUI 终止、退出后残留 TUN 进程等问题。
-  - 现改为 macOS 原生的 **LaunchDaemon 特权 helper**（新增 `crates/singbox-macos-helper`）：首次开启 TUN（或内核更新后）通过一次系统管理员授权安装 root 拥有的 helper 与 sing-box 副本，之后 GUI 始终以普通用户运行、不再保存系统密码、也不再重启整个应用。
+  - 现改为 macOS 原生的 **LaunchDaemon 特权 helper**（新增 `crates/singbox-tun-helper`）：首次开启 TUN（或内核更新后）通过一次系统管理员授权安装 root 拥有的 helper 与 sing-box 副本，之后 GUI 始终以普通用户运行、不再保存系统密码、也不再重启整个应用。
   - helper 只监听属主 0600 的 Unix socket，启动请求所在连接即租约；GUI 正常停止、退出或崩溃断开连接时，helper 立即 `SIGTERM → SIGKILL` 停止并回收内核，同时清理配置里越界的日志/缓存输出路径、修复旧版 root 文件归属。
   - 旧版残留的 root sing-box 进程会在 helper 安装启动时自动清理；macOS 不再弹 sudo 密码框，也不再调用「以管理员重启应用」。
 - **macOS 窗口退回 Windows 式自绘外观（无红绿灯、直角、无原生阴影）**：`tauri-plugin-window-state` 默认把 `decorated` 一并保存并在启动时还原，旧版本遗留的 `.window-state.json` 中 `"decorated": false` 会在建窗后调用 `set_decorations(false)`，覆盖 `tauri.macos.conf.json` 的原生 Overlay 标题栏配置。现在窗口状态插件排除 `StateFlags::DECORATIONS`（装饰由平台构建期配置独占），旧缓存无需清理即可恢复原生红绿灯、圆角与阴影；macOS 全屏时顶栏也会收起红绿灯留白。

@@ -139,7 +139,7 @@ export default {
         'Turning off TUN mode needs the app to restart with administrator privileges (a kernel started as admin cannot be stopped without them). Restart as admin now?',
       confirm: 'Restart as admin',
     },
-    macosTunHelper: {
+    tunService: {
       installing:
         'Installing the macOS TUN helper service (only the kernel runs as administrator; the app stays unprivileged)…',
     },

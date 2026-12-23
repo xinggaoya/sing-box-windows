@@ -226,20 +226,25 @@ fn restart_as_admin_macos(_app_handle: tauri::AppHandle) -> Result<(), String> {
     Err("macOS 不需要以管理员身份重启应用：TUN 会按需安装系统辅助服务并仅提升内核权限".to_string())
 }
 
-/// 确保 macOS TUN 辅助服务已安装，并与其 root 内核副本保持一致。
+/// 确保当前平台（macOS LaunchDaemon / Linux systemd / Windows Service）的 TUN
+/// 辅助服务已安装，且其特权内核副本与当前应用内核一致。
 ///
-/// 首次启用 TUN（或升级内核后）会弹出一次 macOS 管理员授权；不保存密码、不重启应用。
-/// 其他平台为无操作。
+/// 首次启用 TUN（或内核/helper 升级后）会弹出一次管理员授权；不保存密码、不重启应用。
 #[tauri::command]
-pub async fn ensure_macos_tun_helper() -> Result<bool, String> {
-    #[cfg(target_os = "macos")]
-    {
-        crate::desktop::system::macos_tun_helper::ensure_installed().await
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Ok(true)
-    }
+pub async fn ensure_tun_service() -> Result<bool, String> {
+    crate::desktop::system::tun_service::ensure_installed().await
+}
+
+/// 应用更新后检查：仅当 TUN 辅助服务已安装但版本/内核过期时自动更新一次服务。
+#[tauri::command]
+pub async fn maybe_update_tun_service() -> Result<bool, String> {
+    crate::desktop::system::tun_service::maybe_update_installed_service().await
+}
+
+/// 卸载 TUN 辅助服务及其安装目录（与系统卸载器钩子互为兜底）。
+#[tauri::command]
+pub async fn uninstall_tun_service() -> Result<(), String> {
+    crate::desktop::system::tun_service::uninstall_service().await
 }
 
 // 检查是否有管理员权限 - 跨平台实现

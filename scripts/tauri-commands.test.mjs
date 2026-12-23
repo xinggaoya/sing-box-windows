@@ -50,7 +50,12 @@ test('注册的 Tauri 命令名与基线一致（桌面端）', () => {
   )
   assert.deepEqual(
     added,
-    ['ensure_macos_tun_helper', 'get_platform_capabilities'],
+    [
+      'ensure_tun_service',
+      'get_platform_capabilities',
+      'maybe_update_tun_service',
+      'uninstall_tun_service',
+    ],
     `桌面命令集出现了基线之外的新增命令：${added.join(', ')}`
   )
   assert.equal(baseline.desktopBeforeIntegration.length, 88)

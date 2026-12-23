@@ -7,11 +7,10 @@ import { APP_EVENTS } from '@/constants/events'
 import { eventService } from '@/services/event-service'
 import { trayService, type TrayRuntimeStatePayload } from '@/services/tray-service'
 import { systemService } from '@/services/system-service'
-import { sudoService } from '@/services/sudo-service'
 import type { TrayNavigatePayload, TrayToggleProxyFeaturePayload } from '@/types/events'
-import { useAppStore, useKernelStore, useLocaleStore, useSubStore, useSudoStore } from '@/stores'
+import { useAppStore, useKernelStore, useLocaleStore, useSubStore } from '@/stores'
 import { useWindowStore } from '@/stores/app/WindowStore'
-import { ensureWindowsTunPrivilege, useTunToggle } from '@/composables/useTunToggle'
+import { useTunToggle } from '@/composables/useTunToggle'
 
 const TRAY_SYNC_DEBOUNCE_MS = 150
 
@@ -202,62 +201,17 @@ export const useTrayStore = defineStore('tray', () => {
       restartFailed: () => i18n.global.t('notification.kernelRestartFailed'),
     },
     ensurePrivilege: async (target) => {
-      const platform = await systemService.getPlatformInfo().catch(() => 'unknown')
-
-      if (platform === 'windows') {
-        // 与首页共用同一条 Windows 提权路径（TUN-03）：
-        // 开启与关闭对称；提权失败由 onFailure 提示，不再退回本地状态机
-        // （否则会出现二次报错）。
-        return ensureWindowsTunPrivilege(target, {
-          onFailure: () =>
-            appStore.showErrorMessage?.(i18n.global.t('notification.proxyModeChangeFailed')),
-        })
-      }
-
-      if (platform === 'macos') {
-        if (!target) return 'proceed'
-        try {
-          await systemService.ensureMacosTunHelper()
-          return 'proceed'
-        } catch (error) {
-          const details = error instanceof Error ? error.message : String(error ?? '')
-          appStore.showErrorMessage?.(
-            details || i18n.global.t('notification.proxyModeChangeFailed'),
-          )
-          return 'escalated'
-        }
-      }
-
-      if (platform === 'linux') {
-        const status = await sudoService.getStatus()
-        if (!status.supported) {
-          appStore.showErrorMessage?.(i18n.global.t('home.sudoPassword.unsupported'))
-          return 'proceed'
-        }
-        if (!status.has_saved) {
-          // 托盘没有输入框上下文，先把用户引导到首页
-          await windowStore.showWindow()
-          await router.push('/').catch(() => {})
-          const ok = await useSudoStore().requestPassword()
-          if (!ok) {
-            appStore.showErrorMessage?.(i18n.global.t('home.sudoPassword.required'))
-          }
-        }
+      if (!target) return 'proceed'
+      try {
+        await systemService.ensureTunService()
         return 'proceed'
+      } catch (error) {
+        const details = error instanceof Error ? error.message : String(error ?? '')
+        appStore.showErrorMessage?.(
+          details || i18n.global.t('notification.proxyModeChangeFailed'),
+        )
+        return 'escalated'
       }
-
-      appStore.showErrorMessage?.(i18n.global.t('home.sudoPassword.unsupported'))
-      return 'proceed'
-    },
-    handleSudoFailure: async (code) => {
-      appStore.showWarningMessage?.(
-        code === 'invalid'
-          ? i18n.global.t('home.sudoPassword.invalid')
-          : i18n.global.t('home.sudoPassword.required'),
-      )
-      await windowStore.showWindow()
-      await router.push('/').catch(() => {})
-      return useSudoStore().requestPassword()
     },
   })
 
