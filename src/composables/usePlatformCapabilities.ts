@@ -15,7 +15,7 @@ import { systemService } from '@/services/system-service'
  * | 提权（管理员 / sudo） | 有 | 无 |
  * | 托盘 | 有 | 无 |
  * | 窗口最小化 / 最大化 / 关闭 | 有 | 无——系统提供 |
- * | 应用内更新 | 仅 Windows | 无——走应用商店 |
+ * | 应用内更新 | Windows / macOS（挂载 DMG 后拖拽）/ Android | 无——走应用商店 |
  * | 内核控制 | 外置进程 | 进程内 libbox + VPN |
  *
  * 这些开关由**后端**给出（`get_platform_capabilities`），前端只按开关显隐，
@@ -61,8 +61,8 @@ export interface PlatformCapabilities {
  * 所以宁可让「移动端探测失败」显示桌面 UI，也不要让「桌面端探测失败」
  * 丢功能。探测失败真实只发生在「浏览器直连调试但桌面应用没启动」。
  *
- * `supports_in_app_update` 仍为 false：它要求 `platform === 'windows'`，
- * 平台未知时不能假定为 true。
+ * `supports_in_app_update` 仍为 false：平台未知时不能假定为 true
+ * （Windows / macOS 支持应用内下载，但兜底值仍需保守）。
  */
 const FALLBACK: PlatformCapabilities = {
   platform: 'unknown',

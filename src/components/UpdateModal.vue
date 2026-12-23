@@ -140,6 +140,7 @@ interface UpdateModalProps {
   releaseDate?: string
   fileSize?: number
   supportsInAppUpdate?: boolean
+  platformOs?: string
 }
 
 const props = withDefaults(defineProps<UpdateModalProps>(), {
@@ -150,6 +151,7 @@ const props = withDefaults(defineProps<UpdateModalProps>(), {
   releaseDate: '',
   fileSize: 0,
   supportsInAppUpdate: false,
+  platformOs: '',
 })
 
 const emits = defineEmits<{
@@ -237,7 +239,7 @@ watch(
 )
 
 watch([() => localShow.value, () => props.supportsInAppUpdate], ([isOpen, supports]) => {
-  // 非 Windows 不监听安装进度，避免展示无效状态。
+  // 不支持应用内更新的平台不监听安装进度，避免展示无效状态。
   if (isOpen && supports) {
     void setupProgressListener()
     return
@@ -269,7 +271,11 @@ const setupProgressListener = async () => {
         updateProgress.value = progress
         progressMessage.value =
           status === 'installing'
-            ? t('setting.update.installStarted')
+            ? t(
+                props.platformOs === 'macos'
+                  ? 'setting.update.installStartedMacos'
+                  : 'setting.update.installStarted',
+              )
             : rawMessage || t('setting.update.preparingDownload')
 
         if (status === 'downloading') {

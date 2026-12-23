@@ -34,10 +34,11 @@ pub struct PlatformInfo {
     pub arch: String,
     /// 是否为移动端
     pub is_mobile: bool,
-    /// 是否能**下载并安装**更新包（当前仅桌面 Windows 有安装器）
+    /// 是否能**下载并安装**更新包（Windows / Android / macOS）
     ///
     /// 注意与 [supports_update_check] 区分：检查更新、拉取 Release Notes、
-    /// 打开发布页在所有桌面平台都可用，只有「下载安装」是 Windows 独有。
+    /// 打开发布页在所有桌面平台都可用；Windows / Android 下载后拉起安装器，
+    /// macOS 下载 DMG 后自动挂载，由用户把应用拖入「应用程序」完成安装。
     pub supports_in_app_update: bool,
     /// 是否能检查更新（桌面端通用；移动端由应用商店 / GitHub Releases 负责）
     pub supports_update_check: bool,
@@ -61,8 +62,9 @@ pub fn current_platform_info() -> PlatformInfo {
     let is_mobile = is_mobile_platform();
     PlatformInfo {
         arch: system_arch().to_string(),
-        // Android 走「下载 APK → 系统安装器」；iOS 只能跳商店，不支持应用内安装。
-        supports_in_app_update: matches!(platform.as_str(), "windows" | "android"),
+        // Windows 拉起安装器；Android 走「下载 APK → 系统安装器」；
+        // macOS 下载 DMG 后自动挂载（拖拽安装）；iOS 只能跳商店，不支持应用内安装。
+        supports_in_app_update: matches!(platform.as_str(), "windows" | "android" | "macos"),
         // 两端都能检查更新：移动端检查到新版本后引导下载 APK。
         supports_update_check: true,
         supports_system_proxy: !is_mobile,
@@ -141,20 +143,17 @@ mod tests {
     }
 
     #[test]
-    fn in_app_update_only_on_windows() {
-        // 「能否下载并安装更新」只有 Windows 有安装器；
-        // 「能否检查更新」所有桌面平台都有（见上一个用例）。
+    fn in_app_update_supports_windows_macos_and_android() {
+        // Windows 拉起安装器、Android 交系统安装器、macOS 挂载 DMG 由用户拖拽；
+        // 「能否检查更新」所有平台都有（见上一个用例）。
         let info = current_platform_info();
         assert_eq!(
             info.supports_in_app_update,
-            matches!(info.platform.as_str(), "windows" | "android"),
-            "只有 Windows 与 Android 支持应用内下载安装"
+            matches!(info.platform.as_str(), "windows" | "android" | "macos"),
+            "Windows / Android / macOS 支持应用内下载安装"
         );
-        if info.platform != "windows" && !info.is_mobile {
-            assert!(
-                info.supports_update_check,
-                "非 Windows 桌面端仍应能检查更新"
-            );
+        if info.platform != "windows" && info.platform != "macos" && !info.is_mobile {
+            assert!(info.supports_update_check, "其他桌面端仍应能检查更新");
         }
     }
 

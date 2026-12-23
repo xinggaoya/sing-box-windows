@@ -1,6 +1,6 @@
 <template>
   <div class="setting-section">
-    <!-- 应用内更新仅桌面 Windows 支持；移动端由应用商店负责 -->
+    <!-- 应用内更新由后端平台能力开关控制（Windows / macOS / Android） -->
     <template v-if="props.showUpdate !== false">
       <h3 class="setting-section-title">{{ props.t('setting.update.title') }}</h3>
 
@@ -226,7 +226,7 @@ const props = defineProps<{
   updateMessage: string
   isUpdating: boolean
   showUpdateProgress: boolean
-  /** 应用内更新仅桌面 Windows 支持；移动端由应用商店负责 */
+  /** 是否展示更新板块（由调用方按平台能力决定） */
   showUpdate?: boolean
   updateChannelOptions: Option<UpdateChannel>[]
   backupExporting: boolean

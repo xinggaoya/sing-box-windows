@@ -566,6 +566,8 @@ export default {
       newVersionFound: 'New version {version} found!',
       downloadStarted: 'Update download started in the background.',
       installStarted: 'Installer has started, please follow the prompts to finish installation',
+      installStartedMacos:
+        'Installer image mounted. Drag the app into the Applications folder to finish updating, then reopen it.',
       externalUpdateHint:
         'In-app update is not supported on this platform yet. Please open the release page and download the proper package manually.',
       downloadError: 'Update download failed: {error}',

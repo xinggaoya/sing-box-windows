@@ -560,6 +560,8 @@ export default {
       newVersionFound: '发现新版本 {version}！',
       downloadStarted: '更新已开始在后台下载。',
       installStarted: '安装程序已启动，请按照提示完成安装',
+      installStartedMacos:
+        '安装镜像已挂载，请将应用拖入「应用程序」文件夹完成更新，然后重新打开应用',
       externalUpdateHint: '当前平台暂不支持应用内更新，请前往版本页面下载对应安装包。',
       downloadError: '更新下载失败: {error}',
       skipSuccess: '已成功跳过此版本。',

@@ -16,8 +16,9 @@ fn get_platform_identifier() -> &'static str {
 }
 
 fn supports_in_app_update_for_platform(platform: &str) -> bool {
-    // 移动端（Android）走「下载 APK → 系统安装器」的同一套流程。
-    matches!(platform, "windows" | "android")
+    // Windows 拉起 exe/msi 安装器；Android 下载 APK 后交系统安装器；
+    // macOS 下载 DMG 后自动挂载，由用户把应用拖入「应用程序」完成安装。
+    matches!(platform, "windows" | "android" | "macos")
 }
 
 fn supports_in_app_update() -> bool {
@@ -182,9 +183,10 @@ fn get_platform_priority_for(
                 _ => 0,
             },
         },
+        // macOS 应用内更新只支持 DMG（下载后自动挂载，由用户拖拽安装），
+        // `.app.tar.gz` 不提供可拖拽的 Finder 镜像，不参与匹配。
         "macos" => match package_kind {
             PackageKind::Dmg => 20,
-            PackageKind::AppTarGz => 10,
             _ => 0,
         },
         _ => 0,
@@ -264,8 +266,7 @@ fn resolve_install_message(platform: &str, download_url: &str) -> &'static str {
             _ => "正在启动更新程序...",
         },
         "macos" => match get_package_kind(download_url) {
-            PackageKind::Dmg => "正在挂载安装镜像...",
-            PackageKind::AppTarGz => "正在解压应用程序...",
+            PackageKind::Dmg => "安装镜像已挂载，请将应用拖入「应用程序」文件夹完成安装",
             _ => "正在启动安装程序...",
         },
         "android" => "下载完成，请在系统弹窗中确认安装",
@@ -279,25 +280,29 @@ fn command_exists_on_path(command: &str) -> bool {
         .unwrap_or(false)
 }
 
+// 指定平台是否接受该安装包类型（与运行环境无关，便于单测覆盖各平台）
+fn platform_supports_package_kind(platform: &str, package_kind: PackageKind) -> bool {
+    match platform {
+        "windows" => matches!(package_kind, PackageKind::Msi | PackageKind::Exe),
+        "linux" => matches!(
+            package_kind,
+            PackageKind::AppImage | PackageKind::Deb | PackageKind::Rpm
+        ),
+        // macOS 的应用内更新是「下载 DMG → 自动挂载 → 用户拖拽安装」，
+        // 只有 DMG 提供可拖拽的 Finder 镜像（.app.tar.gz 不参与匹配）。
+        "macos" => matches!(package_kind, PackageKind::Dmg),
+        "android" => matches!(package_kind, PackageKind::Apk),
+        _ => false,
+    }
+}
+
 // 检查文件是否匹配当前平台
 fn is_platform_compatible(filename: &str) -> bool {
     let platform = get_platform_identifier();
     let arch = get_current_arch();
     let package_kind = get_package_kind(filename);
 
-    // 只支持桌面平台
-    let extension_match = match platform {
-        "windows" => matches!(package_kind, PackageKind::Msi | PackageKind::Exe),
-        "linux" => matches!(
-            package_kind,
-            PackageKind::AppImage | PackageKind::Deb | PackageKind::Rpm
-        ),
-        "macos" => matches!(package_kind, PackageKind::Dmg | PackageKind::AppTarGz),
-        "android" => matches!(package_kind, PackageKind::Apk),
-        _ => false,
-    };
-
-    if !extension_match {
+    if !platform_supports_package_kind(platform, package_kind) {
         return false;
     }
 
@@ -498,7 +503,7 @@ pub async fn check_update(
     // 获取发布说明
     let release_notes = release["body"].as_str().map(|s| s.to_string());
 
-    // 为非 Windows 平台保留发布页链接，避免继续走无效的应用内安装流程。
+    // 保留发布页链接作为兜底（未匹配到安装包或用户选择手动下载时使用）。
     let release_page_url = resolve_release_page_url(&release);
 
     // 获取发布日期
@@ -775,26 +780,18 @@ pub async fn download_and_install_update(
             }
         }
         "macos" => {
-            // macOS: 根据文件类型执行不同的安装逻辑
+            // macOS 是半自动安装：下载完成后自动挂载 DMG 并打开 Finder，
+            // 由用户把应用拖入「应用程序」完成替换（无需应用内提权，也不替换
+            // 运行中的 .app）。`check_update` 已保证 macOS 只匹配 DMG 资产，
+            // 这里再兜底一次，避免旧下载链接/手工调用走到不可用路径。
             if matches!(get_package_kind(&download_url), PackageKind::Dmg) {
-                // DMG: 使用open命令挂载
                 let mut cmd = tokio::process::Command::new("open");
                 cmd.arg(&download_path);
                 cmd.spawn()
                     .map(|_| ())
-                    .map_err(|e| format!("启动安装程序失败: {}", e))
-            } else if matches!(get_package_kind(&download_url), PackageKind::AppTarGz) {
-                // app.tar.gz: 解压并运行
-                let mut cmd = tokio::process::Command::new("tar");
-                cmd.arg("-xzf").arg(&download_path);
-                cmd.spawn()
-                    .map(|_| ())
-                    .map_err(|e| format!("启动安装程序失败: {}", e))
+                    .map_err(|e| format!("挂载安装镜像失败: {}", e))
             } else {
-                let mut cmd = tokio::process::Command::new(&download_path);
-                cmd.spawn()
-                    .map(|_| ())
-                    .map_err(|e| format!("启动安装程序失败: {}", e))
+                Err("不支持的更新包格式，请前往版本页面下载 DMG 安装包".to_string())
             }
         }
         _ => {

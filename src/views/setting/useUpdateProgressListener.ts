@@ -7,6 +7,7 @@ interface MessageApiLike {
 }
 
 interface UpdateStoreLike {
+  platformOs?: string
   updateState: {
     status?: string
     progress?: number
@@ -33,8 +34,11 @@ export const useUpdateProgressListener = (options: UseUpdateProgressListenerOpti
             : (options.updateStore.updateState.progress ?? 0)
         const status = data.status || options.updateStore.updateState.status || 'idle'
         const rawMessage = data.message || ''
-        const localizedMessage =
-          status === 'installing' ? options.t('setting.update.installStarted') : rawMessage
+        const installStartedKey =
+          options.updateStore.platformOs === 'macos'
+            ? 'setting.update.installStartedMacos'
+            : 'setting.update.installStarted'
+        const localizedMessage = status === 'installing' ? options.t(installStartedKey) : rawMessage
 
         options.updateStore.updateProgress(status, progress, localizedMessage)
 

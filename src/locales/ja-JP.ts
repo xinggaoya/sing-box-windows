@@ -614,6 +614,8 @@ export default {
       newVersionFound: '新しいバージョン {version} が見つかりました！',
       downloadStarted: 'アップデートのダウンロードがバックグラウンドで開始されました。',
       installStarted: 'インストーラーが起動しました。案内に従ってインストールを完了してください',
+      installStartedMacos:
+        'インストーラーイメージをマウントしました。「アプリケーション」フォルダへアプリをドラッグして更新を完了し、再度開いてください',
       externalUpdateHint:
         'このプラットフォームではアプリ内更新は未対応です。リリースページから対応するパッケージを手動でダウンロードしてください。',
       downloadError: 'アップデートのダウンロードに失敗しました: {error}',

@@ -113,7 +113,7 @@
 | 页面样式           | `src/assets/views/*.css`                            | 用 `@import` 而非 script import，保留 scoped 语义 |
 | 应用配置读写         | `src-tauri/src/shared/storage/database.rs` + `enhanced_storage_service.rs` | WAL + busy_timeout + user_version；AppConfig 内存快照 |
 | 存储实现             | `src-tauri/src/shared/storage/`                | SQLite + OnceCell 单例初始化             |
-| 应用内更新           | `src-tauri/src/desktop/system/update_service.rs`      | 自研 GitHub Release 下载，仅 Windows     |
+| 应用内更新           | `src-tauri/src/shared/system/update_service.rs`       | 自研 GitHub Release 下载；Windows/Android 拉起安装器，macOS 下载并自动挂载 DMG 由用户拖拽 |
 | 托盘                 | `src-tauri/src/desktop/tray/`                         | 启动偏好、状态刷新、动作分发             |
 | 发布流水线           | `.github/workflows/release.yml` + `promote-release.yml` | 两阶段发布，glibc 兼容检查         |
 | 竞品对标与改进清单   | `docs/gap-analysis-vs-mature-projects.md`          | 对标 Clash Verge Rev / v2rayN / FlClash 的差距与 5 批次建议 |
@@ -231,12 +231,12 @@ pnpm tauri build:linux:rpm
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
 - **安卓 CI 构建有四条硬约束**：Go 1.27.0 / NDK 28.0.13004108 / 只建 `android/arm64` / sing-box 版本固定 `v1.14.4`。改 `release.yml` 的 `build-android` 前先读 `docs/release-playbook.md` 的「安卓构建的硬约束」，那里同时记了三个会静默吞掉成功的脚本陷阱（legacy AAR 退出码、`set -e` 下的管道退出码、`RETURN` trap 的 unbound variable）。
-- 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/desktop/system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
+- 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/shared/system/update_service.rs` 自研（GitHub Releases API；Windows / Android / macOS 支持应用内下载，macOS 为下载后自动挂载 DMG、由用户拖入「应用程序」的半自动安装）。
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
 - **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
 - ⚠️ **重建主窗口只能在事件循环所在线程，且不能从 Win32 同步消息回调里直接建窗**：`WebviewWindowBuilder::build()` 在其他线程会挂起；若调用方再 `join()` 等它，主线程就永久卡死（窗口不出现、托盘几秒钟后也不再响应）。在 single-instance 的 `WM_COPYDATA` 等跨进程 `SendMessage` 处理栈内直接创建 WebView2 同样会卡死在嵌套消息泵上。用 `desktop/tray/service/window.rs` 的 `mark_main_thread()` 记录的主线程 id 判断：在主线程直接建，其他线程用 `run_on_main_thread` 调度；single-instance 回调这类 Win32 同步消息入口必须先调用 `defer_show_main_window()` 投递回事件循环，待回调返回后再建窗。
-- ⚠️ **应用内更新的安装方式两端不同**：检查更新与加速下载（`gh-proxy` 优先、失败回退直连）在 `shared/system/update_service.rs` 共用；Windows 拉起 exe/msi，Android 只把 APK 通过 `FileProvider` 暴露成 `content://` 再拉起系统安装器（不能静默自装，且需要 `REQUEST_INSTALL_PACKAGES` 权限与 `file_paths.xml` 里的 `<files-path>`）。
+- ⚠️ **应用内更新的安装方式三端不同**：检查更新与加速下载（`gh-proxy` 优先、失败回退直连）在 `shared/system/update_service.rs` 共用；Windows 拉起 exe/msi，Android 只把 APK 通过 `FileProvider` 暴露成 `content://` 再拉起系统安装器（不能静默自装，且需要 `REQUEST_INSTALL_PACKAGES` 权限与 `file_paths.xml` 里的 `<files-path>`）；macOS 只匹配 DMG 资产（不匹配 `.app.tar.gz`），下载完成后 `open` 挂载镜像并打开 Finder，由用户拖入「应用程序」完成替换（半自动、无需应用内提权），安装阶段提示走 i18n 键 `setting.update.installStartedMacos`。
 - ⚠️ **移动端安全区的前提是 `viewport-fit=cover`**：`index.html` 的 viewport 必须带它，否则 edge-to-edge 下 `env(safe-area-inset-*)` 恒为 0 —— 顶栏压进状态栏、底部 Tab 被手势条盖住。顶栏高度写成 `calc(56px + env(safe-area-inset-top))`，底部 Tab 写成 `calc(56px + env(safe-area-inset-bottom))`；因为全局是 `box-sizing: border-box`，**不能**只加 `padding-bottom` 而不把高度补上（否则 padding 会吃掉内容区）。视口高度用 `100dvh`，不要用 `100vh`。
 - ⚠️ **图标不是手改的**：所有 Logo / 应用图标 / 托盘图都由 `scripts/brand_spec.py` 这一份图元描述生成（`pnpm brand:icons`）。手工改 `src-tauri/icons/`、`src/assets/logo.svg`、`public/favicon.*` 或 `mobile/android-res/` 会被下次生成覆盖。各平台留白、iOS 必须不透明、Android adaptive 前景不能带底板等约定见 `docs/brand-assets.md`。
 - ⚠️ **Android 图标的事实来源是 `src-tauri/mobile/android-res/`**：`tauri android init` 往 `gen/android` 里放的是 **Tauri 默认图标**（黄蓝双环），所以 `scripts/setup-android-project.mjs` 每次都会把 android-res 注入进去，并删掉残留的 `drawable-v24/ic_launcher_foreground.xml`（部分 ROM 会优先解析它，导致图标时好时坏）。

@@ -59,6 +59,7 @@
       :release-date="updateInfo.releaseDate"
       :file-size="updateInfo.fileSize"
       :supports-in-app-update="updateInfo.supportsInAppUpdate"
+      :platform-os="updateStore.platformOs"
       @update="handleUpdate"
       @cancel="handleUpdateCancel"
       @skip="handleUpdateSkip"

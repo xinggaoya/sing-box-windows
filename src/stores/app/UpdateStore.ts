@@ -69,7 +69,9 @@ export const useUpdateStore = defineStore('update', () => {
       supportsInAppUpdate.value = supports
       return
     }
-    supportsInAppUpdate.value = platformOs.value === 'windows'
+    // 后端 check_update 返回的 supports_in_app_update 是权威值；
+    // 这里仅在尚未拿到 check_update 结果时兜底（Windows / macOS 支持应用内下载）。
+    supportsInAppUpdate.value = platformOs.value === 'windows' || platformOs.value === 'macos'
   }
 
   const loadPlatformInfo = async () => {

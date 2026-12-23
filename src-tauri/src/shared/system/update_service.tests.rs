@@ -231,10 +231,46 @@ fn compare_versions_should_handle_semver_and_plain_text_versions() {
 }
 
 #[test]
-fn supports_in_app_update_should_only_enable_windows() {
+fn supports_in_app_update_should_cover_windows_macos_and_android() {
     assert!(supports_in_app_update_for_platform("windows"));
+    assert!(supports_in_app_update_for_platform("macos"));
+    assert!(supports_in_app_update_for_platform("android"));
     assert!(!supports_in_app_update_for_platform("linux"));
-    assert!(!supports_in_app_update_for_platform("macos"));
+    assert!(!supports_in_app_update_for_platform("ios"));
+}
+
+#[test]
+fn macos_in_app_update_should_only_accept_dmg() {
+    assert!(platform_supports_package_kind("macos", PackageKind::Dmg));
+    assert!(!platform_supports_package_kind(
+        "macos",
+        PackageKind::AppTarGz
+    ));
+    assert!(!platform_supports_package_kind("macos", PackageKind::Exe));
+    assert!(!platform_supports_package_kind("linux", PackageKind::Dmg));
+}
+
+#[test]
+fn macos_should_prefer_dmg_and_resolve_install_hint() {
+    let dmg = "sing-box-windows_2.6.3_x64-macos-intel.dmg";
+    assert_eq!(resolve_update_filename(dmg, "macos"), "update.dmg");
+    assert_eq!(
+        resolve_install_message("macos", dmg),
+        "安装镜像已挂载，请将应用拖入「应用程序」文件夹完成安装"
+    );
+    assert_eq!(
+        get_platform_priority_for(dmg, "macos", "x86_64", LinuxPackagePreference::AppImage),
+        25
+    );
+    assert_eq!(
+        get_platform_priority_for(
+            "sing-box-windows.app.tar.gz",
+            "macos",
+            "x86_64",
+            LinuxPackagePreference::AppImage
+        ),
+        0
+    );
 }
 
 #[test]
