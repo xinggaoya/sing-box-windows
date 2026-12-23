@@ -119,7 +119,15 @@ pub fn run() {
             // 投递到事件循环任务队列，让回调尽快返回给第二个实例。
             crate::desktop::tray::defer_show_main_window(app, true);
         }))
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                // 窗口装饰由构建期平台配置决定，不能被旧窗口状态缓存覆盖
+                // （详见 desktop/system/window_chrome.rs 的 persisted_window_state_flags）。
+                .with_state_flags(
+                    crate::desktop::system::window_chrome::persisted_window_state_flags(),
+                )
+                .build(),
+        )
         // 浏览器调试桥：让普通浏览器直连运行中的真实后端（release 构建自动跳过）
         .plugin(tauri_plugin_web_dev_bridge::Builder::new().build());
 

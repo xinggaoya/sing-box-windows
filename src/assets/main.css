@@ -56,6 +56,15 @@ html.os-linux:not(.window-maximized):not(.window-fullscreen) body::after {
 }
 
 /* ============================================================
+ * macOS 原生 Overlay 标题栏
+ * 系统红绿灯由 AppHeader 的 --traffic-light-inset 让出位置；
+ * 全屏时红绿灯自动隐藏，顶栏不再需要留白。
+ * ============================================================ */
+html.os-macos.window-fullscreen .app-header {
+  --traffic-light-inset: 0px !important;
+}
+
+/* ============================================================
  * 移动端全局基础
  *
  * 只在窄屏生效：桌面窗口默认远大于 720px，这里不会影响桌面端。

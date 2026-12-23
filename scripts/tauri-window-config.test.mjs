@@ -99,6 +99,30 @@ test('Linux 配置与基础配置的共享字段保持一致', () => {
   }
 })
 
+test('窗口状态插件不保存也不恢复 decorations（防旧缓存覆盖 macOS 原生标题栏）', () => {
+  const lib = readFileSync(path.join(ROOT, 'src-tauri', 'src', 'lib.rs'), 'utf8')
+  const chrome = readFileSync(
+    path.join(ROOT, 'src-tauri', 'src', 'desktop', 'system', 'window_chrome.rs'),
+    'utf8'
+  )
+
+  assert.match(
+    lib,
+    /\.with_state_flags\(\s*crate::desktop::system::window_chrome::persisted_window_state_flags\(\)\s*,?\s*\)/,
+    'lib.rs 的 window-state 插件必须使用 persisted_window_state_flags()：默认的 all() 会把旧缓存里的 decorated:false 还原成 set_decorations(false)，导致 macOS 原生红绿灯与圆角消失'
+  )
+  assert.doesNotMatch(
+    lib,
+    /tauri_plugin_window_state::Builder::default\(\)\.build\(\)/,
+    'window-state 插件不能退回默认 Builder（默认 flags 包含 StateFlags::DECORATIONS）'
+  )
+  assert.match(
+    chrome,
+    /StateFlags::all\(\)\s*&\s*!StateFlags::DECORATIONS/,
+    'persisted_window_state_flags() 必须排除 StateFlags::DECORATIONS'
+  )
+})
+
 test('基础配置保持无边框（Windows 外观不变）', () => {
   const base = mainWindow(readJson(BASE_CONF))
 

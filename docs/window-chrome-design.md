@@ -2,7 +2,7 @@
 
 **编写日期**：2026-12-03
 **范围**：窗口装饰（decorations / 标题栏样式）与三平台原生外观，**不改**任何业务逻辑与内核链路。
-**状态**：已实施；Linux 圆角方案于 2026-12-16 更新（透明窗口 + 页面 CSS 圆角，见 §7）
+**状态**：已实施；Linux 圆角方案于 2026-12-16 更新（透明窗口 + 页面 CSS 圆角，见 §7）；2026-12-22 修复窗口状态插件覆盖 macOS 装饰（见 §8）
 
 ---
 
@@ -182,3 +182,26 @@
 - macOS 仍是 `tauri.macos.conf.json` 的系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影），不使用透明页面方案；
 - Windows 仍是基础配置的无边框窗口（tao 保留 `WS_CAPTION`，Win11 原生圆角与 DWM 阴影），不打开 `transparent`；
 - 安卓使用 `tauri.android.conf.json`，不受影响。
+
+## 8. 2026-12-22 更新：窗口状态插件不再持久化 decorations
+
+### 8.1 现象与根因
+
+macOS 上应用仍呈现 Windows 式外观：右上角出现自绘的最小化 / 最大化 / 关闭按钮，四角直角、无原生阴影、左上角没有红绿灯。构建期配置（`tauri.macos.conf.json` 的 `decorations: true` + `titleBarStyle: "Overlay"` + `hiddenTitle: true`）本身没有问题，根因在 `tauri-plugin-window-state`：
+
+1. 该插件默认 `StateFlags::all()`，包含 `StateFlags::DECORATIONS`；`on_window_ready` 恢复状态时会执行 `window.set_decorations(state.decorated)`；
+2. 升级前（macOS 曾是无边框窗口）保存的 `.window-state.json` 里是 `"decorated": false`；
+3. 启动时插件把这个旧值还原，`set_decorations(false)` 把建窗期已成型的原生标题栏重置回 `Borderless`（红绿灯/原生圆角/阴影全部丢失），同时后端 `is_decorated()` 变成 false，前端回退成自绘按钮。
+
+### 8.2 修复
+
+| 位置 | 改动 |
+|---|---|
+| `src-tauri/src/desktop/system/window_chrome.rs` | 新增 `persisted_window_state_flags()`：`StateFlags::all() & !StateFlags::DECORATIONS`；模块注释写明该约束 |
+| `src-tauri/src/lib.rs` | 窗口状态插件改为 `.with_state_flags(persisted_window_state_flags())`：装饰不再参与保存与恢复，旧 `.window-state.json` 里的 `decorated` 字段被忽略，用户无需清缓存 |
+| `src/assets/main.css` | macOS 全屏（`html.os-macos.window-fullscreen`）时把 `--traffic-light-inset` 归零：红绿灯自动隐藏后顶栏不再留白 |
+| `src-tauri/src/desktop/system/window_chrome.tests.rs` + `scripts/tauri-window-config.test.mjs` | 守护 `DECORATIONS` 被排除以及 `lib.rs` 使用该 flags |
+
+### 8.3 为什么不是删 `.window-state.json`
+
+删缓存只能救一台机器，所有已有用户升级后仍会被旧缓存打回原形；而且窗口装饰本来就不是用户可调的窗口状态，应由平台构建期配置独占，所以从插件 flag 层面彻底禁用保存 / 恢复。

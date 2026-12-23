@@ -34,7 +34,7 @@ src-tauri/
 | 应用内更新     | `src/desktop/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater |
 | 平台差异实现   | `src/desktop/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
-| 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` + `tauri.linux.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Linux 建窗期打开透明窗口，页面 CSS 用 `clip-path` 画圆角；后端只探测不切换；`get_window_control_mode` 回读结果给前端 |
+| 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` + `tauri.linux.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Linux 建窗期打开透明窗口，页面 CSS 用 `clip-path` 画圆角；后端只探测不切换；`get_window_control_mode` 回读结果给前端；`persisted_window_state_flags()` 排除 `StateFlags::DECORATIONS`（窗口状态插件不得还原装饰） |
 | 日志目录 / 写入器   | `src/shared/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
 ## CONVENTIONS
@@ -67,7 +67,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 - **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `crates/singbox-api/` 无需跟版。内核版本号的兜底值在 `src/desktop/kernel_service/download.rs`（现为 1.14.4）。
 - **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`src/shared/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
 - **应用更新**不走 tauri-plugin-updater，由 `src/desktop/system/update_service.rs` 自研（GitHub Releases API，应用内更新仅 Windows）。
-- 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口基线配置 `decorations: false` 自绘顶栏，**macOS 例外**：由 `tauri.macos.conf.json` 在**建窗期**就用系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；**Linux 例外**：由 `tauri.linux.conf.json` 在**建窗期**打开 `transparent: true`，窗口底色与圆角由页面 `src/assets/main.css` 的 `clip-path` 画出，最大化/全屏由 `useWindowShape.ts` 同步 class 去掉裁剪；Windows 保持无边框自绘。⚠️ 不要在运行时用 `set_decorations` 切换 macOS 窗口样式（GCD 延迟生效会丢 `FullSizeContentView`）。⚠️ single-instance 回调运行在 `WM_COPYDATA` 同步消息处理栈内，恢复/重建窗口必须走 `defer_show_main_window`（投递到事件循环后再建窗），不能直接调 `show_main_window`。
+- 单实例由 `tauri_plugin_single_instance` 插件实现（tauri.conf.json 无配置段）；窗口基线配置 `decorations: false` 自绘顶栏，**macOS 例外**：由 `tauri.macos.conf.json` 在**建窗期**就用系统原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；**Linux 例外**：由 `tauri.linux.conf.json` 在**建窗期**打开 `transparent: true`，窗口底色与圆角由页面 `src/assets/main.css` 的 `clip-path` 画出，最大化/全屏由 `useWindowShape.ts` 同步 class 去掉裁剪；Windows 保持无边框自绘。⚠️ 不要在运行时用 `set_decorations` 切换 macOS 窗口样式（GCD 延迟生效会丢 `FullSizeContentView`）。⚠️ `tauri-plugin-window-state` 必须配合 `window_chrome::persisted_window_state_flags()` 注册（排除 `StateFlags::DECORATIONS`）：该插件默认把 `decorated` 一起保存/恢复，旧版本缓存的 `decorated: false` 会在启动时把 macOS 的原生 Overlay 标题栏重置回无边框（红绿灯/原生圆角/阴影全部丢失）。⚠️ single-instance 回调运行在 `WM_COPYDATA` 同步消息处理栈内，恢复/重建窗口必须走 `defer_show_main_window`（投递到事件循环后再建窗），不能直接调 `show_main_window`。
 - 新增/修改命令后必须同步：`lib.rs` 注册、前端 service、对应层级 AGENTS.md（见根 AGENTS.md 的 DOC SYNC GATE）。
 - **全局 tracing subscriber 只能设置一次**：`log_util::install_direct_subscriber` 在 `lib.rs::run()` 里调用，全局默认只能设置一次；后续任何需要安装 subscriber 的代码都会失败。
 - **开发调试走浏览器直连**：`pnpm tauri dev` 后可用普通浏览器打开 vite dev server 地址调试前端，并拿到真实后端数据（外部插件 `tauri-plugin-web-dev-bridge`）。桥在应用进程内合成真正的 Tauri IPC 消息，因此新命令无需在插件侧登记。用法见根目录 `docs/development.md`，自动化测试见 `docs/automation.md`。

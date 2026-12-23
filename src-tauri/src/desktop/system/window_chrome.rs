@@ -18,6 +18,13 @@
 //! 两步之间存在竞态 —— 最终 mask 会丢掉 `FullSizeContentView`，
 //! 窗口退化成普通标题栏（内容不再延伸到标题栏下）。
 //! 正确做法是**建窗时一次成型**（`tauri.macos.conf.json`）。
+//!
+//! ⚠️ **窗口装饰不能被窗口状态插件持久化 / 恢复**：`tauri-plugin-window-state`
+//! 默认连 `decorated` 一起保存与还原。旧版本（macOS 还是无边框时）留下的
+//! `.window-state.json` 里 `decorated: false` 会在启动时触发
+//! `set_decorations(false)`，把建窗期配好的原生 Overlay 标题栏重置回无边框
+//! —— 红绿灯、原生圆角与阴影全部消失。故注册该插件时必须用
+//! [`persisted_window_state_flags`] 排除 `StateFlags::DECORATIONS`。
 
 /// 窗口控制按钮（最小化 / 最大化 / 关闭）由谁提供。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +65,17 @@ pub fn window_control_mode_label(mode: WindowControlMode) -> &'static str {
 /// Windows / Linux 是无边框窗口 → 一律 `Custom`。
 pub fn detect_window_control_mode(window: &tauri::WebviewWindow) -> WindowControlMode {
     window_control_mode_for(window.is_decorated().unwrap_or(false))
+}
+
+/// `tauri-plugin-window-state` 允许持久化 / 恢复的标志。
+///
+/// 必须排除 `StateFlags::DECORATIONS`：窗口装饰由各平台构建期配置决定
+/// （macOS 原生 Overlay、Windows/Linux 无边框），不是可持久化的窗口状态。
+/// 旧版本保存的 `decorated: false` 一旦被还原，`set_decorations(false)`
+/// 会把 macOS 的原生标题栏重置回无边框，红绿灯与原生圆角/阴影全部丢失。
+pub fn persisted_window_state_flags() -> tauri_plugin_window_state::StateFlags {
+    use tauri_plugin_window_state::StateFlags;
+    StateFlags::all() & !StateFlags::DECORATIONS
 }
 
 /// 窗口原生化的实际结果，供 Tauri command 读取。

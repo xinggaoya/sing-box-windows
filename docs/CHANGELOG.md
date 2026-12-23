@@ -6,6 +6,10 @@
 
 - **Linux 桌面端窗口恢复圆角**：`decorations: false` 的无边框窗口在 X11 与部分 Wayland 桌面环境下四角一直是直角。现在 Linux 构建期打开透明窗口（`tauri.linux.conf.json`），由页面 CSS 用 `clip-path` 裁出圆角并绘制 1px 外框，最大化 / 全屏时自动去掉圆角；Windows / macOS 行为不变。
 
+### 🐛 修复
+
+- **macOS 窗口退回 Windows 式自绘外观（无红绿灯、直角、无原生阴影）**：`tauri-plugin-window-state` 默认把 `decorated` 一并保存并在启动时还原，旧版本遗留的 `.window-state.json` 中 `"decorated": false` 会在建窗后调用 `set_decorations(false)`，覆盖 `tauri.macos.conf.json` 的原生 Overlay 标题栏配置。现在窗口状态插件排除 `StateFlags::DECORATIONS`（装饰由平台构建期配置独占），旧缓存无需清理即可恢复原生红绿灯、圆角与阴影；macOS 全屏时顶栏也会收起红绿灯留白。
+
 ## [v2.6.3] - 2026-12-16
 
 ### 🐛 修复
