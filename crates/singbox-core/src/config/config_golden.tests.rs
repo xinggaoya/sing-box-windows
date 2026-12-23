@@ -58,11 +58,14 @@ fn normalize_for_snapshot(mut config: Value) -> Value {
     }
     // TUN 适配器名是平台相关的：Windows / Linux 固定为 `singbox_tun`，
     // macOS 由系统分配 utun 设备名（不写该字段）。
-    // 快照保留字段本身（断言它存在），但把取值归一化，保证跨平台可复现。
+    // 快照保留字段本身（断言它存在），但把取值归一化，保证跨平台可复现；
+    // macOS 生成的 TUN inbound 本来就不含 interface_name，这里只为 TUN 补上
+    // 占位符以对齐快照（非 macOS 缺字段仍会按原样报差异，不会掩盖回归）。
     if let Some(inbounds) = config.get_mut("inbounds").and_then(|v| v.as_array_mut()) {
         for inbound in inbounds.iter_mut() {
             if let Some(obj) = inbound.as_object_mut() {
-                if obj.contains_key("interface_name") {
+                let is_tun = obj.get("type").and_then(Value::as_str) == Some("tun");
+                if obj.contains_key("interface_name") || (cfg!(target_os = "macos") && is_tun) {
                     obj.insert("interface_name".to_string(), json!("<INTERFACE_NAME>"));
                 }
             }

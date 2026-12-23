@@ -284,12 +284,19 @@ mod tests {
     }
 
     // 简易唯一标识，避免并发测试目录冲突（不引入 uuid 依赖）。
+    //
+    // 只用纳秒时间戳在 macOS 上不够：并行测试线程可能在同一时钟粒度内
+    // 取到相同值，导致一个用例的 `remove_dir_all` 删掉另一个用例的目录。
+    // 追加进程内原子序号保证唯一。
     fn uuid_like() -> String {
+        use std::sync::atomic::{AtomicU64, Ordering};
         use std::time::{SystemTime, UNIX_EPOCH};
+        static SEQ: AtomicU64 = AtomicU64::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        format!("{:x}", nanos)
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        format!("{:x}-{:x}", nanos, seq)
     }
 }
