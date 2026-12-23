@@ -137,6 +137,9 @@ impl GrpcWebTransport {
         );
         let mut req = streaming_http
             .post(url)
+            // 显式短连接：中止流时必须由客户端关闭 TCP，避免内核退出时服务端先关连接
+            // 在本地 API 端口留下 server-side TIME_WAIT（导致重启后 bind 失败）。
+            .header("Connection", "close")
             .header("Content-Type", "application/grpc-web+proto")
             .header("X-Grpc-Web", "1")
             .header("Accept", "application/grpc-web+proto")
@@ -323,6 +326,15 @@ pub struct HttpStream {
     rx: tokio::sync::mpsc::Receiver<ApiResult<Vec<u8>>>,
     /// 持有的 reqwest Response 任务 JoinHandle
     _task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for HttpStream {
+    fn drop(&mut self) {
+        // JoinHandle 在 Drop 时只会 detach；必须显式中止，否则后台读取任务会继续
+        // 持有 reqwest Response/HTTP 连接，内核关闭时这些连接会让内核先关闭 socket，
+        // 在本机回环端口上留下 TIME_WAIT。
+        self._task.abort();
+    }
 }
 
 impl HttpStream {

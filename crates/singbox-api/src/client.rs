@@ -701,7 +701,7 @@ impl StatusSubscription {
         self.rx.close();
         // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
     }
 }
 
@@ -770,7 +770,7 @@ impl ServiceSubscription {
         // 同 ServiceStatusSubscription：abort 掉阻塞在流读取上的 task，
         // 否则停止信号到来时 close 会一直等下去。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
     }
 }
 
@@ -784,7 +784,7 @@ impl ServiceStatusSubscription {
         // 而 `SubscribeServiceStatus` 不保证推帧（可能永远不结束），
         // 等下去会把调用方一起卡死（实测表现为命令超时）。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
     }
 }
 
@@ -801,7 +801,7 @@ impl GroupsSubscription {
         self.rx.close();
         // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
     }
 }
 
@@ -818,7 +818,7 @@ impl LogSubscription {
         self.rx.close();
         // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
     }
 }
 
@@ -835,7 +835,38 @@ impl ConnectionsSubscription {
         self.rx.close();
         // abort 而非等待：后台 task 阻塞在 HTTP 流读取上，流不结束就会一直卡住。
         self._task.abort();
-        let _ = self._task.await;
+        let _ = (&mut self._task).await;
+    }
+}
+
+impl Drop for StatusSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+impl Drop for ServiceStatusSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+impl Drop for ServiceSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+impl Drop for GroupsSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+impl Drop for LogSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+impl Drop for ConnectionsSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
     }
 }
 

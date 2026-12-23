@@ -6,6 +6,17 @@
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::singbox_api::{ApiClientConfig, ApiClientHandle, Groups};
 use tauri::AppHandle;
+use std::sync::{Arc, LazyLock};
+use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
+
+/// 停止内核期间的 API 闸门：停止前取得写锁等待在途请求结束，并阻止新请求
+/// 在内核退出前建立 gRPC 连接（否则内核先关闭连接会在 API 端口留下 TIME_WAIT，
+/// 导致关闭 TUN 后新内核无法立即绑定同一端口）。
+static API_DRAIN_LOCK: LazyLock<Arc<RwLock<()>>> = LazyLock::new(|| Arc::new(RwLock::new(())));
+
+pub(crate) async fn begin_api_drain() -> OwnedRwLockWriteGuard<()> {
+    Arc::clone(&API_DRAIN_LOCK).write_owned().await
+}
 
 /// 异步获取 gRPC 客户端句柄。
 ///
@@ -19,11 +30,15 @@ use tauri::AppHandle;
 /// 这正是把传输层做成 trait 的收益。
 pub(super) async fn make_handle_async(
     app_handle: AppHandle,
-) -> Result<(ApiClientHandle, ApiClientConfig), String> {
+) -> Result<(ApiClientHandle, ApiClientConfig, OwnedRwLockReadGuard<()>), String> {
+    // 读守卫跟随返回值：调用方的 gRPC 请求结束前一直持有，停止内核时写锁会等待它们完成。
+    let request_guard = Arc::clone(&API_DRAIN_LOCK).read_owned().await;
     let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let config = ApiClientConfig::localhost(app_config.api_port);
+    let config = ApiClientConfig::localhost(
+        crate::shared::system::proxy_runtime::active_api_port(app_config.api_port),
+    );
 
     #[cfg(desktop)]
     let handle = ApiClientHandle::new(config.clone()).map_err(|e| e.to_string())?;
@@ -37,13 +52,13 @@ pub(super) async fn make_handle_async(
         ApiClientHandle::with_transport(config.clone(), transport).map_err(|e| e.to_string())?
     };
 
-    Ok((handle, config))
+    Ok((handle, config, request_guard))
 }
 
 /// 获取 sing-box 内核版本号
 #[tauri::command]
 pub async fn get_kernel_version(app_handle: AppHandle) -> Result<String, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_version()
         .await
@@ -54,7 +69,7 @@ pub async fn get_kernel_version(app_handle: AppHandle) -> Result<String, String>
 /// 获取所有节点组（一次快照）
 #[tauri::command]
 pub async fn get_groups(app_handle: AppHandle) -> Result<Groups, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_groups_snapshot()
         .await
@@ -68,7 +83,7 @@ pub async fn select_outbound(
     group: String,
     proxy: String,
 ) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .select_outbound(&group, &proxy)
         .await
@@ -81,7 +96,7 @@ pub async fn select_outbound(
 /// (由 groups relay 监听并 emit 给前端)。
 #[tauri::command]
 pub async fn url_test(app_handle: AppHandle, group: String) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .url_test(&group)
         .await
@@ -91,7 +106,7 @@ pub async fn url_test(app_handle: AppHandle, group: String) -> Result<(), String
 /// 关闭所有连接
 #[tauri::command]
 pub async fn close_all_connections(app_handle: AppHandle) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .close_all_connections()
         .await
@@ -101,7 +116,7 @@ pub async fn close_all_connections(app_handle: AppHandle) -> Result<(), String> 
 /// 关闭单个连接
 #[tauri::command]
 pub async fn close_connection(app_handle: AppHandle, id: String) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .close_connection(&id)
         .await
@@ -113,7 +128,7 @@ pub async fn close_connection(app_handle: AppHandle, id: String) -> Result<(), S
 pub async fn get_clash_mode_status(
     app_handle: AppHandle,
 ) -> Result<crate::singbox_api::ClashModeStatus, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_clash_mode_status()
         .await
@@ -123,7 +138,7 @@ pub async fn get_clash_mode_status(
 /// 运行时切换 Clash 模式
 #[tauri::command]
 pub async fn set_clash_mode(app_handle: AppHandle, mode: String) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .set_clash_mode(&mode)
         .await
@@ -137,7 +152,7 @@ pub async fn set_group_expand(
     group: String,
     is_expand: bool,
 ) -> Result<(), String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .set_group_expand(&group, is_expand)
         .await
@@ -147,7 +162,7 @@ pub async fn set_group_expand(
 /// 获取内核启动时间戳（秒）
 #[tauri::command]
 pub async fn get_started_at(app_handle: AppHandle) -> Result<i64, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_started_at()
         .await
@@ -175,7 +190,7 @@ pub async fn get_started_at(app_handle: AppHandle) -> Result<i64, String> {
 pub async fn get_outbounds(
     app_handle: AppHandle,
 ) -> Result<crate::singbox_api::OutboundList, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_outbounds()
         .await
@@ -188,7 +203,7 @@ pub async fn get_outbounds(
 pub async fn get_deprecated_warnings(
     app_handle: AppHandle,
 ) -> Result<crate::singbox_api::DeprecatedWarnings, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .get_deprecated_warnings()
         .await
@@ -202,7 +217,7 @@ pub async fn get_deprecated_warnings(
 pub async fn probe_service_status(
     app_handle: AppHandle,
 ) -> Result<crate::singbox_api::ServiceStatusSnapshot, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .probe_service_status()
         .await

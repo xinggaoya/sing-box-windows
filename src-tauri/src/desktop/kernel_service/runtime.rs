@@ -307,6 +307,22 @@ pub(super) async fn start_kernel_impl(
     resolved: &ResolvedProxyState,
     reactivate_guard: bool,
 ) -> Result<serde_json::Value, String> {
+    // 已运行时沿用实际活动端口；否则先为本次新内核选一个可绑定的 API 端口
+    //（上一内核退出后的 TIME_WAIT 可能阻塞用户配置端口，临时换端口避免重启失败）。
+    let mut resolved_owned = resolved.clone();
+    if PROCESS_MANAGER.is_running().await {
+        resolved_owned.api_port =
+            crate::shared::system::proxy_runtime::active_api_port(resolved.api_port);
+    } else {
+        let effective = crate::shared::system::proxy_runtime::resolve_available_api_port(
+            resolved.api_port,
+            resolved.proxy.proxy_port,
+        );
+        resolved_owned.api_port = effective;
+        crate::shared::system::proxy_runtime::set_active_api_port(effective);
+    }
+    let resolved = &resolved_owned;
+
     let _attempt_id = KERNEL_STATE.begin_attempt("kernel-start");
     KERNEL_STATE.set_state(KernelState::Starting);
     KERNEL_STATE.update_readiness(|readiness| {
@@ -886,7 +902,15 @@ pub async fn kernel_restart_fast(
 pub async fn stop_kernel(app_handle: Option<&AppHandle>) -> Result<String, String> {
     KERNEL_STATE.set_state(KernelState::Stopping);
     disable_kernel_guard().await;
+    // 先关闸：等待在途 gRPC 请求结束并阻止新连接，再关闭事件中继；
+    // 这样所有客户端连接都由应用侧先关闭，内核退出时不会在 API 端口留下 server-side TIME_WAIT。
+    let _api_drain_guard =
+        crate::shared::proxy_service::grpc_bridge::begin_api_drain().await;
     cleanup_event_relay_tasks().await;
+    // 客户端连接已关闭，但内核需要一点时间处理 FIN/GOAWAY 并自行关闭这些连接；
+    // 若立刻 SIGTERM 内核，内核先关闭 socket 会在 API 端口留下 server-side TIME_WAIT，
+    // 导致关闭 TUN 后本地内核立即绑定 127.0.0.1:12081 失败（address already in use）。
+    tokio::time::sleep(Duration::from_millis(200)).await;
 
     if let Err(e) = PROCESS_MANAGER.stop(app_handle).await {
         KERNEL_STATE.mark_failed();
@@ -899,6 +923,7 @@ pub async fn stop_kernel(app_handle: Option<&AppHandle>) -> Result<String, Strin
         if !is_kernel_running_ref(handle).await.unwrap_or(true) {
             info!("✅ 内核停止成功（第{}次检查）", i);
             KERNEL_STATE.mark_stopped();
+            crate::shared::system::proxy_runtime::set_active_api_port(0);
             return Ok("内核停止成功".to_string());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;

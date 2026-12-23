@@ -117,28 +117,29 @@ class KernelService {
   private buildStartArgs(options: KernelStartOptions): Record<string, unknown> {
     const args: Record<string, unknown> = {}
 
+    // Tauri 命令参数按 camelCase 反序列化（Rust 端仍是 snake_case 形参）
     if (options.config?.proxy_mode) {
-      args.proxy_mode = options.config.proxy_mode
+      args.proxyMode = options.config.proxy_mode
     }
 
     if (options.config?.api_port) {
-      args.api_port = options.config.api_port
+      args.apiPort = options.config.api_port
     }
 
     if (options.config?.proxy_port) {
-      args.proxy_port = options.config.proxy_port
+      args.proxyPort = options.config.proxy_port
     }
 
     if (typeof options.config?.system_proxy_enabled === 'boolean') {
-      args.system_proxy_enabled = options.config.system_proxy_enabled
+      args.systemProxyEnabled = options.config.system_proxy_enabled
     }
 
     if (typeof options.config?.tun_enabled === 'boolean') {
-      args.tun_enabled = options.config.tun_enabled
+      args.tunEnabled = options.config.tun_enabled
     }
 
     if (options.keepAlive !== undefined) {
-      args.keep_alive = options.keepAlive
+      args.keepAlive = options.keepAlive
     }
 
     return args
@@ -292,14 +293,14 @@ class KernelService {
     try {
       const overrides: Record<string, boolean> = {}
       if (mode === 'system') {
-        overrides.system_proxy_enabled = true
-        overrides.tun_enabled = false
+        overrides.systemProxyEnabled = true
+        overrides.tunEnabled = false
       } else if (mode === 'tun') {
-        overrides.system_proxy_enabled = false
-        overrides.tun_enabled = true
+        overrides.systemProxyEnabled = false
+        overrides.tunEnabled = true
       } else {
-        overrides.system_proxy_enabled = false
-        overrides.tun_enabled = false
+        overrides.systemProxyEnabled = false
+        overrides.tunEnabled = false
       }
 
       await invokeWithAppContext<string | void>('apply_proxy_settings', overrides)
@@ -320,10 +321,10 @@ class KernelService {
     try {
       const args: Record<string, unknown> = {}
       if (typeof options?.system_proxy_enabled === 'boolean') {
-        args.system_proxy_enabled = options.system_proxy_enabled
+        args.systemProxyEnabled = options.system_proxy_enabled
       }
       if (typeof options?.tun_enabled === 'boolean') {
-        args.tun_enabled = options.tun_enabled
+        args.tunEnabled = options.tun_enabled
       }
 
       await invokeWithAppContext<{ success: boolean; mode: string }>(
@@ -393,15 +394,15 @@ class KernelService {
       const args: Record<string, unknown> = {}
 
       if (options.forceRestart !== undefined) {
-        args.force_restart = options.forceRestart
+        args.forceRestart = options.forceRestart
       }
 
       if (options.config) {
         if (typeof options.config.system_proxy_enabled === 'boolean') {
-          args.system_proxy_enabled = options.config.system_proxy_enabled
+          args.systemProxyEnabled = options.config.system_proxy_enabled
         }
         if (typeof options.config.tun_enabled === 'boolean') {
-          args.tun_enabled = options.config.tun_enabled
+          args.tunEnabled = options.config.tun_enabled
         }
       }
 

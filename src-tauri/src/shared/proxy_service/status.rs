@@ -13,7 +13,7 @@ use super::grpc_bridge::make_handle_async;
 pub async fn network_quality_test(
     app_handle: AppHandle,
 ) -> Result<crate::singbox_api::NetworkQualityResult, String> {
-    let (handle, _) = make_handle_async(app_handle).await?;
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
     handle
         .network_quality_test()
         .await
@@ -47,7 +47,7 @@ pub async fn kernel_get_status_enhanced_v2(
     let (api_port, proxy_port, recorded_kernel_version) =
         match db_get_app_config(app_handle.clone()).await {
             Ok(c) => (
-                c.api_port,
+                crate::shared::system::proxy_runtime::active_api_port(c.api_port),
                 c.proxy_port,
                 c.installed_kernel_version.filter(|v| !v.is_empty()),
             ),

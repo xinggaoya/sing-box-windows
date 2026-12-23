@@ -19,8 +19,47 @@ use singbox_core::model::entity::config_model;
 use singbox_core::model::state_model::DEFAULT_BYPASS_LIST;
 use singbox_core::tun_profile::{TunProfile, TunProxyOptions};
 use std::fs;
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicU16, Ordering};
 use tauri::AppHandle;
-use tracing::warn;
+use tracing::{info, warn};
+
+/// 当前实际运行的 API 端口（0 表示未选择/已停止）。
+/// 配置里的 `api_port` 保持用户设置不变；若该端口刚被上一内核留在 TIME_WAIT，
+/// 启动时会临时选一个空闲端口，等原端口恢复后自动回到用户配置端口。
+static ACTIVE_API_PORT: AtomicU16 = AtomicU16::new(0);
+
+pub fn active_api_port(configured: u16) -> u16 {
+    let active = ACTIVE_API_PORT.load(Ordering::SeqCst);
+    if active == 0 { configured } else { active }
+}
+
+pub fn set_active_api_port(port: u16) {
+    ACTIVE_API_PORT.store(port, Ordering::SeqCst);
+}
+
+/// 返回本次启动可用的 API 端口：优先使用用户配置端口；若不可绑定（常见于上一内核
+/// 退出后本机回环连接的 TIME_WAIT），自动分配一个空闲回环端口作为本次运行端口。
+pub fn resolve_available_api_port(configured: u16, proxy_port: u16) -> u16 {
+    if TcpListener::bind(("127.0.0.1", configured)).is_ok() {
+        return configured;
+    }
+    for _ in 0..16 {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", 0)) {
+            if let Ok(addr) = listener.local_addr() {
+                let port = addr.port();
+                if port != proxy_port && port != configured {
+                    info!(
+                        "API 端口 {} 暂不可用（可能处于 TIME_WAIT），本次改用临时空闲端口 {}",
+                        configured, port
+                    );
+                    return port;
+                }
+            }
+        }
+    }
+    configured
+}
 
 /// 代理运行态：决定生成哪一套 inbound。
 #[derive(Debug, Clone)]

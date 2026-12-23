@@ -19,7 +19,10 @@ pub async fn is_kernel_running_ref(app_handle: &tauri::AppHandle) -> Result<bool
         match crate::shared::storage::enhanced_storage_service::db_get_app_config_ref(app_handle)
             .await
         {
-            Ok(config) => (config.api_port, config.proxy_port),
+            Ok(config) => (
+                crate::shared::system::proxy_runtime::active_api_port(config.api_port),
+                config.proxy_port,
+            ),
             Err(error) => {
                 tracing::warn!(
                     "is_kernel_running: 读取端口配置失败，退化为仅进程检测: {}",

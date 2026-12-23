@@ -58,13 +58,28 @@ pub async fn cleanup_event_relay_tasks() {
     if let Some(notify) = SHOULD_STOP_EVENTS.get() {
         notify.notify_waiters();
     }
+    let mut handles = Vec::new();
     if let Some(tasks) = RELAY_TASKS.get() {
         if let Ok(mut tasks) = tasks.lock() {
             for task in tasks.drain(..) {
                 task.abort();
+                handles.push(task);
             }
         }
     }
+    // abort 只是投递取消信号；必须等待任务真正 drop，gRPC 客户端连接才会关闭。
+    // 否则随后立刻终止内核会让内核先关闭连接并在 API 端口留下 TIME_WAIT，导致
+    // 关闭 TUN 切回本地内核时 12081 端口 bind: address already in use。
+    let count = handles.len();
+    let started = std::time::Instant::now();
+    for task in handles {
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), task).await;
+    }
+    tracing::info!(
+        "事件中继清理完成: aborted {} tasks in {}ms",
+        count,
+        started.elapsed().as_millis()
+    );
 }
 
 /// 启动 4 个 gRPC 订阅并把消息作为 Tauri 事件转发给前端
@@ -158,9 +173,20 @@ pub async fn start_event_relay(
 ///
 /// 每条流推送的是**该类型的全量快照**，所以收到一帧就用它整体替换该类型的旧条目；
 /// 四类之间互不影响，最终列表按 (type, name) 排序保证前端渲染顺序稳定。
+struct AbortChildren(Vec<tokio::task::AbortHandle>);
+impl Drop for AbortChildren {
+    fn drop(&mut self) {
+        for child in &self.0 {
+            child.abort();
+        }
+    }
+}
+
 async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc<Notify>) {
     let state: Arc<Mutex<BTreeMap<String, Vec<Service>>>> = Arc::new(Mutex::new(BTreeMap::new()));
-    let mut children = Vec::new();
+    // 用 Drop guard 保存子任务 abort handle：父任务被 abort 时普通 JoinHandle 只会 detach，
+    // 子任务会继续持有 gRPC 客户端连接并阻塞内核 API 端口释放。
+    let mut children = AbortChildren(Vec::new());
 
     // 主动补发一帧**空快照**：上游的四条流都不保证立即推首帧（只在状态变化时推），
     // 若不补发，前端会一直停在「等待内核推送服务状态…」，无法区分
@@ -177,7 +203,7 @@ async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc
         let app = app.clone();
         let handle = handle.clone();
         let notify = Arc::clone(&notify);
-        children.push(tokio::spawn(async move {
+        let child_join = tokio::spawn(async move {
             let mut backoff = RelayBackoff::new();
             loop {
                 if notify.notified().now_or_never().is_some() {
@@ -243,7 +269,11 @@ async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc
                     }
                 }
             }
-        }));
+        });
+        children.0.push(child_join.abort_handle());
+        if let Ok(mut tasks) = tasks_vec().lock() {
+            tasks.push(child_join);
+        }
     }
 
     // 主 task：等停止通知后终止所有子 task。
@@ -263,9 +293,7 @@ async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc
             }
         }
     }
-    for child in children {
-        child.abort();
-    }
+    drop(children);
 }
 
 /// 服务状态快照的补发间隔（秒）
