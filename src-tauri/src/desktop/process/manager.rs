@@ -625,11 +625,9 @@ impl ProcessManager {
                 crate::desktop::system::tun_service::NOT_READY_MARKER
             )));
         }
-        let session = crate::desktop::system::tun_service::HelperSession::start(
-            config_path,
-            kernel_work_dir,
-        )
-        .map_err(ProcessError::StartFailed)?;
+        let session =
+            crate::desktop::system::tun_service::HelperSession::start(config_path, kernel_work_dir)
+                .map_err(ProcessError::StartFailed)?;
         Ok(ManagedProcess::TunService(session))
     }
 

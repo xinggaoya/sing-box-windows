@@ -136,8 +136,7 @@ pub mod unix_impl {
     }
 
     fn is_owned_kernel_path(executable: &str, kernel: &str) -> bool {
-        executable == kernel
-            || executable.ends_with("/sing-box-windows/sing-box/sing-box")
+        executable == kernel || executable.ends_with("/sing-box-windows/sing-box/sing-box")
     }
 
     #[derive(Debug, Clone)]

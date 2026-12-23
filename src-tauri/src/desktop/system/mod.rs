@@ -3,6 +3,6 @@
 pub mod background_tasks;
 pub mod elevation;
 pub mod sudo_service;
-pub mod tun_service;
 pub mod system_service;
+pub mod tun_service;
 pub mod window_chrome;

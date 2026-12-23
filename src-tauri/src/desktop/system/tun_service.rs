@@ -31,8 +31,7 @@ pub const HELPER_BINARY_NAME: &str = "singbox-tun-helper";
 #[cfg(target_os = "macos")]
 pub const HELPER_DIR: &str = "/Library/PrivilegedHelperTools/cn.moncn.singbox";
 #[cfg(target_os = "macos")]
-pub const HELPER_LAUNCHD_PLIST: &str =
-    "/Library/LaunchDaemons/cn.moncn.singbox.tun-helper.plist";
+pub const HELPER_LAUNCHD_PLIST: &str = "/Library/LaunchDaemons/cn.moncn.singbox.tun-helper.plist";
 #[cfg(target_os = "macos")]
 pub const HELPER_SOCKET_PATH: &str = "/var/run/cn.moncn.singbox.tun-helper.sock";
 #[cfg(target_os = "macos")]
@@ -176,8 +175,8 @@ pub fn ping_helper() -> Result<HelperPing, String> {
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = fs::File::open(path)
-        .map_err(|e| format!("无法读取内核文件 {}: {}", path.display(), e))?;
+    let mut file =
+        fs::File::open(path).map_err(|e| format!("无法读取内核文件 {}: {}", path.display(), e))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -209,8 +208,8 @@ pub fn helper_ready_for_current_kernel() -> bool {
 }
 
 pub fn helper_binary_source() -> Result<PathBuf, String> {
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("无法定位当前应用可执行文件: {}", e))?;
+    let current_exe =
+        std::env::current_exe().map_err(|e| format!("无法定位当前应用可执行文件: {}", e))?;
     let candidate = current_exe.with_file_name(HELPER_BINARY_NAME);
     if candidate.is_file() {
         return Ok(candidate);
@@ -254,6 +253,15 @@ fn applescript_quote(value: &str) -> String {
 
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+pub fn build_macos_admin_applescript(shell_command: &str) -> String {
+    // AppleScript 的 do shell script 需要字符串字面量：必须包住双引号，否则会报
+    // “未知符号（unknown token）”语法错误。
+    format!(
+        "do shell script \"{}\" with administrator privileges",
+        applescript_quote(shell_command)
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -533,10 +541,7 @@ fn run_admin_script(script: &str, action: &str) -> Result<(), String> {
     ));
     fs::write(&script_path, script).map_err(|e| format!("写入服务脚本失败: {}", e))?;
     let shell_command = format!("/bin/sh {}", shell_quote(&script_path.to_string_lossy()));
-    let apple_script = format!(
-        "do shell script {} with administrator privileges",
-        applescript_quote(&shell_command)
-    );
+    let apple_script = build_macos_admin_applescript(&shell_command);
     let output = Command::new("osascript")
         .arg("-e")
         .arg(&apple_script)
@@ -568,10 +573,7 @@ fn run_admin_script(script: &str, action: &str) -> Result<(), String> {
         if which::which(tool).is_err() {
             continue;
         }
-        let output = Command::new(tool)
-            .arg("/bin/sh")
-            .arg(&script_path)
-            .output();
+        let output = Command::new(tool).arg("/bin/sh").arg(&script_path).output();
         match output {
             Ok(output) if output.status.success() => {
                 let _ = fs::remove_file(&script_path);
@@ -616,11 +618,7 @@ fn current_user_sid() -> Result<String, String> {
         ));
     }
     let sid = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if !sid.starts_with("S-1-")
-        || !sid
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
+    if !sid.starts_with("S-1-") || !sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
         return Err(format!("当前用户 SID 格式无效: {}", sid));
     }
     Ok(sid)
@@ -815,9 +813,7 @@ impl HelperSession {
             return false;
         }
         match read_reply(&mut self.reader) {
-            Ok(reply) if reply.ok => {
-                reply.running.unwrap_or(false) && reply.pid == Some(self.pid)
-            }
+            Ok(reply) if reply.ok => reply.running.unwrap_or(false) && reply.pid == Some(self.pid),
             _ => false,
         }
     }
@@ -906,6 +902,11 @@ mod tests {
         assert!(script.contains("SINGBOX_TUN_HELPER_PLIST"));
         assert_sh_syntax(&script, "mac-install");
         assert_sh_syntax(&build_macos_uninstall_script(), "mac-uninstall");
+        let apple = build_macos_admin_applescript("/bin/sh '/tmp/x sh.sh'");
+        assert_eq!(
+            apple,
+            "do shell script \"/bin/sh '/tmp/x sh.sh'\" with administrator privileges"
+        );
         assert_eq!(applescript_quote("a\"b\\c"), "a\\\"b\\\\c");
     }
 
@@ -934,9 +935,12 @@ mod tests {
         );
         assert!(script.contains("New-Service -Name $serviceName"));
         assert!(script.contains("--owner-sid S-1-5-21-1-2-3-1001"));
-        assert!(script.contains("'C:\\Users\\O''Brien\\AppData\\Local\\sing-box-windows\\sing-box\\sing-box.exe'"));
+        assert!(script.contains(
+            "'C:\\Users\\O''Brien\\AppData\\Local\\sing-box-windows\\sing-box\\sing-box.exe'"
+        ));
         assert!(script.contains("Start-Service -Name $serviceName"));
-        let uninstall = build_windows_uninstall_script(Path::new(r"C:\ProgramData\cn.moncn.singbox"));
+        let uninstall =
+            build_windows_uninstall_script(Path::new(r"C:\ProgramData\cn.moncn.singbox"));
         assert!(uninstall.contains("sc.exe delete $serviceName"));
         assert!(uninstall.contains("Remove-Item -LiteralPath $helperDir -Recurse -Force"));
     }

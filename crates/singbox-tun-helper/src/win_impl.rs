@@ -19,12 +19,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use windows_service::define_windows_service;
 use windows_service::service::{
     ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus, ServiceType,
 };
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_dispatcher;
-use windows_service::define_windows_service;
 
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, HANDLE, INVALID_HANDLE_VALUE,
@@ -77,15 +77,17 @@ fn parse_options(args: &[String]) -> Result<HelperOptions, String> {
                 );
             }
             "--kernel" => {
-                kernel = PathBuf::from(
-                    iter.next().ok_or_else(|| "--kernel 缺少参数".to_string())?,
-                );
+                kernel = PathBuf::from(iter.next().ok_or_else(|| "--kernel 缺少参数".to_string())?);
             }
             other => return Err(format!("未知参数: {}", other)),
         }
     }
     let owner_sid = owner_sid.ok_or_else(|| "缺少 --owner-sid".to_string())?;
-    if !owner_sid.starts_with("S-1-") || !owner_sid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+    if !owner_sid.starts_with("S-1-")
+        || !owner_sid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
         return Err("owner SID 格式无效".to_string());
     }
     Ok(HelperOptions { owner_sid, kernel })
@@ -93,7 +95,9 @@ fn parse_options(args: &[String]) -> Result<HelperOptions, String> {
 
 pub fn main_entry(args: Vec<String>) -> Result<(), String> {
     if !args.iter().any(|arg| arg == "--service") {
-        return Err("Windows 版本仅作为 Windows Service 运行（--service --owner-sid <SID>）".to_string());
+        return Err(
+            "Windows 版本仅作为 Windows Service 运行（--service --owner-sid <SID>）".to_string(),
+        );
     }
     let options = parse_options(&args)?;
     let _ = OPTIONS.set(options);
@@ -109,7 +113,11 @@ fn service_main(_arguments: Vec<OsString>) {
     }
 }
 
-fn win_service_status(state: ServiceState, controls: ServiceControlAccept, exit_code: u32) -> ServiceStatus {
+fn win_service_status(
+    state: ServiceState,
+    controls: ServiceControlAccept,
+    exit_code: u32,
+) -> ServiceStatus {
     ServiceStatus {
         service_type: ServiceType::OWN_PROCESS,
         current_state: state,
@@ -167,7 +175,14 @@ fn run_service() -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(80));
     }
     shared.stop_all();
-    let _ = fs::remove_file(shared.options.kernel.parent().map(|p| p.join("tun-helper.kernel.pid")).unwrap_or_default());
+    let _ = fs::remove_file(
+        shared
+            .options
+            .kernel
+            .parent()
+            .map(|p| p.join("tun-helper.kernel.pid"))
+            .unwrap_or_default(),
+    );
     let _ = status_handle.set_service_status(win_service_status(
         ServiceState::Stopped,
         ServiceControlAccept::empty(),
@@ -177,7 +192,10 @@ fn run_service() -> Result<(), String> {
 }
 
 fn wide(value: &str) -> Vec<u16> {
-    OsStr::new(value).encode_wide().chain(std::iter::once(0)).collect()
+    OsStr::new(value)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 struct PipeHandle(HANDLE);
@@ -482,8 +500,8 @@ impl SharedState {
             .work_dir
             .as_deref()
             .ok_or_else(|| "缺少 work_dir".to_string())?;
-        let config = fs::canonicalize(config)
-            .map_err(|e| format!("配置文件不可访问 {}: {}", config, e))?;
+        let config =
+            fs::canonicalize(config).map_err(|e| format!("配置文件不可访问 {}: {}", config, e))?;
         let work_dir = fs::canonicalize(work_dir)
             .map_err(|e| format!("工作目录不可访问 {}: {}", work_dir, e))?;
         if !config.is_file() {
@@ -498,15 +516,22 @@ impl SharedState {
         Ok((config, work_dir))
     }
 
-    fn sanitized_config(&self, config: &Path, work_dir: &Path, token: u64) -> Result<PathBuf, String> {
+    fn sanitized_config(
+        &self,
+        config: &Path,
+        work_dir: &Path,
+        token: u64,
+    ) -> Result<PathBuf, String> {
         let original = fs::read_to_string(config)
             .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
-        let mut value: serde_json::Value = serde_json::from_str(&original)
-            .map_err(|e| format!("配置不是有效 JSON: {}", e))?;
+        let mut value: serde_json::Value =
+            serde_json::from_str(&original).map_err(|e| format!("配置不是有效 JSON: {}", e))?;
         let Some(root) = value.as_object_mut() else {
             return Err("配置文件顶层必须是 JSON 对象".to_string());
         };
-        let log = root.entry("log".to_string()).or_insert_with(|| serde_json::json!({}));
+        let log = root
+            .entry("log".to_string())
+            .or_insert_with(|| serde_json::json!({}));
         if !log.is_object() {
             *log = serde_json::json!({});
         }
@@ -571,7 +596,11 @@ impl SharedState {
             Ok(file) => file,
             Err(e) => {
                 let _ = fs::remove_file(&config_copy);
-                return Err(format!("无法创建内核 stderr 日志 {}: {}", stderr_path.display(), e));
+                return Err(format!(
+                    "无法创建内核 stderr 日志 {}: {}",
+                    stderr_path.display(),
+                    e
+                ));
             }
         };
         let mut command = Command::new(&self.options.kernel);
@@ -612,8 +641,8 @@ impl SharedState {
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
-    let mut file = File::open(path)
-        .map_err(|e| format!("无法读取内核文件 {}: {}", path.display(), e))?;
+    let mut file =
+        File::open(path).map_err(|e| format!("无法读取内核文件 {}: {}", path.display(), e))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0u8; 64 * 1024];
     loop {
@@ -661,7 +690,10 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
         let request: Request = match serde_json::from_str(trimmed) {
             Ok(request) => request,
             Err(err) => {
-                let _ = write_response(reader.get_mut(), &Response::error(format!("invalid_request: {}", err)));
+                let _ = write_response(
+                    reader.get_mut(),
+                    &Response::error(format!("invalid_request: {}", err)),
+                );
                 continue;
             }
         };
@@ -719,7 +751,10 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
                         let session_req: Request = match serde_json::from_str(trimmed) {
                             Ok(req) => req,
                             Err(err) => {
-                                let _ = write_response(reader.get_mut(), &Response::error(format!("invalid_request: {}", err)));
+                                let _ = write_response(
+                                    reader.get_mut(),
+                                    &Response::error(format!("invalid_request: {}", err)),
+                                );
                                 continue;
                             }
                         };
@@ -737,7 +772,10 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
                                 let _ = write_response(reader.get_mut(), &response);
                             }
                             _ => {
-                                let _ = write_response(reader.get_mut(), &Response::error("unsupported_action"));
+                                let _ = write_response(
+                                    reader.get_mut(),
+                                    &Response::error("unsupported_action"),
+                                );
                             }
                         }
                     }
@@ -747,7 +785,10 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
                 }
             },
             other => {
-                let _ = write_response(reader.get_mut(), &Response::error(format!("unknown_action: {}", other)));
+                let _ = write_response(
+                    reader.get_mut(),
+                    &Response::error(format!("unknown_action: {}", other)),
+                );
             }
         }
     }
