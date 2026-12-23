@@ -6,7 +6,7 @@
 //! 一旦返回 Unknown，系统就会退化到 `net session` 回退检测，
 //! 重新引入 TUN-01 的假阴性。
 
-use super::{query_fallback_elevation, query_token_elevation};
+use super::{elevated_launch_available, query_fallback_elevation, query_token_elevation};
 use crate::desktop::system::elevation::ElevationState;
 
 #[test]
@@ -28,5 +28,13 @@ fn fallback_detection_returns_a_decidable_state() {
             ElevationState::Elevated | ElevationState::NotElevated | ElevationState::Unknown
         ),
         "回退检测必须返回合法状态枚举"
+    );
+}
+
+#[test]
+fn elevated_launch_channel_is_available() {
+    assert!(
+        elevated_launch_available(),
+        "Windows 已通过 TUN 辅助服务提供提权启动通道，非提权 GUI 也应允许运行态启用 TUN"
     );
 }

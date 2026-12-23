@@ -138,7 +138,7 @@ export default {
       confirm: '以管理员身份重启',
     },
     tunService: {
-      installing: '正在安装 macOS TUN 辅助服务（仅内核以管理员权限运行，应用本身保持普通权限）…',
+      installing: '正在安装 TUN 辅助服务（仅内核以管理员权限运行，应用本身保持普通权限）…',
     },
     sudoPassword: {
       title: '需要系统密码',

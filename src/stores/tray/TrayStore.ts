@@ -207,9 +207,7 @@ export const useTrayStore = defineStore('tray', () => {
         return 'proceed'
       } catch (error) {
         const details = error instanceof Error ? error.message : String(error ?? '')
-        appStore.showErrorMessage?.(
-          details || i18n.global.t('notification.proxyModeChangeFailed'),
-        )
+        appStore.showErrorMessage?.(details || i18n.global.t('notification.proxyModeChangeFailed'))
         return 'escalated'
       }
     },

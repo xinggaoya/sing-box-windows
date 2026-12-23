@@ -70,12 +70,17 @@ pub fn query_fallback_elevation() -> ElevationState {
     }
 }
 
-/// 提权启动通道是否已就绪。
+/// 提权启动通道是否可用。
 ///
-/// TUN-11 落地前恒为 `false` —— 此时只能靠整个应用以管理员身份运行，
-/// 内核作为普通子进程继承应用 token。
+/// 三端统一 TUN 辅助服务（Windows Service + Named Pipe）已落地：普通权限的 GUI
+/// 可经 `tun_service::ensure_installed` 按需安装/更新 SYSTEM 权限的 helper，并由
+/// helper 启动 TUN 内核（TUN-11 已解耦，不再要求整个应用以管理员身份运行）。
+///
+/// 此处恒为 `true` 表示「具备提权启动通道」；服务是否已安装/与当前内核一致由
+/// `ProcessManager::start_tun_via_service` 校验，不满足时会返回带
+/// `TUN_SERVICE_NOT_READY` 的错误，触发前端一次性安装/更新流程。
 pub fn elevated_launch_available() -> bool {
-    false
+    true
 }
 
 #[cfg(test)]

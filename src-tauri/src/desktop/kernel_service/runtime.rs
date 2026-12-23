@@ -904,8 +904,7 @@ pub async fn stop_kernel(app_handle: Option<&AppHandle>) -> Result<String, Strin
     disable_kernel_guard().await;
     // 先关闸：等待在途 gRPC 请求结束并阻止新连接，再关闭事件中继；
     // 这样所有客户端连接都由应用侧先关闭，内核退出时不会在 API 端口留下 server-side TIME_WAIT。
-    let _api_drain_guard =
-        crate::shared::proxy_service::grpc_bridge::begin_api_drain().await;
+    let _api_drain_guard = crate::shared::proxy_service::grpc_bridge::begin_api_drain().await;
     cleanup_event_relay_tasks().await;
     // 客户端连接已关闭，但内核需要一点时间处理 FIN/GOAWAY 并自行关闭这些连接；
     // 若立刻 SIGTERM 内核，内核先关闭 socket 会在 API 端口留下 server-side TIME_WAIT，

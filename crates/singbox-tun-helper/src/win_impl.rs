@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows_service::define_windows_service;
 use windows_service::service::{
@@ -50,6 +50,28 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 static OPTIONS: OnceLock<HelperOptions> = OnceLock::new();
+
+fn helper_log_path() -> PathBuf {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| path.parent().map(|dir| dir.join("tun-helper.log")))
+        .unwrap_or_else(|| PathBuf::from("tun-helper.log"))
+}
+
+/// 服务以 SYSTEM 运行且窗口隐藏，stderr 不可见；把关键错误落到安装目录日志便于排查。
+fn log_line(message: &str) {
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut file) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(helper_log_path())
+    {
+        let _ = writeln!(file, "[{}] {}", timestamp, message);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct HelperOptions {
@@ -109,6 +131,7 @@ define_windows_service!(ffi_service_main, service_main);
 
 fn service_main(_arguments: Vec<OsString>) {
     if let Err(err) = run_service() {
+        log_line(&format!("service error: {}", err));
         eprintln!("[helper] service error: {}", err);
     }
 }
@@ -134,6 +157,11 @@ fn run_service() -> Result<(), String> {
         .get()
         .cloned()
         .ok_or_else(|| "helper 配置尚未初始化".to_string())?;
+    log_line(&format!(
+        "service starting: kernel={} owner_sid={}",
+        options.kernel.display(),
+        options.owner_sid
+    ));
     let stop = Arc::new(AtomicBool::new(false));
     let stop_for_handler = Arc::clone(&stop);
     let event_handler = move |event| -> ServiceControlHandlerResult {
@@ -170,10 +198,12 @@ fn run_service() -> Result<(), String> {
             0,
         ))
         .map_err(|e| format!("设置服务运行状态失败: {}", e))?;
+    log_line("service running");
 
     while !stop.load(Ordering::SeqCst) {
         std::thread::sleep(Duration::from_millis(80));
     }
+    log_line("service stopping");
     shared.stop_all();
     let _ = fs::remove_file(
         shared
@@ -315,10 +345,27 @@ fn create_pipe_instance(shared: &SharedState) -> Result<PipeHandle, String> {
 }
 
 fn accept_loop(shared: Arc<SharedState>, stop: Arc<AtomicBool>) {
+    let mut pipe_failures: u64 = 0;
     while !stop.load(Ordering::SeqCst) {
         let pipe = match create_pipe_instance(&shared) {
-            Ok(pipe) => pipe,
+            Ok(pipe) => {
+                if pipe_failures > 0 {
+                    log_line(&format!(
+                        "named pipe created after {} failures",
+                        pipe_failures
+                    ));
+                    pipe_failures = 0;
+                }
+                pipe
+            }
             Err(err) => {
+                pipe_failures += 1;
+                if pipe_failures == 1 || pipe_failures.is_multiple_of(40) {
+                    log_line(&format!(
+                        "create named pipe failed ({}): {}",
+                        pipe_failures, err
+                    ));
+                }
                 eprintln!("[helper] {}", err);
                 std::thread::sleep(Duration::from_millis(250));
                 continue;

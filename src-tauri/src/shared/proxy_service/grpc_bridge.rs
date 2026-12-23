@@ -5,8 +5,8 @@
 
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::singbox_api::{ApiClientConfig, ApiClientHandle, Groups};
-use tauri::AppHandle;
 use std::sync::{Arc, LazyLock};
+use tauri::AppHandle;
 use tokio::sync::{OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 
 /// 停止内核期间的 API 闸门：停止前取得写锁等待在途请求结束，并阻止新请求
@@ -36,9 +36,9 @@ pub(super) async fn make_handle_async(
     let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let config = ApiClientConfig::localhost(
-        crate::shared::system::proxy_runtime::active_api_port(app_config.api_port),
-    );
+    let config = ApiClientConfig::localhost(crate::shared::system::proxy_runtime::active_api_port(
+        app_config.api_port,
+    ));
 
     #[cfg(desktop)]
     let handle = ApiClientHandle::new(config.clone()).map_err(|e| e.to_string())?;

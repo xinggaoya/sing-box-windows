@@ -56,7 +56,6 @@ import { useAppBootstrap } from '@/boot/useAppBootstrap'
 import { eventService } from '@/services/event-service'
 import { APP_EVENTS } from '@/constants/events'
 import { systemService } from '@/services/system-service'
-import { useSudoStore } from '@/stores'
 import { kernelService } from '@/services/kernel-service'
 import type { KernelFailurePayload, KernelOperationFailedPayload } from '@/types/events'
 
@@ -78,7 +77,6 @@ const configProviderTheme = computed(() => themeStore.naiveTheme)
 const themeOverrides = computed(() => themeStore.themeOverrides)
 
 const cleanupFunctions: (() => void)[] = []
-let sudoPromptRunning = false
 let macosHelperPromptRunning = false
 let macosHelperAutoInstallAttempted = false
 let eventServiceDestroyed = false
@@ -180,13 +178,6 @@ const notifyKernelFailure = (failure: NormalizedKernelFailure) => {
   }
 }
 
-const parseSudoCode = (raw: unknown) => {
-  const msg = extractKernelErrorMessage(raw)
-  if (msg.includes('SUDO_PASSWORD_REQUIRED')) return 'required'
-  if (msg.includes('SUDO_PASSWORD_INVALID')) return 'invalid'
-  return null
-}
-
 const handleBeforeUnload = () => {
   cleanup()
 }
@@ -220,8 +211,7 @@ onMounted(async () => {
     await initialize()
     cleanupFunctions.push(() => cleanupBootstrap())
 
-    // 全局监听 kernel-error：所有页面统一提示失败信息，并保留 Linux/macOS 的 sudo 提示流程。
-    const sudoStore = useSudoStore()
+    // 全局监听 kernel-error：所有页面统一提示失败信息。
     const unlistenKernelError = await eventService.on(
       APP_EVENTS.kernelError,
       async (payload: KernelFailurePayload) => {

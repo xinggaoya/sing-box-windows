@@ -220,12 +220,29 @@ pub fn helper_binary_source() -> Result<PathBuf, String> {
     ))
 }
 
+const WINDOWS_INSTALL_LOG_NAME: &str = "tun-helper-install.log";
+
 #[cfg(windows)]
 fn windows_install_dir() -> PathBuf {
     std::env::var_os("ProgramData")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
         .join("cn.moncn.singbox")
+}
+
+#[cfg(windows)]
+fn windows_install_log_tail() -> Option<String> {
+    let path = windows_install_dir().join(WINDOWS_INSTALL_LOG_NAME);
+    let content = fs::read_to_string(&path).ok()?;
+    let lines: Vec<&str> = content
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    if lines.is_empty() {
+        return None;
+    }
+    let start = lines.len().saturating_sub(6);
+    Some(lines[start..].join(" | "))
 }
 
 pub fn service_install_dir_exists() -> bool {
@@ -253,6 +270,41 @@ fn applescript_quote(value: &str) -> String {
 
 fn ps_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "''"))
+}
+
+/// 构造 Windows 提权执行器命令（外层 PowerShell，非提权）。
+///
+/// 注意事项（踩过的坑）：
+/// - 不能用 `Start-Process ... -PassThru | ForEach-Object { exit $_.ExitCode }`：
+///   Windows PowerShell 5.1 中 `-PassThru` 进入管道后 `-Wait` 不再等待，`ExitCode` 为空，
+///   外层会以 0 退出，导致调用方误判成功并立刻删除临时脚本，提权子进程随后启动时脚本已不存在。
+/// - 必须显式 `$process.WaitForExit()` 再取 `ExitCode`。
+/// - 不能用环境变量传递脚本路径：提权子进程不继承调用方的自定义环境变量。
+#[cfg(windows)]
+pub fn build_windows_elevation_command(script_path: &Path) -> String {
+    let script = ps_quote(&script_path.to_string_lossy());
+    format!(
+        r#"$ErrorActionPreference = 'Stop'
+try {{
+    $scriptPath = {script}
+    $arguments = @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', ('"' + $scriptPath + '"'))
+    $elevated = Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments -PassThru -ErrorAction Stop
+    $elevated.WaitForExit()
+    exit $elevated.ExitCode
+}} catch {{
+    $nativeCode = 0
+    if ($_.Exception -is [System.ComponentModel.Win32Exception]) {{
+        $nativeCode = $_.Exception.NativeErrorCode
+    }} elseif ($_.Exception.InnerException -is [System.ComponentModel.Win32Exception]) {{
+        $nativeCode = $_.Exception.InnerException.NativeErrorCode
+    }}
+    if ($nativeCode -eq 1223) {{ exit 1223 }}
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}}
+"#,
+        script = script,
+    )
 }
 
 pub fn build_macos_admin_applescript(shell_command: &str) -> String {
@@ -476,37 +528,70 @@ $helperDir = {dir_q}
 $helperDst = {helper_dst_q}
 $kernelDst = {kernel_dst_q}
 $binaryPath = {binary_q}
-$existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
-if ($existing) {{
-    Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
-    & sc.exe delete $serviceName | Out-Null
-    Start-Sleep -Milliseconds 600
-}}
-New-Item -ItemType Directory -Force -Path $helperDir | Out-Null
-Copy-Item -LiteralPath {helper_src_q} -Destination $helperDst -Force
-Copy-Item -LiteralPath {kernel_src_q} -Destination $kernelDst -Force
-& icacls $helperDir /inheritance:r /grant:r ('SYSTEM:(OI)(CI)F') ('Administrators:(OI)(CI)F') ({owner_sid_q} + ':(OI)(CI)RX') | Out-Null
-$created = $false
-for ($i = 0; $i -lt 10; $i++) {{
+$ownerSid = {owner_sid_q}
+$logPath = Join-Path $helperDir {log_name_q}
+function Fail([string]$message) {{
     try {{
-        New-Service -Name $serviceName -BinaryPathName $binaryPath -DisplayName 'sing-box TUN Helper' -StartupType Automatic | Out-Null
-        $created = $true
-        break
-    }} catch {{
-        Start-Sleep -Milliseconds 500
-    }}
+        New-Item -ItemType Directory -Force -Path $helperDir | Out-Null
+        Add-Content -LiteralPath $logPath -Value ('[' + (Get-Date -Format o) + '] ' + $message) -Encoding UTF8
+    }} catch {{}}
+    [Console]::Error.WriteLine($message)
+    exit 1
 }}
-if (-not $created) {{ throw 'Failed to create Windows TUN helper service' }}
-Start-Service -Name $serviceName
+try {{
+    $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+    if ($existing) {{
+        Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
+        & sc.exe delete $serviceName | Out-Null
+        Start-Sleep -Milliseconds 600
+    }}
+    New-Item -ItemType Directory -Force -Path $helperDir | Out-Null
+    Set-Content -LiteralPath $logPath -Value ('[' + (Get-Date -Format o) + '] install start') -Encoding UTF8
+    $copied = $false
+    for ($i = 0; $i -lt 10; $i++) {{
+        try {{
+            Copy-Item -LiteralPath {helper_src_q} -Destination $helperDst -Force
+            Copy-Item -LiteralPath {kernel_src_q} -Destination $kernelDst -Force
+            $copied = $true
+            break
+        }} catch {{
+            Start-Sleep -Milliseconds 400
+        }}
+    }}
+    if (-not $copied) {{ throw 'Failed to copy TUN helper files (target may still be locked by running service)' }}
+    & icacls $helperDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' ('*' + $ownerSid + ':(OI)(CI)RX') | Out-Null
+    if ($LASTEXITCODE -ne 0) {{ throw ('icacls failed with exit code ' + $LASTEXITCODE) }}
+    $created = $false
+    $lastError = $null
+    for ($i = 0; $i -lt 10; $i++) {{
+        try {{
+            New-Service -Name $serviceName -BinaryPathName $binaryPath -DisplayName 'sing-box TUN Helper' -StartupType Automatic | Out-Null
+            $created = $true
+            break
+        }} catch {{
+            $lastError = $_
+            Start-Sleep -Milliseconds 500
+        }}
+    }}
+    if (-not $created) {{ throw ('Failed to create Windows TUN helper service: ' + ($lastError | Out-String).Trim()) }}
+    Start-Service -Name $serviceName
+    $status = (Get-Service -Name $serviceName).Status
+    if ($status.ToString() -ne 'Running') {{ throw ('Windows TUN helper service is not running: ' + $status) }}
+    Add-Content -LiteralPath $logPath -Value ('[' + (Get-Date -Format o) + '] install ok') -Encoding UTF8
+    exit 0
+}} catch {{
+    Fail (($_ | Out-String).Trim())
+}}
 "#,
         service_q = ps_quote(SERVICE_LABEL),
         dir_q = ps_quote(&install_dir.to_string_lossy()),
         helper_dst_q = ps_quote(&helper_dst.to_string_lossy()),
         kernel_dst_q = ps_quote(&kernel_dst.to_string_lossy()),
         binary_q = ps_quote(&binary_path),
+        owner_sid_q = ps_quote(owner_sid),
+        log_name_q = ps_quote(WINDOWS_INSTALL_LOG_NAME),
         helper_src_q = ps_quote(&helper_source.to_string_lossy()),
         kernel_src_q = ps_quote(&kernel_source.to_string_lossy()),
-        owner_sid_q = ps_quote(owner_sid),
     )
 }
 
@@ -519,9 +604,17 @@ $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
 if ($existing) {{
     Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue
     & sc.exe delete $serviceName | Out-Null
-    Start-Sleep -Milliseconds 600
+    for ($i = 0; $i -lt 20; $i++) {{
+        if (-not (Get-Service -Name $serviceName -ErrorAction SilentlyContinue)) {{ break }}
+        Start-Sleep -Milliseconds 250
+    }}
 }}
-Remove-Item -LiteralPath $helperDir -Recurse -Force -ErrorAction SilentlyContinue
+for ($i = 0; $i -lt 10; $i++) {{
+    if (-not (Test-Path -LiteralPath $helperDir)) {{ break }}
+    Remove-Item -LiteralPath $helperDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (-not (Test-Path -LiteralPath $helperDir)) {{ break }}
+    Start-Sleep -Milliseconds 300
+}}
 "#,
         service_q = ps_quote(SERVICE_LABEL),
         dir_q = ps_quote(&install_dir.to_string_lossy()),
@@ -634,7 +727,7 @@ fn run_admin_script(script: &str, action: &str) -> Result<(), String> {
     let mut bytes = vec![0xEF, 0xBB, 0xBF];
     bytes.extend_from_slice(script.as_bytes());
     fs::write(&script_path, bytes).map_err(|e| format!("写入服务脚本失败: {}", e))?;
-    let outer = "Start-Process -FilePath 'powershell.exe' -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-WindowStyle','Hidden','-File', ('\"' + $env:SINGBOX_SERVICE_SCRIPT + '\"')) -PassThru | ForEach-Object { exit $_.ExitCode }";
+    let outer = build_windows_elevation_command(&script_path);
     let mut cmd = Command::new("powershell");
     cmd.args([
         "-NoProfile",
@@ -642,22 +735,41 @@ fn run_admin_script(script: &str, action: &str) -> Result<(), String> {
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        outer,
-    ])
-    .env("SINGBOX_SERVICE_SCRIPT", &script_path);
+        &outer,
+    ]);
     crate::desktop::platform::configure_std_command(&mut cmd);
+    // 外层命令内部显式 WaitForExit，所以此处返回时提权子进程已经结束，可以安全删除临时脚本。
     let output = cmd.output();
     let _ = fs::remove_file(&script_path);
     let output = output.map_err(|e| format!("执行 powershell 提权失败: {}", e))?;
     if output.status.success() {
         return Ok(());
     }
+    let code = output.status.code();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     let lower = stderr.to_lowercase();
-    if lower.contains("canceled") || lower.contains("cancelled") || lower.contains("1223") {
+    if code == Some(1223)
+        || lower.contains("canceled")
+        || lower.contains("cancelled")
+        || lower.contains("1223")
+        || lower.contains("用户取消")
+    {
         return Err("已取消管理员授权".to_string());
     }
-    Err(format!("服务操作失败: {}", stderr))
+    let mut message = format!(
+        "服务操作失败（退出码 {}）",
+        code.map(|value| value.to_string())
+            .unwrap_or_else(|| "未知".to_string())
+    );
+    if !stderr.is_empty() {
+        message.push_str(&format!(": {}", stderr));
+    }
+    if action == "install" {
+        if let Some(log_tail) = windows_install_log_tail() {
+            message.push_str(&format!("；安装日志: {}", log_tail));
+        }
+    }
+    Err(message)
 }
 
 fn wait_until_ready(timeout: Duration) -> bool {
@@ -939,9 +1051,30 @@ mod tests {
             "'C:\\Users\\O''Brien\\AppData\\Local\\sing-box-windows\\sing-box\\sing-box.exe'"
         ));
         assert!(script.contains("Start-Service -Name $serviceName"));
+        assert!(script.contains("*S-1-5-18:(OI)(CI)F"));
+        assert!(script.contains("*S-1-5-32-544:(OI)(CI)F"));
+        assert!(script.contains("tun-helper-install.log"));
+        assert!(script.contains("Fail (($_ | Out-String).Trim())"));
         let uninstall =
             build_windows_uninstall_script(Path::new(r"C:\ProgramData\cn.moncn.singbox"));
         assert!(uninstall.contains("sc.exe delete $serviceName"));
         assert!(uninstall.contains("Remove-Item -LiteralPath $helperDir -Recurse -Force"));
+        assert!(uninstall.contains("Test-Path -LiteralPath $helperDir"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_elevation_command_waits_and_propagates_exit_code() {
+        let command = build_windows_elevation_command(Path::new(
+            r"C:\Users\O'Brien\AppData\Local\Temp\singbox-tun-service-install-1.ps1",
+        ));
+        assert!(command.contains("$elevated.WaitForExit()"));
+        assert!(command.contains("exit $elevated.ExitCode"));
+        assert!(!command.contains("ForEach-Object"));
+        assert!(command.contains("$nativeCode -eq 1223"));
+        assert!(command.contains("InnerException.NativeErrorCode"));
+        assert!(command.contains(
+            "$scriptPath = 'C:\\Users\\O''Brien\\AppData\\Local\\Temp\\singbox-tun-service-install-1.ps1'"
+        ));
     }
 }

@@ -183,18 +183,24 @@ const KERNEL_TAB_GUARD = "items.filter((item) => item.key !== 'kernel')"
 
 const ALLOWED_DESKTOP_ONLY_CALLS = [
   {
-    file: 'src/views/HomeView.vue',
-    method: 'getStatus',
-    reason:
-      'sudo 状态查询在 ensurePrivilege 回调里，只有切系统代理 / TUN 时才触发；' +
-      '两张卡片在移动端都按 supportsSystemProxy 隐藏',
-    guard: { file: 'src/views/HomeView.vue', text: 'v-if="supportsSystemProxy"' },
+    file: 'src/boot/useAppBootstrap.ts',
+    method: 'maybeUpdateTunService',
+    reason: 'TUN 辅助服务只在桌面端存在，启动时的升级检查包在 if (!isMobile.value) 内',
+    guard: {
+      file: 'src/boot/useAppBootstrap.ts',
+      text: 'if (!isMobile.value) {\n      void systemService.maybeUpdateTunService()',
+    },
   },
   {
     file: 'src/views/HomeView.vue',
-    method: 'restartAsAdmin',
-    reason: '按钮条件是 v-if="isWindowsPlatform && !isAdmin"，移动端 isWindowsPlatform 为 false',
-    guard: { file: 'src/views/HomeView.vue', text: 'isWindowsPlatform && !isAdmin' },
+    method: 'ensureTunService',
+    reason:
+      'TUN 辅助服务安装只在 ensurePrivilege 回调里触发，唯一入口是 TUN 开关；' +
+      '移动端没有 TUN 卡片（按 supportsSystemProxy 隐藏）',
+    guard: {
+      file: 'src/views/HomeView.vue',
+      text: '<div v-if="supportsSystemProxy" class="control-card" :class="{ active: tunProxyEnabled }">',
+    },
   },
   {
     file: 'src/views/HomeView.vue',

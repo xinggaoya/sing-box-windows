@@ -141,7 +141,7 @@ export default {
     },
     tunService: {
       installing:
-        'Installing the macOS TUN helper service (only the kernel runs as administrator; the app stays unprivileged)…',
+        'Installing the TUN helper service (only the kernel runs as administrator; the app stays unprivileged)…',
     },
     sudoPassword: {
       title: 'System password required',

@@ -68,13 +68,13 @@ pub fn is_elevated() -> bool {
 
 /// 当前环境能否以 TUN 所需的权限运行内核。
 ///
-/// - **Unix**：内核可通过 `sudo` 单独提权，应用本身无需 root → 恒为 `true`；
-/// - **Windows**：TUN 需要 Administrator token，因此要求「进程已提权」
-///   或「已就绪的提权启动通道可用」。
+/// - **Unix**：内核可通过 `sudo`/特权 helper 单独提权，应用本身无需 root → 恒为 `true`；
+/// - **Windows**：TUN 由 SYSTEM 权限的辅助服务运行（按需安装），提权启动通道恒可用；
+///   服务是否与当前内核一致在真正启动 TUN 时校验。
 ///
 /// 供 `proxy_service::platform_policy` 判定运行态是否能真的启用 TUN。
 pub fn can_run_tun_kernel() -> bool {
-    // Unix：内核可用 `sudo` 单独提权 → 提权通道始终可用（应用本身无需 root）
-    // Windows：需要进程已提权，或已就绪的提权启动通道可用
+    // Unix：内核可用 `sudo`/特权 helper 单独提权 → 提权通道始终可用（应用本身无需 root）
+    // Windows：TUN 辅助服务提供提权启动通道（按需安装）→ 始终可用
     is_elevated() || platform::elevated_launch_available()
 }

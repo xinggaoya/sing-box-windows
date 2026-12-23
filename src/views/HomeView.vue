@@ -172,10 +172,9 @@
 <script lang="ts" setup>
 import { computed, ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useDialog, useMessage, type DialogReactive } from 'naive-ui'
+import { useMessage } from 'naive-ui'
 import {
   PowerOutline,
-  ShieldCheckmarkOutline,
   GlobeOutline,
   FlashOutline,
   RadioOutline,
@@ -191,7 +190,6 @@ import { useKernelStore } from '@/stores/kernel/KernelStore'
 import { useTrafficStore } from '@/stores/kernel/TrafficStore'
 import { useConnectionStore } from '@/stores/kernel/ConnectionStore'
 import { useProxyStore } from '@/stores/kernel/ProxyStore'
-import { sudoService } from '@/services/sudo-service'
 import { systemService } from '@/services/system-service'
 import PortSettingsDialog from '@/components/common/PortSettingsDialog.vue'
 import KernelDiagnosisCard from '@/components/kernel/KernelDiagnosisCard.vue'
@@ -223,7 +221,7 @@ const {
 } = useKernelStatus(kernelStore)
 // 运行环境探测（平台 / 管理员权限）与节点模式（Clash mode）逻辑已抽到 composables：
 // 前者决定 TUN 可用性，后者决定 sing-box 内部路由策略，与代理开关是三件不同的事。
-const { platform, isWindowsPlatform, detectPlatform, checkAdmin } = useHomeEnvironment()
+const { detectPlatform, checkAdmin } = useHomeEnvironment()
 
 // 平台能力开关：移动端没有系统代理 / TUN（VPN 接管全部流量），
 // 主操作也从「重启内核」变成「连接 / 断开 VPN」。

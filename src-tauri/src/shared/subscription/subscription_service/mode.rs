@@ -117,9 +117,9 @@ async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, Str
     let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let config = ApiClientConfig::localhost(
-        crate::shared::system::proxy_runtime::active_api_port(app_config.api_port),
-    );
+    let config = ApiClientConfig::localhost(crate::shared::system::proxy_runtime::active_api_port(
+        app_config.api_port,
+    ));
 
     // 桌面端 = gRPC-Web（TCP 端口）；移动端 = 原生 gRPC（unix socket）。
     #[cfg(desktop)]

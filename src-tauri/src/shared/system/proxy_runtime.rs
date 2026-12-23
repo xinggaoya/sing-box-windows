@@ -31,7 +31,11 @@ static ACTIVE_API_PORT: AtomicU16 = AtomicU16::new(0);
 
 pub fn active_api_port(configured: u16) -> u16 {
     let active = ACTIVE_API_PORT.load(Ordering::SeqCst);
-    if active == 0 { configured } else { active }
+    if active == 0 {
+        configured
+    } else {
+        active
+    }
 }
 
 pub fn set_active_api_port(port: u16) {
