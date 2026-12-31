@@ -15,6 +15,7 @@ import type {
   ServicesDataPayload,
   TrayNavigatePayload,
   TrayToggleProxyFeaturePayload,
+  WifiProxyStatusChangedPayload,
 } from '@/types/events'
 
 export const APP_EVENTS = {
@@ -46,6 +47,7 @@ export const APP_EVENTS = {
   trayActionRestartKernel: 'tray-action-restart-kernel',
   trayActionSwitchProxyMode: 'tray-action-switch-proxy-mode',
   trayRuntimeStateUpdated: 'tray-runtime-state-updated',
+  wifiProxyStatusChanged: 'wifi-proxy-status-changed',
 } as const
 
 export type AppEventName = (typeof APP_EVENTS)[keyof typeof APP_EVENTS]
@@ -85,4 +87,5 @@ export type AppEventPayloads = {
   [APP_EVENTS.trayActionRestartKernel]: unknown
   [APP_EVENTS.trayActionSwitchProxyMode]: TrayToggleProxyFeaturePayload
   [APP_EVENTS.trayRuntimeStateUpdated]: unknown
+  [APP_EVENTS.wifiProxyStatusChanged]: WifiProxyStatusChangedPayload
 }

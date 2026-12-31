@@ -24,6 +24,7 @@ const DESKTOP = {
   supports_tray: true,
   supports_window_controls: true,
   supports_kernel_management: true,
+  supports_wifi_proxy_switch: true,
 }
 
 const MOBILE = {
@@ -37,6 +38,7 @@ const MOBILE = {
   supports_tray: false,
   supports_window_controls: false,
   supports_kernel_management: false,
+  supports_wifi_proxy_switch: false,
 }
 
 describe('usePlatformCapabilities', () => {
@@ -47,8 +49,14 @@ describe('usePlatformCapabilities', () => {
 
   it('桌面端保留全部桌面能力', async () => {
     mockGet.mockResolvedValue(DESKTOP)
-    const { load, isMobile, supportsSystemProxy, supportsTray, supportsWindowControls } =
-      usePlatformCapabilities()
+    const {
+      load,
+      isMobile,
+      supportsSystemProxy,
+      supportsTray,
+      supportsWindowControls,
+      supportsWifiProxySwitch,
+    } = usePlatformCapabilities()
 
     await load()
 
@@ -56,12 +64,19 @@ describe('usePlatformCapabilities', () => {
     expect(supportsSystemProxy.value).toBe(true)
     expect(supportsTray.value).toBe(true)
     expect(supportsWindowControls.value).toBe(true)
+    expect(supportsWifiProxySwitch.value).toBe(true)
   })
 
   it('移动端关闭桌面专属能力', async () => {
     mockGet.mockResolvedValue(MOBILE)
-    const { load, isMobile, supportsSystemProxy, supportsTray, supportsWindowControls } =
-      usePlatformCapabilities()
+    const {
+      load,
+      isMobile,
+      supportsSystemProxy,
+      supportsTray,
+      supportsWindowControls,
+      supportsWifiProxySwitch,
+    } = usePlatformCapabilities()
 
     await load()
 
@@ -69,6 +84,7 @@ describe('usePlatformCapabilities', () => {
     expect(supportsSystemProxy.value).toBe(false)
     expect(supportsTray.value).toBe(false)
     expect(supportsWindowControls.value).toBe(false)
+    expect(supportsWifiProxySwitch.value).toBe(false)
   })
 
   it('探测失败时按桌面端兜底（不丢桌面功能）', async () => {

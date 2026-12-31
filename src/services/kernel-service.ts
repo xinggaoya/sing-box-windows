@@ -342,9 +342,9 @@ class KernelService {
   }
 
   /**
-   * 切换节点代理模式 (Global/Rule)
+   * 切换节点代理模式 (Global/Rule/Direct)
    */
-  async switchNodeProxyMode(mode: 'global' | 'rule'): Promise<string> {
+  async switchNodeProxyMode(mode: 'global' | 'rule' | 'direct'): Promise<string> {
     return invokeWithAppContext<string>(
       'toggle_proxy_mode',
       { mode },

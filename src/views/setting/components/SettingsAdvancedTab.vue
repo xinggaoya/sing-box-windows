@@ -31,6 +31,8 @@
       <n-switch :value="props.appStore.allowLanAccess" @update:value="props.onLanAccessChange" />
     </div>
 
+    <SettingsWifiProxyCard v-if="supportsWifiProxySwitch" />
+
     <h3 class="setting-section-title">{{ t('setting.proxyAdvanced.title') }}</h3>
 
     <div class="collapsible-header" @click="toggleSection('proxy')">
@@ -442,6 +444,8 @@ import { useProxyStore } from '@/stores/kernel/ProxyStore'
 import { useLogStore } from '@/stores/kernel/LogStore'
 import { useI18n } from 'vue-i18n'
 import { systemService } from '@/services/system-service'
+import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
+import SettingsWifiProxyCard from '@/views/setting/components/SettingsWifiProxyCard.vue'
 
 type LabeledOption = { label: string; value: string }
 type AppStoreLike = ReturnType<typeof useAppStore>
@@ -459,6 +463,7 @@ const props = defineProps<{
 
 const message = useMessage()
 const { t } = useI18n()
+const { supportsWifiProxySwitch } = usePlatformCapabilities()
 const proxyStore = useProxyStore()
 const logStore = useLogStore()
 

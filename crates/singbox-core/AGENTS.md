@@ -8,6 +8,7 @@
 | ---- | ---- |
 | `model/state_model.rs` | 应用配置模型（`AppConfig`，55 个字段）、订阅、自定义规则 |
 | `model/custom_rule.rs` | 自定义规则的 CRUD 数据模型 |
+| `model/wifi_proxy.rs` | Windows Wi-Fi 自动切换策略模型与纯规则求值逻辑（`evaluate_wifi_policy`） |
 | `model/entity/` | 实体模型（`config_model` / `github_model`），供 ts-rs 导出 |
 | `tun_profile.rs` | TUN 适配器参数归一化与 inbound 渲染 |
 | `config/config_intent.rs` | `AppConfig` → 配置语义的**唯一映射点**（生成 / 补丁共用） |

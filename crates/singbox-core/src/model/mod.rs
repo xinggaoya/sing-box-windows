@@ -6,9 +6,14 @@
 pub mod custom_rule;
 pub mod entity;
 pub mod state_model;
+pub mod wifi_proxy;
 
 pub use custom_rule::CustomRule;
 pub use state_model::{
     AppConfig, LocaleConfig, StartupPreferences, Subscription, ThemeConfig, UpdateConfig,
     WindowConfig,
+};
+pub use wifi_proxy::{
+    evaluate_wifi_policy, WifiDecision, WifiDisconnectedAction, WifiProbeState, WifiProxyAction,
+    WifiProxyConfig, WifiRuleMode, WifiStatus, WIFI_PROXY_STORAGE_KEY,
 };

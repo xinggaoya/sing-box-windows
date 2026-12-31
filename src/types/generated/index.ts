@@ -7,6 +7,12 @@ export type { Subscription } from './Subscription'
 export type { CustomRule } from './CustomRule'
 export type { CustomRuleAction } from './CustomRuleAction'
 export type { CustomRuleMatchType } from './CustomRuleMatchType'
+export type { WifiProxyConfig } from './WifiProxyConfig'
+export type { WifiRuleMode } from './WifiRuleMode'
+export type { WifiProxyAction } from './WifiProxyAction'
+export type { WifiDisconnectedAction } from './WifiDisconnectedAction'
+export type { WifiProbeState } from './WifiProbeState'
+export type { WifiStatus } from './WifiStatus'
 
 // sing-box 1.14 gRPC API 数据类型（Rust `app/singbox_api/types.rs` 经 ts-rs 导出）
 export type { Groups } from './Groups'

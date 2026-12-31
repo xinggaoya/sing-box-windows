@@ -23,23 +23,24 @@ src/
 
 ## WHERE TO LOOK
 
-| Task                        | Location                                                                                                              | Notes                                                                                     |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| 应用启动初始化顺序          | `boot/useAppBootstrap.ts`                                                                                             | store 初始化、事件桥、清理函数                                                            |
-| 后端命令调用封装            | `services/invoke-client.ts`                                                                                           | 自动上下文注入（端口等）                                                                  |
-| 后端事件监听                | `services/event-service.ts`                                                                                           | traffic/log/connection 入口                                                               |
-| 内核业务前端编排            | `services/kernel-service.ts`                                                                                          | 命令调用最集中                                                                            |
-| 内核安装态 / 启动失败归因   | `stores/kernel/KernelStore.ts` + `composables/useKernelDiagnosis.ts` + `components/kernel/KernelDiagnosisCard.vue`    | 「已安装」看文件层（`installState`），「运行中」看 `version`；两者不得混用                |
-| 路由行为（含托盘）          | `router/index.ts`                                                                                                     | `/blank` 逻辑关键                                                                         |
-| 节点选择 / 测速             | `services/proxy-service.ts` + `stores/kernel/ProxyStore.ts`                                                           | gRPC API（sing-box 1.14+）                                                                |
-| 规则页（只读 + 自定义规则） | `views/RulesView.vue`                                                                                                 | 运行时路由规则只读（`get_route_rules` 读活动配置文件）+ 自定义规则 CRUD 面板              |
-| 自定义规则前端接线          | `services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`                                                | 走文件+重启路径，与运行时规则语义不同，UI 需区分                                          |
-| 出站总览 / 网络诊断         | `views/OutboundsView.vue` + `composables/useOutboundList.ts` + `views/setting/components/SettingsDiagnosticsCard.vue` | 「出站」独立页（路由 `/outbounds`）与维护页诊断视图；代理页不得挂出站总览 UI              |
-| 设计系统 / 主题             | `assets/tokens.css` + `stores/app/ThemeStore.ts`                                                                      | Indigo 三层 token，主题覆盖 `--primary-*`                                                 |
-| 资源清理                    | `composables/useCleanup.ts`                                                                                           | 组件卸载统一清理监听/定时器                                                               |
-| 高级设置表单                | `views/setting/useAdvancedSettingsForm.ts` + `components/SettingsAdvancedTab.vue`                                     | sing-box 高级选项（DNS / 规则 / 实验性）；文案一律走 locale 语言包                        |
-| TUN 切换 / 提权             | `composables/useTunToggle.ts`                                                                                         | 统一状态机；平台提权经 `ensurePrivilege` 注入，首页与托盘共用 `ensureWindowsTunPrivilege` |
-| 窗口按钮模式                | `composables/useWindowChrome.ts` + `components/layout/AppHeader.vue`                                                  | macOS 用系统红绿灯（顶栏留白、不画自绘按钮）；其余平台自绘；拿不到则回退自绘              |
+| Task                        | Location                                                                                                                     | Notes                                                                                         |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| 应用启动初始化顺序          | `boot/useAppBootstrap.ts`                                                                                                    | store 初始化、事件桥、清理函数                                                                |
+| 后端命令调用封装            | `services/invoke-client.ts`                                                                                                  | 自动上下文注入（端口等）                                                                      |
+| 后端事件监听                | `services/event-service.ts`                                                                                                  | traffic/log/connection 入口                                                                   |
+| 内核业务前端编排            | `services/kernel-service.ts`                                                                                                 | 命令调用最集中                                                                                |
+| 内核安装态 / 启动失败归因   | `stores/kernel/KernelStore.ts` + `composables/useKernelDiagnosis.ts` + `components/kernel/KernelDiagnosisCard.vue`           | 「已安装」看文件层（`installState`），「运行中」看 `version`；两者不得混用                    |
+| 路由行为（含托盘）          | `router/index.ts`                                                                                                            | `/blank` 逻辑关键                                                                             |
+| 节点选择 / 测速             | `services/proxy-service.ts` + `stores/kernel/ProxyStore.ts`                                                                  | gRPC API（sing-box 1.14+）                                                                    |
+| 规则页（只读 + 自定义规则） | `views/RulesView.vue`                                                                                                        | 运行时路由规则只读（`get_route_rules` 读活动配置文件）+ 自定义规则 CRUD 面板                  |
+| 自定义规则前端接线          | `services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`                                                       | 走文件+重启路径，与运行时规则语义不同，UI 需区分                                              |
+| 出站总览 / 网络诊断         | `views/OutboundsView.vue` + `composables/useOutboundList.ts` + `views/setting/components/SettingsDiagnosticsCard.vue`        | 「出站」独立页（路由 `/outbounds`）与维护页诊断视图；代理页不得挂出站总览 UI                  |
+| 设计系统 / 主题             | `assets/tokens.css` + `stores/app/ThemeStore.ts`                                                                             | Indigo 三层 token，主题覆盖 `--primary-*`                                                     |
+| 资源清理                    | `composables/useCleanup.ts`                                                                                                  | 组件卸载统一清理监听/定时器                                                                   |
+| 高级设置表单                | `views/setting/useAdvancedSettingsForm.ts` + `components/SettingsAdvancedTab.vue`                                            | sing-box 高级选项（DNS / 规则 / 实验性）；文案一律走 locale 语言包                            |
+| Windows Wi-Fi 自动切换 UI   | `services/wifi-proxy-service.ts` + `views/setting/components/SettingsWifiProxyCard.vue` + `views/setting/wifi-proxy-form.ts` | 按 `supportsWifiProxySwitch` 能力开关仅在 Windows 挂载；监听 `wifi-proxy-status-changed` 事件 |
+| TUN 切换 / 提权             | `composables/useTunToggle.ts`                                                                                                | 统一状态机；平台提权经 `ensurePrivilege` 注入，首页与托盘共用 `ensureWindowsTunPrivilege`     |
+| 窗口按钮模式                | `composables/useWindowChrome.ts` + `components/layout/AppHeader.vue`                                                         | macOS 用系统红绿灯（顶栏留白、不画自绘按钮）；其余平台自绘；拿不到则回退自绘                  |
 
 ## CONVENTIONS (FRONTEND ONLY)
 

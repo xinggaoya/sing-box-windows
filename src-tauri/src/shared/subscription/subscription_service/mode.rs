@@ -5,8 +5,8 @@ use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
 use tauri::AppHandle;
 use tracing::{info, warn};
 
-/// 支持的代理模式（与前端 HomeView 的节点模式开关一致）
-pub const PROXY_MODES: [&str; 2] = ["global", "rule"];
+/// 支持的代理模式（与 sing-box 路由规则及前端节点模式开关一致）
+pub const PROXY_MODES: [&str; 3] = ["global", "rule", "direct"];
 
 /// 切换代理模式的实现入口。
 ///

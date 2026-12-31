@@ -316,14 +316,27 @@ pub fn run() {
                 )
                 .await;
 
+                // Windows Wi-Fi 启停内核门禁：若当前 Wi-Fi 命中「关闭代理」规则，
+                // 启动期直接跳过拉起内核，避免启动后又立刻停核。
+                #[cfg(desktop)]
+                let suppress_kernel_start =
+                    crate::desktop::system::wifi_proxy::should_suppress_kernel_autostart(
+                        &app_handle,
+                    )
+                    .await;
+                #[cfg(not(desktop))]
+                let suppress_kernel_start = false;
+
                 // 后端启动后立即尝试自动管理内核（尊重 auto_start_kernel 设置）
                 // 桌面端 = 拉起外置进程；移动端 = 交由 KernelRuntime 实现（进程内 libbox）。
-                crate::shared::system::kernel_runtime::auto_manage_kernel(
-                    &app_handle,
-                    false,
-                    "app-start",
-                )
-                .await;
+                if !suppress_kernel_start {
+                    crate::shared::system::kernel_runtime::auto_manage_kernel(
+                        &app_handle,
+                        false,
+                        "app-start",
+                    )
+                    .await;
+                }
 
                 #[cfg(desktop)]
                 {
@@ -457,6 +470,15 @@ pub fn run() {
             crate::desktop::system::system_service::wait_for_network_ready,
             #[cfg(desktop)]
             crate::desktop::system::system_service::open_devtools,
+            // System - Windows Wi-Fi 自动切换代理命令（桌面专属，非 Windows 返回 Unsupported）
+            #[cfg(desktop)]
+            crate::desktop::system::wifi_proxy::commands::get_wifi_proxy_config,
+            #[cfg(desktop)]
+            crate::desktop::system::wifi_proxy::commands::save_wifi_proxy_config,
+            #[cfg(desktop)]
+            crate::desktop::system::wifi_proxy::commands::get_wifi_status,
+            #[cfg(desktop)]
+            crate::desktop::system::wifi_proxy::commands::apply_wifi_proxy_policy,
             crate::shared::system::backup_service::backup_export_snapshot,
             crate::shared::system::backup_service::backup_import_snapshot,
             // System - Sudo service commands (Linux/macOS TUN 提权)

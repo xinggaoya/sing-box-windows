@@ -180,8 +180,45 @@ test('共享层不含 crate::desktop 引用', () => {
  * 每条都要写清「为什么不可达」——只写文件与方法名等于没写。
  */
 const KERNEL_TAB_GUARD = "items.filter((item) => item.key !== 'kernel')"
+const WIFI_PROXY_CARD_GUARD = '<SettingsWifiProxyCard v-if="supportsWifiProxySwitch" />'
 
 const ALLOWED_DESKTOP_ONLY_CALLS = [
+  {
+    file: 'src/views/setting/components/SettingsWifiProxyCard.vue',
+    method: 'getWifiProxyConfig',
+    reason: '仅由 Windows 专属的 SettingsWifiProxyCard 挂载时调用；移动端按 supportsWifiProxySwitch 隐藏整张卡片',
+    guard: {
+      file: 'src/views/setting/components/SettingsAdvancedTab.vue',
+      text: WIFI_PROXY_CARD_GUARD,
+    },
+  },
+  {
+    file: 'src/views/setting/components/SettingsWifiProxyCard.vue',
+    method: 'saveWifiProxyConfig',
+    reason: '仅由 Windows 专属的 SettingsWifiProxyCard 保存按钮触发；移动端按 supportsWifiProxySwitch 隐藏整张卡片',
+    guard: {
+      file: 'src/views/setting/components/SettingsAdvancedTab.vue',
+      text: WIFI_PROXY_CARD_GUARD,
+    },
+  },
+  {
+    file: 'src/views/setting/components/SettingsWifiProxyCard.vue',
+    method: 'getWifiStatus',
+    reason: '仅由 Windows 专属的 SettingsWifiProxyCard 探测状态时调用；移动端按 supportsWifiProxySwitch 隐藏整张卡片',
+    guard: {
+      file: 'src/views/setting/components/SettingsAdvancedTab.vue',
+      text: WIFI_PROXY_CARD_GUARD,
+    },
+  },
+  {
+    file: 'src/views/setting/components/SettingsWifiProxyCard.vue',
+    method: 'applyWifiProxyPolicy',
+    reason: '仅由 Windows 专属的 SettingsWifiProxyCard 立即应用按钮触发；移动端按 supportsWifiProxySwitch 隐藏整张卡片',
+    guard: {
+      file: 'src/views/setting/components/SettingsAdvancedTab.vue',
+      text: WIFI_PROXY_CARD_GUARD,
+    },
+  },
   {
     file: 'src/boot/useAppBootstrap.ts',
     method: 'maybeUpdateTunService',

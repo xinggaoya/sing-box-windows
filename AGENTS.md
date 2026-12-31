@@ -87,8 +87,9 @@
 | 移动端（安卓）桥接   | `src-tauri/src/mobile/android.rs` + `src-tauri/mobile/kotlin/cn/moncn/singbox/vpn/` | Rust → Kotlin 用 Tauri 插件 `run_mobile_plugin`；Kotlin → Rust 用「标记 + Rust 轮询」 |
 | 平台边界守护         | `scripts/mobile-platform-boundaries.test.mjs` | 共享层不得直接引用平台模块（否则 iOS target 编译不过）；`shared/` 不得引用 `crate::desktop::*`；移动端可见范围内对桌面专属命令的调用点白名单 |
 | 旧安卓数据迁移       | `src-tauri/src/mobile/legacy_migration.rs` | 同一个 `applicationId` → 数据原地保留；迁移 `singbox.json` / `subscriptions.json` 与 SharedPreferences |
-| 平台能力开关（后端） | `src-tauri/src/shared/system/platform_info.rs` | 系统代理 / 提权 / 托盘 / 窗口按钮 / 下载内核 / 应用内更新的开关集合 |
+| 平台能力开关（后端） | `src-tauri/src/shared/system/platform_info.rs` | 系统代理 / 提权 / 托盘 / 窗口按钮 / 下载内核 / 应用内更新 / Windows Wi-Fi 切换的开关集合 |
 | 平台能力开关（前端） | `src/composables/usePlatformCapabilities.ts` | 模块级单例；前端只按开关显隐，不写平台分支 |
+| Windows Wi-Fi 自动切换 | `crates/singbox-core/src/model/wifi_proxy.rs` + `src-tauri/src/desktop/system/wifi_proxy/` + `src/views/setting/components/SettingsWifiProxyCard.vue` | 动态加载 `wlanapi.dll`（ACM 通知 + 低频兜底），支持直连/代理模式、启停内核、系统代理切换与启动期停核门禁；存 `generic_config` key=`wifi_proxy_policy` |
 | 移动端界面           | `src/components/layout/MobileTabBar.vue` + `src/views/HomeView.vue` | 底部 Tab 导航；首页主操作 = 连接/断开 VPN |
 | iOS 落点             | `docs/mobile-platform-extension.md` | 业务逻辑三层零改动可复用；平台壳需新增 `mobile/ios.rs` |
 | 原生 gRPC 传输       | `crates/singbox-api/src/transport/grpc_native.rs` | 移动端：h2 over unix socket（`command.sock`）；桌面端用 `grpc_web.rs` |

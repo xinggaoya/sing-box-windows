@@ -1,6 +1,7 @@
 // 事件载荷类型定义，供前端监听使用
 
 import type { ServiceList } from '@/types/generated/ServiceList'
+import type { WifiStatus } from '@/types/generated/WifiStatus'
 
 export interface TrafficDataPayload {
   up: number
@@ -185,3 +186,5 @@ export interface TrayToggleProxyFeaturePayload {
   feature: 'systemProxy' | 'tun'
   enabled: boolean
 }
+
+export type WifiProxyStatusChangedPayload = WifiStatus

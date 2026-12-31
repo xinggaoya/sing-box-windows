@@ -34,6 +34,9 @@ pub async fn start_background_tasks(app: &AppHandle) {
             error!("后台内核健康检查任务结束，原因: {}", e);
         }
     });
+
+    // Windows 按 Wi-Fi SSID 自动切换代理监听（非 Windows 为空操作）
+    crate::desktop::system::wifi_proxy::start_wifi_monitor(app).await;
 }
 
 /// 等待存储服务就绪，超时则返回错误而不是永久空转。
