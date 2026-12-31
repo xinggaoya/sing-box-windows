@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "sing-box-windows",
-  "version": "2.6.3",
+  "version": "2.7.0",
   "identifier": "cn.moncn.singbox",
   "build": {
     "frontendDist": "../dist",
@@ -30,7 +30,6 @@
   },
   "bundle": {
     "active": true,
-    "externalBin": ["binaries/singbox-tun-helper"],
     "windows": {
       "nsis": {
         "installerHooks": "installer-hooks.nsh"

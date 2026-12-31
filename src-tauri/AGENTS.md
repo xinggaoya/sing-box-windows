@@ -34,7 +34,7 @@ src-tauri/
 | 应用内更新     | `src/shared/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater；macOS 下载 DMG 后自动挂载由用户拖拽 |
 | 平台差异实现   | `src/desktop/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
-| 三端 TUN 辅助服务 | `src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | macOS LaunchDaemon + Unix socket / Linux systemd + Unix socket / Windows Service (SCM) + Named Pipe；连接即会话租约；GUI 不提权、不保存密码；helper 只运行特权目录下的 sing-box 副本；`bundle.externalBin` 打包 sidecar，wrapper 预构建 `singbox-tun-helper` |
+| 三端 TUN 辅助服务 | `src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | macOS LaunchDaemon + Unix socket / Linux systemd + Unix socket / Windows Service (SCM) + Named Pipe；连接即会话租约；GUI 不提权、不保存密码；helper 只运行特权目录下的 sing-box 副本；`bundle.externalBin` 只写在桌面平台配置（`tauri.{windows,linux,macos}.conf.json`）打包 sidecar，wrapper 预构建 `singbox-tun-helper`，`pnpm tauri prepare-helper` 单独生成 host sidecar 供 CI / 本地 cargo 门禁使用 |
 | 窗口原生外观   | `src/desktop/system/window_chrome.rs` + `tauri.macos.conf.json` + `tauri.linux.conf.json` | macOS 在**建窗期**就是原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Linux 建窗期打开透明窗口，页面 CSS 用 `clip-path` 画圆角；后端只探测不切换；`get_window_control_mode` 回读结果给前端；`persisted_window_state_flags()` 排除 `StateFlags::DECORATIONS`（窗口状态插件不得还原装饰） |
 | 日志目录 / 写入器   | `src/shared/utils/log_util.rs` | 日志目录、轮转、清理任务、全局 fmt subscriber |
 
@@ -54,6 +54,7 @@ src-tauri/
 ## COMMANDS
 
 ```bash
+pnpm tauri prepare-helper   # 直接跑 cargo clippy/test 前：生成 host 版 TUN helper sidecar（build.rs 校验 externalBin）
 cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --workspace --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml --workspace
@@ -67,7 +68,7 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 - **「已安装」与「运行中」是两件事**：状态接口 `kernel_get_status_enhanced_v2` 里的 `version` 取自**运行中**内核的 gRPC `GetVersion`，内核一停就是 `null`；文件层事实走 `installed` / `installed_version` / `install_state`（由 `installation.rs` 给出）。前端**不得**用 `version` 判断「内核是否已安装」——那会把「内核没在跑」误报成「未安装」。
 - **内嵌内核 1.14.4**：`src-tauri/resources/kernel/<平台>/<架构>/`（gitignore，构建期 `pnpm kernel:fetch` 拉取，覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）。升级内核时先 diff 上游 proto 与 `service/api/web_bridge.go`——1.14.0→1.14.4 这段**逐字节未变**，所以 `crates/singbox-api/` 无需跟版。内核版本号的兜底值在 `src/desktop/kernel_service/download.rs`（现为 1.14.4）。
 - **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`src/shared/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
-- ⚠️ **macOS TUN 走独立 LaunchDaemon helper，不要恢复 sudo 密码 / 整个 GUI 管理员重启方案**：`desktop/system/tun_service.rs` 负责一次性 `osascript` 安装、ping/安装校验与 `HelperSession` 会话租约；`ProcessManager` 在 macOS + TUN 时通过它启动内核，连接断开即停止内核；helper 启动前把配置的 `log.output` / `cache_file.path` 清洗到用户工作目录并传 `SUDO_UID`/`SUDO_GID`，避免 root 文件残留。helper 源码在 `crates/singbox-tun-helper/`，构建由 `scripts/tauri-wrapper.mjs` 预构建并复制为 `src-tauri/binaries/singbox-tun-helper-<triple>`。
+- ⚠️ **macOS TUN 走独立 LaunchDaemon helper，不要恢复 sudo 密码 / 整个 GUI 管理员重启方案**：`desktop/system/tun_service.rs` 负责一次性 `osascript` 安装、ping/安装校验与 `HelperSession` 会话租约；`ProcessManager` 在 macOS + TUN 时通过它启动内核，连接断开即停止内核；helper 启动前把配置的 `log.output` / `cache_file.path` 清洗到用户工作目录并传 `SUDO_UID`/`SUDO_GID`，避免 root 文件残留。helper 源码在 `crates/singbox-tun-helper/`，构建由 `scripts/tauri-wrapper.mjs` 预构建并复制为 `src-tauri/binaries/singbox-tun-helper-<triple>`（`pnpm tauri prepare-helper` 可单独生成 host sidecar；`externalBin` 仅放在桌面平台配置里，基础配置不含它，否则安卓构建也会被 build.rs 要求 android sidecar）。
 - ⚠️ **Windows 的 `elevation::can_run_tun_kernel()` 不能再按「GUI 是否管理员」判断**：TUN 已交给 SYSTEM 权限的辅助服务运行，`windows::elevated_launch_available()` 必须返回 `true`（提权通道恒可用）；若返回 `false`，`platform_policy` 会把运行态 `runtime_tun_enabled` 静默降级为 `false`，出现「TUN 开关开着但配置没有 tun inbound、内核以本地非 TUN 模式启动」。服务是否已安装/内核哈希一致由 `ProcessManager::start_tun_via_service` 校验并返回 `TUN_SERVICE_NOT_READY` 触发前端自动安装。
 - ⚠️ **Windows TUN 辅助服务（Windows Service + Named Pipe）的提权脚本不能在 PowerShell 管道里依赖 `-Wait`**：`Start-Process -Verb RunAs ... -PassThru | ForEach-Object { exit $_.ExitCode }` 在 Windows PowerShell 5.1 中 `-Wait` 不等待、`ExitCode` 为空，外层会以 0 退出并立刻删除临时脚本，提权子进程随后找不到脚本（表现为「TUN 辅助服务安装后未就绪」）。`build_windows_elevation_command` 必须显式 `$process.WaitForExit()` 并传回退出码；提权子进程不继承自定义环境变量，脚本路径要作为参数/字面量传入。安装脚本的 `icacls` 用用户 SID 时必须带 `*` 前缀（如 `'*' + $ownerSid + ':(OI)(CI)RX'`），否则报 1332；安装/服务日志写入 `C:\ProgramData\cn.moncn.singbox\tun-helper*.log`。
 - **应用更新**不走 tauri-plugin-updater，由 `src/shared/system/update_service.rs` 自研（GitHub Releases API；Windows / Android / macOS 支持应用内下载，macOS 为下载后自动挂载 DMG、由用户拖入「应用程序」完成安装）。

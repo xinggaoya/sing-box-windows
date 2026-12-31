@@ -186,6 +186,9 @@ pnpm test:i18n
 pnpm test
 pnpm test:scripts
 pnpm test:kernel-targets
+# 直接运行下面的 cargo clippy / test 前必须先生成 host 版 TUN helper sidecar
+# （Tauri build.rs 编译期会校验桌面平台配置里的 bundle.externalBin）
+pnpm tauri prepare-helper
 # 安卓侧编译门禁（需要 NDK 与 cargo-ndk）
 #
 # ⚠️ **改任何 Rust 代码后都必须跑这条**：移动端专属的代码只在 Android target

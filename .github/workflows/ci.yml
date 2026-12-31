@@ -97,6 +97,11 @@ jobs:
       - name: Rust format check
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
 
+      - name: Prepare TUN helper sidecar
+        # tauri-build 在编译期校验桌面平台配置里的 bundle.externalBin 文件存在；
+        # CI 不走完整 tauri build，先构建 host 版 helper 放到 src-tauri/binaries/。
+        run: pnpm tauri prepare-helper
+
       - name: Rust clippy
         # 必须带 --workspace：src-tauri 只是 workspace 的一个成员，
         # 不加的话只会选中 sing-box-windows 这一个包，

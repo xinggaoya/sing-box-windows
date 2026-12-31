@@ -1,6 +1,6 @@
 # 更新日志
 
-## [未发布]
+## [v2.7.0] - 2026-12-31
 
 ### ✨ 新功能
 
@@ -9,6 +9,7 @@
 
 ### 🐛 修复
 
+- **关闭 TUN 后重启本地内核报 API 端口被占用（`address already in use`）**：停止内核时客户端仍持有到内核 gRPC 端口的连接，内核先关闭 socket 会在本机回环的 API 端口留下服务端 `TIME_WAIT`，紧接着以本地模式启动的新内核绑定同一端口失败。现在 gRPC 请求与事件订阅在停止前统一关闭（流式请求改用 `Connection: close`，订阅句柄在 Drop 时中止后台任务），停止流程先排空在途请求并等待连接收尾再退出内核；若配置的 API 端口启动时仍不可绑定，会自动改用一个临时空闲回环端口运行本次内核（配置里的端口保持不变），端口释放后恢复使用原端口，前后端均按实际活动端口通信。
 - **Windows 开启 TUN 开关后仍无代理网络（内核以非 TUN 模式启动）**：三端统一 TUN 辅助服务落地后，Windows 提权启动通道仍按旧逻辑在 `elevation/windows.rs::elevated_launch_available()` 恒返回 `false`，导致 `platform_policy::apply_tun_policy` 把运行态 `runtime_tun_enabled` 降级为 `false`——界面 TUN 开关亮着，但生成的配置只有 mixed 入站、内核用本地进程启动，流量没有进 TUN。现已把 Windows 提权启动通道标记为可用（服务按需安装，就绪校验在真正启动 TUN 时做），并同步修正 TUN 辅助服务安装提示文案不再写死 macOS。
 - **Windows 首次开启 TUN 报「TUN 辅助服务安装后未就绪」**：提权安装器的外层 PowerShell 用 `Start-Process -PassThru | ForEach-Object { exit $_.ExitCode }`，Windows PowerShell 5.1 下 `-PassThru` 进入管道后 `-Wait` 不生效、退出码为空，外层以 0 退出导致应用误判成功并立刻删除临时脚本，提权子进程启动时脚本已不存在，服务从未被安装。现已改为显式 `WaitForExit()` 并沿用真实退出码（取消授权单独识别为 1223）；同时修复安装脚本 `icacls` 未加 `*` 前缀导致用户 SID 映射失败（错误码 1332）、复制文件/创建服务重试、卸载等待服务释放文件，并把安装/服务错误写入 `C:\ProgramData\cn.moncn.singbox\tun-helper*.log` 以便诊断。
 - **macOS TUN 模式无法正常启停 / 以 root 运行残留导致应用关不掉**：旧实现直接复用 Linux 的 `sudo + 保存密码` 方案，并在需要提权时用 `osascript` 把整个 GUI 以管理员身份重启；实际会出现应用以 root 运行、配置与缓存文件归 root 所有、root 内核无法被普通权限 GUI 终止、退出后残留 TUN 进程等问题。

@@ -16,5 +16,8 @@
         "center": true
       }
     ]
+  },
+  "bundle": {
+    "externalBin": ["binaries/singbox-tun-helper"]
   }
 }

@@ -58,6 +58,17 @@ export async function main(rawArgs = process.argv.slice(2)) {
   let args = applyAliasArgs(rawArgs)
 
   const command = args[0] ?? ''
+  if (command === 'prepare-helper') {
+    const helperTarget = resolveTargetFromArgs(args)
+    if (!helperTarget) {
+      console.error(
+        'Unsupported TUN helper target. Please set a supported --target or extend scripts/kernel-targets.mjs.'
+      )
+      return 1
+    }
+    return buildTunHelper(args, helperTarget)
+  }
+
   const target = resolveTargetFromArgs(args)
   const hasConfig = hasOption(args, '--config', '-c')
   const shouldFetch = command === 'dev' || command === 'build'
@@ -112,7 +123,8 @@ export async function main(rawArgs = process.argv.slice(2)) {
  * 构建并放置跨平台 TUN 辅助服务（macOS LaunchDaemon / Linux systemd / Windows Service）。
  *
  * - 放在 Cargo 产物目录：开发模式与主程序同目录，应用用 current_exe().with_file_name(...) 即可找到；
- * - 同时复制到 src-tauri/binaries/singbox-tun-helper-<target-triple>[.exe] 供 Tauri externalBin 打包。
+ * - 同时复制到 src-tauri/binaries/singbox-tun-helper-<target-triple>[.exe] 供 Tauri externalBin 打包；
+ * - `pnpm tauri prepare-helper` 可单独生成 host sidecar（CI / 本地直接跑 cargo clippy、test 前的准备步骤）。
  */
 export async function buildTunHelper(args, target) {
   const explicitTarget = getOptionValue(args, '--target', '-t')
