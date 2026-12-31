@@ -724,6 +724,7 @@ impl ProcessManager {
     async fn cleanup_failed_process(&self) -> Result<()> {
         let mut process_guard = self.process.write().await;
         if let Some(mut child) = process_guard.take() {
+            #[cfg(any(windows, target_os = "macos"))]
             let pid = child.pid();
             if let Err(e) = child.kill() {
                 warn!("清理失败进程时出错: {}", e);
