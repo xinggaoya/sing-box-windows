@@ -54,6 +54,8 @@ pub struct PlatformInfo {
     ///
     /// 移动端的内核以 AAR 形式内嵌在 APK 里，没有「下载 / 导入」的概念。
     pub supports_kernel_management: bool,
+    /// 是否支持按 Wi-Fi SSID 自动切换代理状态（Windows 原生 WLAN 能力）
+    pub supports_wifi_proxy_switch: bool,
 }
 
 /// 取当前平台的完整信息与能力开关。
@@ -72,6 +74,7 @@ pub fn current_platform_info() -> PlatformInfo {
         supports_tray: !is_mobile,
         supports_window_controls: !is_mobile,
         supports_kernel_management: !is_mobile,
+        supports_wifi_proxy_switch: platform == "windows",
         is_mobile,
         platform,
     }
@@ -155,6 +158,16 @@ mod tests {
         if info.platform != "windows" && info.platform != "macos" && !info.is_mobile {
             assert!(info.supports_update_check, "其他桌面端仍应能检查更新");
         }
+    }
+
+    #[test]
+    fn wifi_proxy_switch_is_windows_only() {
+        let info = current_platform_info();
+        assert_eq!(
+            info.supports_wifi_proxy_switch,
+            info.platform == "windows",
+            "仅 Windows 支持按 Wi-Fi 自动切换代理"
+        );
     }
 
     #[test]

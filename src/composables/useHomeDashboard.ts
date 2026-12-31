@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { GlobeOutline, RadioOutline } from '@vicons/ionicons5'
+import { GlobeOutline, RadioOutline, SwapHorizontalOutline } from '@vicons/ionicons5'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import { useAppStore } from '@/stores'
@@ -71,6 +71,7 @@ export function useNodeProxyMode() {
   const nodeProxyModes = [
     { value: 'global', nameKey: 'home.nodeMode.global', icon: GlobeOutline },
     { value: 'rule', nameKey: 'home.nodeMode.rule', icon: RadioOutline },
+    { value: 'direct', nameKey: 'home.nodeMode.direct', icon: SwapHorizontalOutline },
   ] as const
 
   /** 从内核拉取当前模式；只接受内核实际会返回的值 */
@@ -97,7 +98,7 @@ export function useNodeProxyMode() {
     if (currentNodeProxyMode.value === mode) return
 
     try {
-      const result = await kernelService.switchNodeProxyMode(mode as 'global' | 'rule')
+      const result = await kernelService.switchNodeProxyMode(mode as 'global' | 'rule' | 'direct')
       await syncCurrentNodeProxyMode()
 
       if (result.includes('重启后生效')) {

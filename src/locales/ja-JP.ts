@@ -144,8 +144,10 @@ export default {
     nodeMode: {
       global: 'グローバルモード',
       rule: 'ルールモード',
+      direct: 'ダイレクトモード',
       globalTip: 'すべてのトラフィックをプロキシ経由',
       ruleTip: 'ルールに基づくインテリジェントなトラフィックルーティング',
+      directTip: 'すべてのトラフィックをプロキシなしで直接接続',
     },
     quick: {
       testAll: '全測速',
@@ -568,6 +570,51 @@ export default {
       restartDesc: 'ポート変更後、カーネルの再起動が必要です',
       portChanged: 'ポート設定が変更されました',
       portChangeSuccess: 'ポート設定が正常に更新されました',
+    },
+    wifiProxy: {
+      title: 'Wi-Fi 自動プロキシ切替（Windows）',
+      enabled: 'Wi-Fi に応じてプロキシ状態を自動切替',
+      enabledDesc:
+        '接続中の Windows Wi-Fi（SSID）に応じてダイレクト/プロキシ切替、カーネル起動/停止、またはシステムプロキシのオン/オフを自動実行します。Wi-Fi 切替時のみ発動し、同じ Wi-Fi での手動変更は上書きしません。',
+      addCurrent: '現在の Wi-Fi を追加',
+      statusConnected: '接続中の Wi-Fi：{ssid}',
+      statusDisconnected: 'Wi-Fi 未接続',
+      statusAccessDenied: 'Wi-Fi SSID の読み取り権限がありません',
+      statusUnavailable: '利用可能な Wi-Fi アダプターがないか WLAN サービス停止中',
+      statusUnsupported: 'この OS では Wi-Fi 自動切替は未対応です',
+      lastAppliedEnable: '前回の自動切替：プロキシ ON',
+      lastAppliedDisable: '前回の自動切替：プロキシ OFF / ダイレクト',
+      locationPermissionHint:
+        'Windows 11 24H2 以降では Wi-Fi SSID の取得に位置情報権限が必要です。「設定 → プライバシーとセキュリティ → 位置情報」で位置情報サービスと「デスクトップアプリに位置情報へのアクセスを許可する」を有効にしてください。',
+      unavailableHint:
+        '利用可能な Windows Wi-Fi アダプターが見つからないか、WLAN AutoConfig (WlanSvc) サービスが起動していません。',
+      emptyListHint:
+        'Wi-Fi リストが空のときは接続時の自動切替は動作しません。少なくとも 1 件追加してください。',
+      ruleMode: '一致モード',
+      ruleDisableOnMatch: '信頼リスト：リスト内の Wi-Fi でプロキシ OFF（その他で ON）',
+      ruleEnableOnMatch: 'プロキシリスト：リスト内の Wi-Fi のみプロキシ ON（その他で OFF）',
+      action: '切替方式',
+      actionClashMode:
+        'ダイレクト / プロキシモード切替（カーネル維持・システムプロキシと TUN 両対応）',
+      actionKernelPower: 'カーネル起動 / 停止（OFF で停止、ON で起動）',
+      actionSystemProxy: 'システムプロキシのみ切替（カーネル維持）',
+      proxyClashMode: 'プロキシ有効化時に戻すノードモード',
+      whenDisconnected: 'Wi-Fi 未接続時の動作',
+      disconnectedKeep: '現在の状態を維持（有線 LAN や一時切断に推奨）',
+      disconnectedEnable: 'プロキシを有効化',
+      disconnectedDisable: 'プロキシを無効化 / ダイレクト',
+      ssidList: 'Wi-Fi 名（SSID）リスト',
+      ssidListEmpty:
+        'Wi-Fi が未登録です。手動入力、上のボタンで現在の Wi-Fi を追加、または保存済みリストから選択できます。',
+      ssidInputPlaceholder: 'Wi-Fi 名（大文字・小文字を区別）を入力して Enter',
+      savedSsidPlaceholder: 'Windows に保存済みの Wi-Fi から追加...',
+      ssidAlreadyExists: 'この Wi-Fi は既にリストに含まれています',
+      saveAndApply: '保存して適用',
+      applyNow: '今すぐ適用',
+      unsavedHint: '未保存の変更があります',
+      loadFailed: 'Wi-Fi 状態または設定の読み込みに失敗しました',
+      applySuccess: '現在の Wi-Fi に基づいてプロキシルールを適用しました',
+      applyFailed: 'Wi-Fi プロキシルールの適用に失敗しました',
     },
 
     // 更新设置

@@ -51,9 +51,13 @@ test('注册的 Tauri 命令名与基线一致（桌面端）', () => {
   assert.deepEqual(
     added,
     [
+      'apply_wifi_proxy_policy',
       'ensure_tun_service',
       'get_platform_capabilities',
+      'get_wifi_proxy_config',
+      'get_wifi_status',
       'maybe_update_tun_service',
+      'save_wifi_proxy_config',
       'uninstall_tun_service',
     ],
     `桌面命令集出现了基线之外的新增命令：${added.join(', ')}`

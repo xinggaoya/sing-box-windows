@@ -121,8 +121,10 @@ export default {
     nodeMode: {
       global: 'Global Mode',
       rule: 'Rule Mode',
+      direct: 'Direct Mode',
       globalTip: 'Route all traffic through proxy',
       ruleTip: 'Intelligent traffic routing based on rules',
+      directTip: 'Route all traffic directly without proxy',
     },
     quick: {
       testAll: 'Test All',
@@ -522,6 +524,51 @@ export default {
       restartDesc: 'Kernel restart required after port changes to take effect',
       portChanged: 'Port settings changed',
       portChangeSuccess: 'Port configuration updated successfully',
+    },
+    wifiProxy: {
+      title: 'Wi-Fi Auto Proxy Switch (Windows)',
+      enabled: 'Auto-switch proxy by Wi-Fi',
+      enabledDesc:
+        'Automatically switch between direct/proxy mode, start/stop the kernel, or toggle system proxy based on the connected Windows Wi-Fi SSID. Only triggers on Wi-Fi transitions so manual overrides stay intact.',
+      addCurrent: 'Add Current Wi-Fi',
+      statusConnected: 'Connected Wi-Fi: {ssid}',
+      statusDisconnected: 'Not connected to Wi-Fi',
+      statusAccessDenied: 'Permission denied reading Wi-Fi SSID',
+      statusUnavailable: 'No Wi-Fi adapter detected or WLAN service stopped',
+      statusUnsupported: 'Wi-Fi auto-switch is not supported on this OS',
+      lastAppliedEnable: 'Last auto-switch: Proxy ON',
+      lastAppliedDisable: 'Last auto-switch: Proxy OFF / Direct',
+      locationPermissionHint:
+        'Windows 11 24H2+ requires Location access to read Wi-Fi SSIDs: enable Location Services and "Let desktop apps access your location" in Settings → Privacy & security → Location.',
+      unavailableHint:
+        'No available Windows Wi-Fi adapter was detected or the WLAN AutoConfig (WlanSvc) service is not running.',
+      emptyListHint:
+        'Connected Wi-Fi rules will not trigger while the SSID list is empty. Add at least one Wi-Fi SSID first.',
+      ruleMode: 'Match Mode',
+      ruleDisableOnMatch: 'Trusted list: disable proxy on listed Wi-Fi (enable on others)',
+      ruleEnableOnMatch: 'Proxy list: enable proxy only on listed Wi-Fi (disable on others)',
+      action: 'Switch Action',
+      actionClashMode:
+        'Switch Direct / Proxy mode (keeps kernel running, works with System Proxy & TUN)',
+      actionKernelPower: 'Start / Stop kernel (stops kernel when off, starts when on)',
+      actionSystemProxy: 'Toggle System Proxy only (keeps kernel running)',
+      proxyClashMode: 'Mode restored when enabling proxy',
+      whenDisconnected: 'When not connected to Wi-Fi',
+      disconnectedKeep: 'Keep current state (recommended for Ethernet / brief roaming)',
+      disconnectedEnable: 'Enable proxy',
+      disconnectedDisable: 'Disable proxy / Direct',
+      ssidList: 'Wi-Fi SSID List',
+      ssidListEmpty:
+        'No Wi-Fi added yet. Enter an SSID, add the current Wi-Fi above, or pick from saved Windows profiles.',
+      ssidInputPlaceholder: 'Enter Wi-Fi SSID (case-sensitive) and press Enter',
+      savedSsidPlaceholder: 'Quick-add from saved Windows Wi-Fi networks...',
+      ssidAlreadyExists: 'This Wi-Fi is already in the list',
+      saveAndApply: 'Save & Apply',
+      applyNow: 'Apply Now',
+      unsavedHint: 'Unsaved changes',
+      loadFailed: 'Failed to load Wi-Fi status or policy',
+      applySuccess: 'Wi-Fi proxy policy applied',
+      applyFailed: 'Failed to apply Wi-Fi proxy policy',
     },
     update: {
       title: 'Update Settings',

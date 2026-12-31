@@ -32,6 +32,7 @@ src-tauri/
 | 路由 / DNS 规则语义 | `crates/singbox-core/src/config/config_rules.rs` | 生成路径与补丁路径共用的规则定义与对齐（含 `action: resolve`） |
 | 配置生成 / 补丁 | `crates/singbox-core/src/config/config_generator.rs` / `settings_patch.rs` | 两条路径共享 `config_intent` 语义 |
 | 应用内更新     | `src/shared/system/update_service.rs` | 自研 GitHub Release 更新，非 tauri-plugin-updater；macOS 下载 DMG 后自动挂载由用户拖拽 |
+| Windows Wi-Fi 自动切换 | `src/desktop/system/wifi_proxy/` | 动态加载 `wlanapi.dll` 监听 Wi-Fi SSID 变更（4 个桌面命令），支持切换直连/代理、启停内核、系统代理开关与启动期停核门禁 |
 | 平台差异实现   | `src/desktop/platform/` + `Cargo.toml` | cfg(windows/unix/macos)        |
 | 打包行为       | `tauri.conf.json` | 窗口与 bundle 相关                  |
 | 三端 TUN 辅助服务 | `src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | macOS LaunchDaemon + Unix socket / Linux systemd + Unix socket / Windows Service (SCM) + Named Pipe；连接即会话租约；GUI 不提权、不保存密码；helper 只运行特权目录下的 sing-box 副本；`bundle.externalBin` 打包 sidecar，wrapper 预构建 `singbox-tun-helper` |

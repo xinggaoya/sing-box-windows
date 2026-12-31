@@ -170,7 +170,7 @@
 </template>
 
 <script lang="ts" setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import {
@@ -182,6 +182,8 @@ import {
   ArrowUpOutline,
   ArrowDownOutline,
 } from '@vicons/ionicons5'
+import { APP_EVENTS } from '@/constants/events'
+import { eventService } from '@/services/event-service'
 import { useHomeEnvironment, useNodeProxyMode } from '@/composables/useHomeDashboard'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { mobileService } from '@/services/mobile-service'
@@ -237,9 +239,9 @@ const {
   quickTestAll,
 } = useNodeProxyMode()
 
-/** 主操作按钮文案：移动端是「连接 / 断开 VPN」，桌面端是「重启内核」 */
+/** 主操作按钮文案：移动端是「连接 / 断开 VPN」，桌面端未运行时显示「启动」，运行中显示「重启」 */
 const primaryActionLabel = computed(() => {
-  if (!isMobile.value) return t('home.restart')
+  if (!isMobile.value) return kernelRunning.value ? t('home.restart') : t('home.start')
   return kernelRunning.value ? t('home.stop') : t('home.start')
 })
 
@@ -389,6 +391,8 @@ const restartKernel = async () => {
   }
 }
 
+let wifiStatusUnlisten: (() => void) | null = null
+
 onMounted(async () => {
   await detectPlatform()
   // 先拿到平台能力：`check_admin` 是桌面专属命令，移动端未注册。
@@ -398,6 +402,18 @@ onMounted(async () => {
   await kernelStore.initializeStore()
   await proxyStore.fetchProxies().catch(() => undefined)
   await syncCurrentNodeProxyMode()
+
+  // 后台按 Wi-Fi 自动切换 clash_mode（直连 ↔ 代理）时实时刷新首页节点模式指示。
+  wifiStatusUnlisten = await eventService
+    .on(APP_EVENTS.wifiProxyStatusChanged, () => {
+      void syncCurrentNodeProxyMode()
+    })
+    .catch(() => null)
+})
+
+onUnmounted(() => {
+  wifiStatusUnlisten?.()
+  wifiStatusUnlisten = null
 })
 </script>
 

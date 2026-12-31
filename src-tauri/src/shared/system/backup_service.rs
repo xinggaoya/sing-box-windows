@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use singbox_core::model::state_model::{
     AppConfig, LocaleConfig, Subscription, ThemeConfig, UpdateConfig, WindowConfig,
 };
+use singbox_core::model::wifi_proxy::{WifiProxyConfig, WIFI_PROXY_STORAGE_KEY};
 use std::path::Component;
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
@@ -44,6 +45,8 @@ struct BackupSnapshot {
     active_config_path: Option<String>,
     #[serde(default)]
     active_config_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wifi_proxy_config: Option<WifiProxyConfig>,
 }
 
 impl Default for BackupSnapshot {
@@ -60,6 +63,7 @@ impl Default for BackupSnapshot {
             active_subscription_index: None,
             active_config_path: None,
             active_config_content: None,
+            wifi_proxy_config: None,
         }
     }
 }
@@ -492,6 +496,10 @@ async fn build_snapshot(app: &tauri::AppHandle) -> Result<BackupSnapshot, String
         .get_active_subscription_index()
         .await
         .map_err(|e| e.to_string())?;
+    let wifi_proxy_config = storage
+        .load_generic_config::<WifiProxyConfig>(WIFI_PROXY_STORAGE_KEY)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let active_config_file =
         resolve_active_config_file_path(app_config.active_config_path.as_deref());
@@ -527,6 +535,7 @@ async fn build_snapshot(app: &tauri::AppHandle) -> Result<BackupSnapshot, String
         active_subscription_index,
         active_config_path: snapshot_app_config.active_config_path,
         active_config_content,
+        wifi_proxy_config,
     })
 }
 
@@ -638,6 +647,12 @@ async fn apply_snapshot(
         .save_active_subscription_index(snapshot.active_subscription_index)
         .await
         .map_err(|e| format!("恢复激活订阅索引失败: {}", e))?;
+    if let Some(ref wifi_cfg) = snapshot.wifi_proxy_config {
+        storage
+            .save_generic_config(WIFI_PROXY_STORAGE_KEY, &wifi_cfg.normalized())
+            .await
+            .map_err(|e| format!("恢复 Wi-Fi 自动切换配置失败: {}", e))?;
+    }
 
     // 恢复后按最新配置尝试同步运行态（不会强制重启内核）。
     auto_manage_kernel(app, false, "backup-restore").await;
