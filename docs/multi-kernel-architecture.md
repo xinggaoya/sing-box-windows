@@ -166,6 +166,8 @@
 - `ping` 按请求内核返回对应副本的 SHA-256，`helper_ready_for_current_kernel` 只校验活跃内核副本。
 - `start` 按内核选择可执行文件与参数；sing-box 配置继续做日志/缓存路径清洗，Mihomo YAML 以 0600 临时副本传入，缓存与地理库写入其用户工作目录。
 - 清理逻辑同时识别 helper 目录与旧版用户目录中的 `sing-box` / `mihomo` 进程。
+- 启动阶段只调用 `recover_tun_service` 做无提权静默恢复（仅尝试启动已注册到 SCM 且未响应的服务），不再自动弹 UAC 安装/更新；安装与更新由用户开启 TUN 时的 `ensure_tun_service` 显式授权流程负责。
+- Windows 安装脚本为服务配置 SCM 失败恢复动作（3 次 `restart`，间隔 3 秒）并给安装用户 SID 授予启动/查询权限（`CCLCSWRP`）；`ensure_installed` 在提权前同样先尝试无提权启动已注册服务。
 
 ## 3. 下载、导入与安装态
 

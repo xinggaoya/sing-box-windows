@@ -84,9 +84,9 @@ export const systemService = {
     })
   },
 
-  /** 应用升级后：服务已安装但版本/内核过期时自动更新一次 */
-  maybeUpdateTunService() {
-    return invokeWithAppContext<boolean>('maybe_update_tun_service', undefined, {
+  /** 启动期静默恢复：只尝试无提权启动已注册但被停止的服务，不弹授权窗 */
+  recoverTunService() {
+    return invokeWithAppContext<boolean>('recover_tun_service', undefined, {
       skipDataRestore: true,
     })
   },

@@ -175,13 +175,14 @@ export function useAppBootstrap(deps: AppBootstrapDeps) {
     // 所以它们各自也会 await 一次；模块级单例保证只发一次请求。
     await loadPlatformCapabilities()
 
-    // 应用升级后：若 TUN 辅助服务已安装且版本/内核过期，自动更新一次服务（不阻塞启动）。
-    if (!isMobile.value) {
-      void systemService.maybeUpdateTunService().catch(() => undefined)
-    }
-
     await themeStore.initializeStore()
     await appStore.initializeStore()
+
+    // 启动时静默恢复：此时活跃内核缓存已随配置加载同步，只无提权拉起已注册但被停止的
+    // TUN 辅助服务（不阻塞启动）。安装/更新仍由用户开启 TUN 时的显式授权流程负责，启动阶段不弹提权窗。
+    if (!isMobile.value) {
+      void systemService.recoverTunService().catch(() => undefined)
+    }
 
     await subStore.initializeStore()
     // 启动时优先使用 AppConfig.active_config_path（内核实际读取的“权威值”），

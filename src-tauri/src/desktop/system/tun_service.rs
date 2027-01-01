@@ -253,19 +253,91 @@ fn windows_install_log_tail() -> Option<String> {
     Some(lines[start..].join(" | "))
 }
 
-pub fn service_install_dir_exists() -> bool {
+/// 服务是否已注册到系统服务管理器。
+///
+/// Windows 必须查 SCM 注册状态而不是看安装目录：安装目录可能残留
+/// （卸载失败、手动删除服务等），按目录判断会让启动阶段反复判定
+/// 「已安装但未就绪」并触发提权安装。
+pub fn service_registered() -> bool {
     #[cfg(target_os = "macos")]
     {
-        Path::new(HELPER_DIR).exists()
+        Path::new(HELPER_LAUNCHD_PLIST).exists() || Path::new(HELPER_DIR).exists()
     }
     #[cfg(target_os = "linux")]
     {
-        Path::new(HELPER_DIR).exists() || Path::new(HELPER_UNIT_PATH).exists()
+        Path::new(HELPER_UNIT_PATH).exists() || Path::new(HELPER_DIR).exists()
     }
     #[cfg(windows)]
     {
-        windows_install_dir().exists()
+        windows_service_exists()
     }
+}
+
+#[cfg(windows)]
+fn windows_service_exists() -> bool {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, SC_MANAGER_CONNECT, SERVICE_QUERY_STATUS,
+    };
+
+    // SAFETY: 仅以 SC_MANAGER_CONNECT 打开本机 SCM 并查询服务是否存在；
+    // 失败（含服务不存在）都返回 false，打开的句柄在返回前关闭。
+    unsafe {
+        let Ok(scm) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else {
+            return false;
+        };
+        let name = HSTRING::from(SERVICE_LABEL);
+        let exists = match OpenServiceW(scm, PCWSTR(name.as_ptr()), SERVICE_QUERY_STATUS) {
+            Ok(service) => {
+                let _ = CloseServiceHandle(service);
+                true
+            }
+            Err(_) => false,
+        };
+        let _ = CloseServiceHandle(scm);
+        exists
+    }
+}
+
+/// 无提权尝试启动已注册但未运行的服务。
+///
+/// 安装脚本会给当前用户 SID 授予 `SERVICE_START | SERVICE_QUERY_STATUS`，
+/// 因此服务被系统或安全软件终止后，应用可以在不弹 UAC 的情况下把它拉起来。
+#[cfg(windows)]
+fn try_start_existing_service() -> bool {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, StartServiceW, SC_MANAGER_CONNECT,
+        SERVICE_QUERY_STATUS, SERVICE_START,
+    };
+
+    // SAFETY: 只请求 SERVICE_START | SERVICE_QUERY_STATUS 权限，不修改服务配置；
+    // 失败（权限不足 / 服务不存在 / 已在运行）返回 false，不弹任何授权窗口。
+    unsafe {
+        let Ok(scm) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else {
+            return false;
+        };
+        let name = HSTRING::from(SERVICE_LABEL);
+        let started = match OpenServiceW(
+            scm,
+            PCWSTR(name.as_ptr()),
+            SERVICE_START | SERVICE_QUERY_STATUS,
+        ) {
+            Ok(service) => {
+                let ok = StartServiceW(service, None).is_ok();
+                let _ = CloseServiceHandle(service);
+                ok
+            }
+            Err(_) => false,
+        };
+        let _ = CloseServiceHandle(scm);
+        started
+    }
+}
+
+#[cfg(not(windows))]
+fn try_start_existing_service() -> bool {
+    false
 }
 
 fn shell_quote(value: &str) -> String {
@@ -666,6 +738,12 @@ try {{
         }}
     }}
     if (-not $created) {{ throw ('Failed to create Windows TUN helper service: ' + ($lastError | Out-String).Trim()) }}
+    # 进程意外退出时由 SCM 自动重启，避免下次启动因服务停止而重新提权安装。
+    & sc.exe failure $serviceName 'reset=' '86400' 'actions=' 'restart/3000/restart/3000/restart/3000' | Out-Null
+    & sc.exe failureflag $serviceName '1' | Out-Null
+    # 允许安装时绑定的桌面用户启动/查询服务（无需管理员权限即可拉起被停止的服务）。
+    $serviceSddl = 'D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRP;;;' + $ownerSid + ')'
+    & sc.exe sdset $serviceName $serviceSddl | Out-Null
     Start-Service -Name $serviceName
     $status = (Get-Service -Name $serviceName).Status
     if ($status.ToString() -ne 'Running') {{ throw ('Windows TUN helper service is not running: ' + $status) }}
@@ -933,9 +1011,46 @@ fn uninstall_service_blocking() -> Result<(), String> {
     Ok(())
 }
 
+/// 服务已注册但当前不响应时，尝试无提权直接启动并等待就绪。
+///
+/// 成功启动且与当前内核一致才返回 true；服务在响应但版本/内核副本过期、
+/// 尚未注册或无权限启动时返回 false，由调用方决定是否走提权安装。
+async fn try_start_and_wait_ready() -> bool {
+    if ping_helper().is_ok() {
+        return false;
+    }
+    if !service_registered() {
+        return false;
+    }
+    let started = tokio::task::spawn_blocking(try_start_existing_service)
+        .await
+        .unwrap_or(false);
+    if !started {
+        return false;
+    }
+    let ready = tokio::task::spawn_blocking(|| wait_until_ready(Duration::from_secs(3)))
+        .await
+        .unwrap_or(false);
+    ready && helper_ready_for_current_kernel()
+}
+
 pub async fn ensure_installed() -> Result<bool, String> {
     if helper_ready_for_current_kernel() {
         return Ok(true);
+    }
+    // 服务只是被停止（系统或安全软件终止）时先尝试无提权启动，避免不必要的 UAC；
+    // 未注册或内核/版本过期仍走下面的提权安装流程。
+    if try_start_and_wait_ready().await {
+        return Ok(true);
+    }
+    // 当前活跃内核不存在时提权安装也无法让 helper 副本通过校验，
+    // 直接报错而不是弹一次注定失败的授权窗。
+    let active_kernel = crate::constants::paths::get_kernel_path();
+    if !active_kernel.is_file() {
+        return Err(format!(
+            "当前内核未安装，无法准备 TUN 辅助服务: {}",
+            active_kernel.display()
+        ));
     }
     tokio::task::spawn_blocking(install_service_blocking)
         .await
@@ -955,16 +1070,15 @@ pub async fn ensure_installed() -> Result<bool, String> {
     }
 }
 
-/// 应用更新后：仅当服务已安装但版本/内核过期时才触发一次更新安装（首次用户不会被动弹授权）。
-pub async fn maybe_update_installed_service() -> Result<bool, String> {
+/// 启动期静默恢复：只尝试无提权启动已注册但未运行的服务。
+///
+/// 不安装、不更新、不弹授权窗。服务未注册（未启用过 TUN 或已卸载）、
+/// 版本/内核副本过期时返回 false，交给用户开启 TUN 时的显式授权流程处理。
+pub async fn recover_installed_service() -> Result<bool, String> {
     if helper_ready_for_current_kernel() {
         return Ok(false);
     }
-    if ping_helper().is_err() && !service_install_dir_exists() {
-        return Ok(false);
-    }
-    ensure_installed().await?;
-    Ok(true)
+    Ok(try_start_and_wait_ready().await)
 }
 
 pub async fn uninstall_service() -> Result<(), String> {
@@ -1166,6 +1280,12 @@ mod tests {
         assert!(script.contains("*S-1-5-32-544:(OI)(CI)F"));
         assert!(script.contains("tun-helper-install.log"));
         assert!(script.contains("Fail (($_ | Out-String).Trim())"));
+        assert!(script.contains(
+            "sc.exe failure $serviceName 'reset=' '86400' 'actions=' 'restart/3000/restart/3000/restart/3000'"
+        ));
+        assert!(script.contains("sc.exe failureflag $serviceName '1'"));
+        assert!(script.contains("sc.exe sdset $serviceName $serviceSddl"));
+        assert!(script.contains("(A;;CCLCSWRP;;;' + $ownerSid + ')"));
         let uninstall =
             build_windows_uninstall_script(Path::new(r"C:\ProgramData\cn.moncn.singbox"));
         assert!(uninstall.contains("sc.exe delete $serviceName"));

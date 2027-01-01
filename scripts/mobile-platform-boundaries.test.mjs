@@ -184,11 +184,11 @@ const KERNEL_TAB_GUARD = "items.filter((item) => item.key !== 'kernel')"
 const ALLOWED_DESKTOP_ONLY_CALLS = [
   {
     file: 'src/boot/useAppBootstrap.ts',
-    method: 'maybeUpdateTunService',
-    reason: 'TUN 辅助服务只在桌面端存在，启动时的升级检查包在 if (!isMobile.value) 内',
+    method: 'recoverTunService',
+    reason: 'TUN 辅助服务只在桌面端存在，启动时的静默恢复包在 if (!isMobile.value) 内',
     guard: {
       file: 'src/boot/useAppBootstrap.ts',
-      text: 'if (!isMobile.value) {\n      void systemService.maybeUpdateTunService()',
+      text: 'if (!isMobile.value) {\n      void systemService.recoverTunService()',
     },
   },
   {

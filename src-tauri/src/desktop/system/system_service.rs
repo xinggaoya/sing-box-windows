@@ -235,10 +235,10 @@ pub async fn ensure_tun_service() -> Result<bool, String> {
     crate::desktop::system::tun_service::ensure_installed().await
 }
 
-/// 应用更新后检查：仅当 TUN 辅助服务已安装但版本/内核过期时自动更新一次服务。
+/// 启动期静默恢复：服务已注册但未运行时尝试无提权启动，不安装、不更新、不弹授权。
 #[tauri::command]
-pub async fn maybe_update_tun_service() -> Result<bool, String> {
-    crate::desktop::system::tun_service::maybe_update_installed_service().await
+pub async fn recover_tun_service() -> Result<bool, String> {
+    crate::desktop::system::tun_service::recover_installed_service().await
 }
 
 /// 卸载 TUN 辅助服务及其安装目录（与系统卸载器钩子互为兜底）。

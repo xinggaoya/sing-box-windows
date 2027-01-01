@@ -81,7 +81,7 @@
 | Mihomo 原生配置       | `crates/mihomo-core/`                            | `native.rs` 原生 Clash YAML 运行时叠加；`compile_config` 仅作旧订阅/非 Clash 源回退 |
 | 活跃内核选择 / 切换   | `src-tauri/src/desktop/kernel_service/switch.rs` + `src-tauri/src/shared/system/kernel_selection.rs` | `active_kernel` 落库 + 进程内缓存；停旧→启新，失败回滚 |
 | Mihomo REST 适配与中继 | `src-tauri/src/shared/proxy_service/mihomo_api.rs` + `event_relay.rs` | Clash API → 既有模型；连接/流量/分组轮询 + 日志 WS |
-| 双内核 TUN 辅助服务   | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | 协议 v2：helper 目录同时携带 sing-box / mihomo 副本，按 `kernel` 选择参数 |
+| 双内核 TUN 辅助服务   | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | 协议 v2：helper 目录同时携带 sing-box / mihomo 副本，按 `kernel` 选择参数；启动期只做无提权静默恢复（`recover_tun_service`），安装/更新只在开启 TUN 时触发 |
 | 多内核实施方案        | `docs/multi-kernel-architecture.md`              | 架构、能力矩阵、映射、切换回滚与扩展指南 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
@@ -131,7 +131,7 @@
 | 浏览器调试桥         | 外部插件 `xinggaoya/tauri-plugin-web-dev-bridge` | 让普通浏览器直连**运行中**的真实后端（真实数据，非 mock）；Rust 侧 git 依赖 + 前端 npm git 依赖，详见 `docs/development.md` |
 | 浏览器自动化测试     | `docs/automation.md`                              | AI/脚本驱动浏览器做端到端调试与回归；基于浏览器调试桥，含 agent-browser 命令清单与常见坑 |
 | TUN 提权/重启问题清单 | `docs/tun-privilege-restart-issues.md`             | 12 条问题的定位与修复状态；TUN 相关改动先看这里 |
-| 三端 TUN 特权服务 | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | GUI 不提权/不保存密码；首次开启经一次 osascript 安装 LaunchDaemon；socket 连接即租约，断开即停 root 内核 |
+| 三端 TUN 特权服务 | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | GUI 不提权/不保存密码；首次开启经一次系统授权安装特权服务；连接即租约，断开即停特权内核；Windows 服务配置 SCM 失败恢复，启动期只做无提权静默恢复、不弹授权窗（`recover_tun_service`） |
 | 窗口装饰 / 平台原生外观 | `src-tauri/src/desktop/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` + `src/composables/useWindowShape.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows 保留原生 frame；Linux 透明窗口 + 页面 CSS `clip-path` 圆角（`tauri.linux.conf.json` + `src/assets/main.css`）；设计与实测见 `docs/window-chrome-design.md` |
 
 ## CODE MAP
