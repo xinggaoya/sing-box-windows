@@ -15,7 +15,7 @@ mod unix_platform;
 #[cfg(windows)]
 mod win_impl;
 
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[cfg(unix)]

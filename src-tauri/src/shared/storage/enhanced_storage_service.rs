@@ -301,6 +301,9 @@ impl EnhancedStorageService {
         // 先落库再更新快照：宁可短暂读到旧值，也不能出现「快照说有、库里没有」的状态
         self.database.save_app_config(config).await?;
         self.refresh_app_config_snapshot(config.clone());
+        crate::shared::system::kernel_selection::set_cached_kind(
+            kernel_contract::KernelKind::parse(&config.active_kernel),
+        );
         Ok(())
     }
 
@@ -523,6 +526,9 @@ pub async fn db_get_app_config_internal<R: tauri::Runtime>(
     let storage = get_enhanced_storage(app).await?;
     #[allow(unused_mut)]
     let mut config = storage.get_app_config().await.map_err(|e| e.to_string())?;
+    crate::shared::system::kernel_selection::set_cached_kind(kernel_contract::KernelKind::parse(
+        &config.active_kernel,
+    ));
 
     // 历史遗留默认值迁移：只改应用自己的旧默认值，用户自己填的值不动。
     if config.apply_legacy_migrations() {

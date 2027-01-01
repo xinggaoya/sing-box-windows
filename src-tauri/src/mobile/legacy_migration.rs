@@ -261,6 +261,7 @@ fn convert_subscriptions(items: &[LegacySubscription]) -> Vec<Subscription> {
             is_manual: item.is_local,
             manual_content: item.content.clone(),
             use_original_config: false,
+            preferred_kernel: None,
             config_path: None,
             backup_path: None,
             auto_update_interval_minutes: None,

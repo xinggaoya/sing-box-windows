@@ -3,10 +3,13 @@ import { ref, computed } from 'vue'
 import { APP_EVENTS } from '@/constants/events'
 import {
   kernelService,
+  type KernelCatalog,
   type KernelInstallState,
   type KernelInstallation,
   type KernelStatus,
 } from '@/services/kernel-service'
+import type { KernelCapabilities } from '@/types/generated/KernelCapabilities'
+import type { KernelKind } from '@/types/generated/KernelKind'
 import { useAppStore, type ProxyMode } from '../app/AppStore'
 import { mobileService } from '@/services/mobile-service'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
@@ -51,8 +54,13 @@ export const useKernelStore = defineStore('kernel', () => {
     lastChecked: undefined,
   })
 
-  const latestAvailableVersion = ref('')
-  const availableVersions = ref<string[]>([])
+  const catalog = ref<KernelCatalog | null>(null)
+  const activeKernel = ref<KernelKind>('sing-box')
+  const switchingKernel = ref<KernelKind | null>(null)
+  const latestByKernel = ref<Partial<Record<KernelKind, string>>>({})
+  const releasesByKernel = ref<Partial<Record<KernelKind, string[]>>>({})
+  const latestAvailableVersion = computed(() => latestByKernel.value[activeKernel.value] || '')
+  const availableVersions = computed(() => releasesByKernel.value[activeKernel.value] || [])
   let statusUnlisten: (() => void) | null = null
   let errorUnlisten: (() => void) | null = null
   let healthUnlisten: (() => void) | null = null
@@ -84,6 +92,9 @@ export const useKernelStore = defineStore('kernel', () => {
     // 「已安装 v1.14.4」跳回「未安装」（用户反馈 issue #70 的直接成因）。
     const { version, installed_version: installedVersion, ...rest } = next
     status.value = { ...status.value, ...rest }
+    if (next.active_kernel) {
+      activeKernel.value = next.active_kernel
+    }
     if (typeof version === 'string' && version) {
       status.value.version = version
     }
@@ -205,6 +216,7 @@ export const useKernelStore = defineStore('kernel', () => {
     //     若界面拿它当「已安装」就会一律显示未安装（issue #70）。
     //     这里在启动时探一次，让设置页一打开就能给出真实的安装状态。
     await refreshInstallation()
+    await refreshCatalog()
 
     // 3. 定时轮询 status:之前完全依赖后端 kernel-status-changed 事件推送,
     //    但该事件只在 kernel_start/stop/restart 状态点 emit,内核运行期间不 emit,
@@ -314,19 +326,40 @@ export const useKernelStore = defineStore('kernel', () => {
     }
   }
 
+  /** 刷新内核目录（各内核安装态与能力矩阵）。 */
+  const refreshCatalog = async () => {
+    if (typeof kernelService.getKernelCatalog !== 'function') return null
+    const result = await kernelService.getKernelCatalog()
+    if (!result) return null
+    catalog.value = result
+    activeKernel.value = result.active_kernel
+    return result
+  }
+
+  const updateCatalogEntry = (result: KernelInstallation) => {
+    if (!catalog.value) return
+    const entry = catalog.value.kernels.find((item) => item.id === result.kernel)
+    if (!entry) return
+    entry.installed = result.state === 'installed' || result.state === 'unreadable'
+    entry.install_state = result.state
+    entry.installed_version = result.version
+    entry.kernel_path = result.kernel_path
+  }
+
   /**
    * 刷新内核安装态（文件层）。
    *
-   * 完整探测会执行一次 `sing-box version` 子进程，因此只在启动、下载完成后、
+   * 完整探测会执行一次内核版本子进程，因此只在启动、下载完成后、
    * 以及用户手动点「检查安装」时调用，不进 3 秒轮询。
    */
-  const refreshInstallation = async () => {
-    const result = await kernelService.getKernelInstallation()
+  const refreshInstallation = async (kernel?: KernelKind) => {
+    const target = kernel ?? activeKernel.value
+    const result = await kernelService.getKernelInstallation(target)
     if (!result) return null
+    updateCatalogEntry(result)
+    if (target !== activeKernel.value) return result
     installation.value = result
     isKernelInstalled.value = result.state === 'installed' || result.state === 'unreadable'
-    // 完整探测对已安装版本是权威的：读到就写，读不到就清空
-    // （文件被杀软隔离后，不能还拿着旧版本号显示「已安装」）。
     status.value.installed_version = result.version
     status.value.installed = isKernelInstalled.value
     status.value.install_state = result.state
@@ -335,24 +368,24 @@ export const useKernelStore = defineStore('kernel', () => {
 
   /**
    * 检查内核安装情况。
-   *
-   * 走 `check_kernel_version`（带修复语义：文件不在时先尝试装内嵌内核），
-   * 拿到版本后再刷新一次安装态，让界面能区分「已安装 / 文件丢失 / 未安装」。
    */
-  const checkKernelInstallation = async () => {
+  const checkKernelInstallation = async (kernel?: KernelKind) => {
+    const target = kernel ?? activeKernel.value
     try {
-      const version = await kernelService.getKernelVersion()
+      const version = await kernelService.getKernelVersion(target)
       const cleaned = normalizeKernelVersion(version)
-      if (cleaned) {
-        // 已安装版本（内核未运行也有值），不要写进 `version`——那是运行态字段
+      if (cleaned && target === activeKernel.value) {
         status.value.installed_version = cleaned
       }
-      await refreshInstallation()
-      return isKernelInstalled.value
+      await refreshInstallation(target)
+      if (target === activeKernel.value) {
+        return isKernelInstalled.value
+      }
+      return Boolean(catalog.value?.kernels.find((item) => item.id === target)?.installed)
     } catch (error) {
       lastError.value =
         error instanceof Error ? error.message : i18n.global.t('home.kernelInstallCheckFailed')
-      await refreshInstallation()
+      await refreshInstallation(target)
       return false
     }
   }
@@ -377,11 +410,15 @@ export const useKernelStore = defineStore('kernel', () => {
   const hasVersionInfo = () => Boolean(installedVersion.value)
   const getVersionString = () => normalizeKernelVersion(installedVersion.value)
 
-  const fetchLatestKernelVersion = async () => {
+  const fetchLatestKernelVersion = async (kernel?: KernelKind) => {
+    const target = kernel ?? activeKernel.value
     try {
-      const latest = await kernelService.getLatestKernelVersion()
-      latestAvailableVersion.value = normalizeKernelVersion(latest)
-      return latestAvailableVersion.value
+      const latest = await kernelService.getLatestKernelVersion(target)
+      const normalized = normalizeKernelVersion(latest)
+      if (normalized) {
+        latestByKernel.value = { ...latestByKernel.value, [target]: normalized }
+      }
+      return normalized
     } catch (error) {
       lastError.value =
         error instanceof Error
@@ -391,11 +428,15 @@ export const useKernelStore = defineStore('kernel', () => {
     }
   }
 
-  const fetchKernelReleases = async () => {
+  const fetchKernelReleases = async (kernel?: KernelKind) => {
+    const target = kernel ?? activeKernel.value
     try {
-      const versions = await kernelService.getKernelReleases()
-      availableVersions.value = versions.map((v) => normalizeKernelVersion(v))
-      return availableVersions.value
+      const versions = await kernelService.getKernelReleases(target)
+      const normalized = versions.map((v) => normalizeKernelVersion(v))
+      if (normalized.length) {
+        releasesByKernel.value = { ...releasesByKernel.value, [target]: normalized }
+      }
+      return normalized
     } catch (error) {
       lastError.value =
         error instanceof Error ? error.message : 'Failed to fetch kernel version list'
@@ -409,6 +450,60 @@ export const useKernelStore = defineStore('kernel', () => {
     if (!current) return true
     return compareVersion(latestAvailableVersion.value, current) > 0
   })
+
+  const catalogEntryFor = (kernel: KernelKind) =>
+    catalog.value?.kernels.find((item) => item.id === kernel) ?? null
+
+  const installedVersionFor = (kernel: KernelKind): string => {
+    const entry = catalogEntryFor(kernel)
+    if (entry?.installed_version) return entry.installed_version
+    if (kernel === activeKernel.value) return installedVersion.value
+    return ''
+  }
+
+  const hasKernelUpdateFor = (kernel: KernelKind): boolean => {
+    const latest = latestByKernel.value[kernel]
+    if (!latest) return false
+    const current = installedVersionFor(kernel)
+    if (!current) return true
+    return compareVersion(latest, current) > 0
+  }
+
+  const activeCapabilities = computed<KernelCapabilities | null>(() => {
+    return catalogEntryFor(activeKernel.value)?.capabilities ?? status.value.capabilities ?? null
+  })
+
+  const switchActiveKernel = async (kernel: KernelKind) => {
+    if (switchingKernel.value) return false
+    switchingKernel.value = kernel
+    try {
+      const result = await kernelService.setActiveKernel(kernel)
+      if (!result.success) {
+        lastError.value = result.message
+        return false
+      }
+      activeKernel.value = result.active_kernel
+      installation.value = null
+      // 先刷新目录拿到目标内核的真实版本，再把「内核 + 版本」作为一组写入 AppStore，
+      // 避免自动保存把切换前的旧版本写回后端、污染安装态探测。
+      await refreshCatalog()
+      const targetVersion = catalogEntryFor(result.active_kernel)?.installed_version ?? null
+      if (typeof appStore.setActiveKernel === 'function') {
+        await appStore.setActiveKernel(result.active_kernel, targetVersion)
+      }
+      await refreshStatus()
+      const installed = await refreshInstallation(result.active_kernel)
+      if (typeof appStore.setInstalledKernelVersion === 'function') {
+        appStore.setInstalledKernelVersion(installed?.version ?? null)
+      }
+      return true
+    } catch (error) {
+      lastError.value = error instanceof Error ? error.message : String(error)
+      return false
+    } finally {
+      switchingKernel.value = null
+    }
+  }
 
   const isRunning = computed(() => status.value.process_running)
   const isReady = computed(
@@ -488,6 +583,17 @@ export const useKernelStore = defineStore('kernel', () => {
     hasKernelUpdate,
     latestAvailableVersion,
     availableVersions,
+    catalog,
+    activeKernel,
+    switchingKernel,
+    activeCapabilities,
+    latestByKernel,
+    releasesByKernel,
+    refreshCatalog,
+    switchActiveKernel,
+    catalogEntryFor,
+    installedVersionFor,
+    hasKernelUpdateFor,
     stateVersion,
     lastOperationId,
   }

@@ -5,30 +5,35 @@ const KERNEL_TARGETS = Object.freeze([
     platform: 'windows',
     arch: 'amd64',
     executable: 'sing-box.exe',
+    mihomoExecutable: 'mihomo.exe',
     tauriTarget: 'x86_64-pc-windows-msvc'
   },
   {
     platform: 'windows',
     arch: 'arm64',
     executable: 'sing-box.exe',
+    mihomoExecutable: 'mihomo.exe',
     tauriTarget: 'aarch64-pc-windows-msvc'
   },
   {
     platform: 'linux',
     arch: 'amd64',
     executable: 'sing-box',
+    mihomoExecutable: 'mihomo',
     tauriTarget: 'x86_64-unknown-linux-gnu'
   },
   {
     platform: 'macos',
     arch: 'arm64',
     executable: 'sing-box',
+    mihomoExecutable: 'mihomo',
     tauriTarget: 'aarch64-apple-darwin'
   },
   {
     platform: 'macos',
     arch: 'amd64',
     executable: 'sing-box',
+    mihomoExecutable: 'mihomo',
     tauriTarget: 'x86_64-apple-darwin'
   }
 ])
@@ -86,7 +91,12 @@ export function getKernelResourcePaths(platformRaw, archRaw) {
   }
 
   const base = `resources/kernel/${target.platform}/${target.arch}`
-  return [`${base}/${target.executable}`, `${base}/version.txt`]
+  return getKernelResourceFiles(target).map((file) => `${base}/${file}`)
+}
+
+/** 每个目标目录随包携带的双内核文件：sing-box、Mihomo 与各自的版本文件。 */
+export function getKernelResourceFiles(target) {
+  return [target.executable, 'version.txt', target.mihomoExecutable, 'mihomo-version.txt']
 }
 
 export function getKernelResourceMap(platformRaw, archRaw, kernelBaseDir) {
@@ -101,10 +111,11 @@ export function getKernelResourceMap(platformRaw, archRaw, kernelBaseDir) {
   const sourceBase = path.join(baseDir, target.platform, target.arch)
   const destinationBase = `kernel/${target.platform}/${target.arch}`
 
-  return {
-    [path.join(sourceBase, target.executable)]: `${destinationBase}/${target.executable}`,
-    [path.join(sourceBase, 'version.txt')]: `${destinationBase}/version.txt`
+  const map = {}
+  for (const file of getKernelResourceFiles(target)) {
+    map[path.join(sourceBase, file)] = `${destinationBase}/${file}`
   }
+  return map
 }
 
 export function getAllKernelTargets() {

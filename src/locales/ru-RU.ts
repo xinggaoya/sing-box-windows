@@ -448,6 +448,11 @@ export default {
     use: 'Использовать',
     useAgain: 'Использовать снова',
     useSuccess: 'Применено успешно',
+    useSuccessWithKernel: 'Применено, выполнено переключение на ядро {kernel}',
+    addAndUseSuccessWithKernel:
+      'Подписка добавлена и применена, выполнено переключение на ядро {kernel}',
+    preferredKernelHint: 'Эта подписка предпочитает ядро {kernel}',
+    kernelFallback: 'Ядро {preferred} недоступно; используется совместимая конфигурация {active}',
     useFailed: 'Ошибка применения: ',
     copyLink: 'Копировать ссылку',
     linkCopied: 'Ссылка скопирована в буфер обмена',
@@ -494,6 +499,8 @@ export default {
     refreshNow: 'Обновить конфигурацию сейчас',
     refreshSuccess: 'Подписка обновлена',
     refreshAndApplied: 'Подписка обновлена и применена',
+    refreshAndAppliedWithKernel:
+      'Конфигурация обновлена и применена, выполнено переключение на ядро {kernel}',
     refreshFailed: 'Не удалось обновить: ',
     rollback: 'Откат к резервной копии',
     rollbackSuccess: 'Откат к последней копии выполнен',
@@ -513,7 +520,7 @@ export default {
       basics: 'Основное',
       basicsDesc: 'Запуск, язык и внешний вид для ежедневного использования',
       kernel: 'Ядро',
-      kernelDesc: 'Проверка, загрузка или ручной импорт ядра Sing-Box',
+      kernelDesc: 'Управление ядрами Sing-Box и Mihomo и выбор активного ядра',
       advanced: 'Сеть и расширенное',
       advancedDesc: 'Порты прокси, IPv6, LAN, TUN и генерация конфигурации',
       maintenance: 'Обслуживание',
@@ -712,9 +719,20 @@ export default {
 
     // 内核管理
     kernel: {
+      card: {
+        active: 'Активно',
+        installed: 'Установлено',
+        missing: 'Не установлено',
+      },
+      switchKernelTitle: 'Переключить активное ядро?',
+      switchKernelContent:
+        'Переключение на {kernel} остановит текущее ядро и запустит новое. Активные соединения кратковременно прервутся.',
+      switchKernelAction: 'Переключить и перезапустить',
+      kernelSwitched: 'Активное ядро: {kernel}',
+      kernelSwitchFailed: 'Не удалось переключить ядро',
       title: 'Управление ядром',
       advancedTag: 'Расширенный режим',
-      description: 'Управление версией ядра Sing-Box и загрузкой',
+      description: 'Установка, обновление и выбор ядра Sing-Box или Mihomo',
       embeddedHint:
         'Рекомендуемая версия ядра уже встроена в приложение. Ручное обновление используйте только для диагностики или тестов.',
       version: 'Версия ядра',
@@ -728,12 +746,14 @@ export default {
       preparingDownload: 'Подготовка к загрузке...',
       downloading: 'Загрузка ядра',
       downloadingDescription: 'Файл ядра загружается, пожалуйста подождите...',
+      downloadingProgress: 'Загрузка... {downloaded} · {speed}',
+      downloadingProgressWithTotal: 'Загрузка... {downloaded} / {total} · {speed}',
       manualDownload: 'Ручная загрузка',
       manualImportTitle: 'Ручной импорт ядра',
       manualImportDesc:
         'Перетащите файл в окно или выберите локальный файл. Поддерживаются исполняемые файлы (Windows exe / macOS и Linux бинарные) и архивы (zip/tar.gz/tgz/tar).',
       dropHint: 'Перетащите файл ядра в окно',
-      dropSubHint: 'Поддерживаются исполняемый файл sing-box и официальные архивы',
+      dropSubHint: 'Поддерживаются исполняемые файлы sing-box / Mihomo и официальные архивы',
       selectedFile: 'Выбранный файл',
       chooseFile: 'Выбрать файл',
       importNow: 'Импортировать и заменить',
@@ -742,7 +762,7 @@ export default {
       importFailed: 'Ошибка импорта ядра',
       manualDownloadTitle: 'Инструкция по ручной загрузке',
       manualDownloadGuide:
-        'Пожалуйста выполните следующие шаги:\n1. Посетите https://github.com/SagerNet/sing-box/releases/latest\n2. Скачайте соответствующую системную версию sing-box\n3. Поместите извлеченный исполняемый файл в следующую директорию:\nWindows: Пользовательская директория/AppData/Local/sing-box-windows/sing-box/sing-box.exe\nLinux: Пользовательская директория/.local/share/sing-box-windows/sing-box/sing-box\n\nПосле завершения нажмите кнопку "Проверить установку" для проверки успешности установки.',
+        'sing-box: https://github.com/SagerNet/sing-box/releases/latest\nmihomo: https://github.com/MetaCubeX/mihomo/releases/latest\n\nКаталоги исполняемых файлов:\nWindows: Пользовательская директория/AppData/Local/sing-box-windows/<sing-box|mihomo>/<sing-box.exe|mihomo.exe>\nLinux/macOS: Пользовательская директория/.local/share/sing-box-windows/<sing-box|mihomo>/<sing-box|mihomo>\n\nПосле завершения нажмите "Проверить установку".',
       installPrompt: 'Пожалуйста загрузите и установите ядро перед использованием.',
       downloadFailedMessage: 'Ошибка загрузки ядра: {error}',
       downloadSuccess: 'Ядро успешно загружено',
@@ -753,10 +773,13 @@ export default {
       versionConfirmTitle: 'Скачать указанную версию ядра?',
       versionConfirmContent:
         'Приложение разработано на основе gRPC API sing-box 1.14+. Ручное скачивание или переключение версии ядра может привести к проблемам совместимости (например, к невозможности подключиться к ядру или к некорректной работе). Всё равно скачать v{version}?',
+      versionConfirmContentMihomo:
+        'Mihomo использует собственную линейку версий; совместимость конфигурации может отличаться. Всё равно скачать v{version}?',
       versionConfirmAction: 'Всё равно скачать',
       installState: {
         running: 'Ядро запущено',
         installedNotRunning: 'Ядро установлено, но не запущено',
+        readyToSwitch: 'Установлено; вступит в силу после переключения',
         missing: 'Ядро не найдено',
         missingHint: 'Сначала скачайте или импортируйте ядро, затем запускайте прокси.',
         fileLost: 'Файл ядра отсутствует (возможно, помещён в карантин антивирусом)',

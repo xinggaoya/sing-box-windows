@@ -4,7 +4,8 @@
 //! 历史上两个调用方各有一份实现且格式支持不一致（`.tgz` / `.tar` 只在一侧支持），
 //! 因此对四种格式与关键错误分支做全覆盖。
 
-use super::{extract, find_executable, ArchiveError, ArchiveFormat};
+use super::{extract, find_executable, find_executable_for_kernel, ArchiveError, ArchiveFormat};
+use kernel_contract::KernelKind;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -217,6 +218,19 @@ async fn errors_on_unsupported_format() {
 }
 
 // ---------------- 可执行文件查找 ----------------
+
+#[tokio::test]
+async fn finds_mihomo_release_executable_name() {
+    let root = temp_dir("mihomo-exec");
+    std::fs::write(root.join("mihomo-windows-amd64.exe"), b"x").expect("写内核");
+
+    let found = find_executable_for_kernel(&root, KernelKind::Mihomo)
+        .await
+        .expect("应识别 Mihomo 发布包文件名");
+    assert_eq!(found, root.join("mihomo-windows-amd64.exe"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
 
 #[tokio::test]
 async fn finds_executable_at_top_level_directly() {

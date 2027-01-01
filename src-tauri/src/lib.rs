@@ -395,6 +395,9 @@ pub fn run() {
             #[cfg(desktop)]
             crate::desktop::kernel_service::versioning::check_kernel_version,
             crate::shared::system::kernel_installation::get_kernel_installation,
+            crate::shared::system::kernel_installation::get_kernel_catalog,
+            #[cfg(desktop)]
+            crate::desktop::kernel_service::switch::set_active_kernel,
             #[cfg(desktop)]
             crate::desktop::kernel_service::status::is_kernel_running,
             #[cfg(desktop)]

@@ -70,13 +70,23 @@ pub async fn kernel_check_health_ref(
     let mut issues = Vec::new();
     let mut healthy = true;
 
-    let kernel_path = paths::get_kernel_path();
+    let kind = crate::shared::system::kernel_selection::cached_kind();
+    let kernel_path = paths::get_kernel_path_for(kind);
     if !kernel_path.exists() {
         issues.push("内核文件不存在".to_string());
         healthy = false;
     }
 
-    let config_path = paths::get_config_dir().join("config.json");
+    let config_path = if kind == kernel_contract::KernelKind::Mihomo {
+        paths::get_kernel_config_path_for(kind)
+    } else {
+        crate::shared::storage::enhanced_storage_service::db_get_app_config(app_handle.clone())
+            .await
+            .ok()
+            .and_then(|config| config.active_config_path)
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| paths::get_kernel_config_path_for(kind))
+    };
     if !config_path.exists() {
         issues.push("配置文件不存在".to_string());
         healthy = false;
@@ -85,17 +95,22 @@ pub async fn kernel_check_health_ref(
     let process_running = is_kernel_running_ref(app_handle).await.unwrap_or(false);
     if process_running {
         let port = api_port.unwrap_or(12081);
-        let client = http_client::get_client();
-        let api_url = format!("http://127.0.0.1:{}/version", port);
-
-        let api_ready = matches!(
-            client
-                .get(&api_url)
-                .timeout(Duration::from_secs(2))
-                .send()
-                .await,
-            Ok(response) if response.status().is_success()
-        );
+        let api_ready = if kind == kernel_contract::KernelKind::Mihomo {
+            crate::shared::proxy_service::mihomo_api::version(app_handle)
+                .await
+                .is_ok()
+        } else {
+            let client = http_client::get_client();
+            let api_url = format!("http://127.0.0.1:{}/version", port);
+            matches!(
+                client
+                    .get(&api_url)
+                    .timeout(Duration::from_secs(2))
+                    .send()
+                    .await,
+                Ok(response) if response.status().is_success()
+            )
+        };
 
         if !api_ready {
             issues.push(format!("内核进程运行但API不可用（端口: {}）", port));

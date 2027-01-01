@@ -2,109 +2,121 @@
   <div class="diagnostics">
     <h3 class="setting-section-title">{{ t('setting.diagnostics.title') }}</h3>
 
-    <!-- 网络诊断 -->
-    <div class="setting-row top-align">
-      <div class="setting-info">
-        <div class="setting-label">{{ t('setting.diagnostics.networkTest') }}</div>
-        <div class="setting-desc">{{ t('setting.diagnostics.networkTestDesc') }}</div>
-      </div>
-      <n-button
-        size="small"
-        secondary
-        :loading="testing"
-        :disabled="!kernelRunning"
-        @click="runNetworkTest"
-      >
-        <template #icon>
-          <n-icon><PulseOutline /></n-icon>
-        </template>
-        {{ t('setting.diagnostics.runTest') }}
-      </n-button>
-    </div>
-
-    <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
-
-    <n-alert v-else-if="networkError" type="error" :bordered="false" size="small" class="alert">
-      <div class="alert-title">{{ t('setting.diagnostics.networkTestFailed') }}</div>
-      <div class="alert-detail">{{ networkError }}</div>
-    </n-alert>
-
-    <div v-else-if="networkResult" class="metric-grid">
-      <div class="metric-item">
-        <div class="metric-label">{{ t('setting.diagnostics.tcpRtt') }}</div>
-        <div class="metric-value">{{ formatLatency(networkResult.tcp_rtt_ms) }}</div>
-      </div>
-      <div class="metric-item">
-        <div class="metric-label">{{ t('setting.diagnostics.downloadSpeed') }}</div>
-        <div class="metric-value">{{ formatSpeed(networkResult.download_speed_bps) }}</div>
-      </div>
-      <div class="metric-item">
-        <div class="metric-label">{{ t('setting.diagnostics.downloadLatency') }}</div>
-        <div class="metric-value">{{ formatLatency(networkResult.download_latency_ms) }}</div>
-      </div>
-      <div class="metric-item">
-        <div class="metric-label">{{ t('setting.diagnostics.uploadSpeed') }}</div>
-        <div class="metric-value">{{ formatSpeed(networkResult.upload_speed_bps) }}</div>
-      </div>
-      <div class="metric-item">
-        <div class="metric-label">{{ t('setting.diagnostics.uploadLatency') }}</div>
-        <div class="metric-value">{{ formatLatency(networkResult.upload_latency_ms) }}</div>
-      </div>
-    </div>
-
-    <!-- 服务状态：列表由内核事件推送（services-data），没有可手动查询的命令 -->
-    <div class="setting-row top-align">
-      <div class="setting-info">
-        <div class="setting-label">{{ t('setting.diagnostics.services') }}</div>
-        <div class="setting-desc">{{ t('setting.diagnostics.servicesDesc') }}</div>
-      </div>
-      <n-button
-        size="small"
-        secondary
-        :loading="servicesLoading"
-        :disabled="!kernelRunning"
-        @click="refreshServices"
-      >
-        <template #icon>
-          <n-icon><RefreshOutline /></n-icon>
-        </template>
-        {{ t('common.refresh') }}
-      </n-button>
-    </div>
-
-    <!-- 内核没运行时，上一轮的服务快照已失效：既不显示状态标签，也不显示旧列表 -->
-    <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
-
-    <template v-else>
-      <div v-if="serviceStatus || serviceError" class="service-status">
-        <n-tag v-if="serviceStatus" size="small" round :bordered="false" :type="serviceStatusType">
-          {{ serviceStatusLabel }}
-        </n-tag>
-        <span v-if="serviceError" class="service-error">{{ serviceError }}</span>
+    <!-- 网络诊断（仅 sing-box 能力集提供） -->
+    <template v-if="supportsQualityTest">
+      <div class="setting-row top-align">
+        <div class="setting-info">
+          <div class="setting-label">{{ t('setting.diagnostics.networkTest') }}</div>
+          <div class="setting-desc">{{ t('setting.diagnostics.networkTestDesc') }}</div>
+        </div>
+        <n-button
+          size="small"
+          secondary
+          :loading="testing"
+          :disabled="!kernelRunning"
+          @click="runNetworkTest"
+        >
+          <template #icon>
+            <n-icon><PulseOutline /></n-icon>
+          </template>
+          {{ t('setting.diagnostics.runTest') }}
+        </n-button>
       </div>
 
-      <!-- 还没收到过推送 ≠ 内核确实没有服务：两种情况必须分开说 -->
-      <div v-if="!servicesReceived" class="hint">
-        {{ t('setting.diagnostics.servicesWaiting') }}
-      </div>
+      <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
 
-      <div v-else-if="services.length === 0" class="hint">
-        {{ t('setting.diagnostics.noServices') }}
-      </div>
+      <n-alert v-else-if="networkError" type="error" :bordered="false" size="small" class="alert">
+        <div class="alert-title">{{ t('setting.diagnostics.networkTestFailed') }}</div>
+        <div class="alert-detail">{{ networkError }}</div>
+      </n-alert>
 
-      <div v-else class="service-list">
-        <div v-for="svc in services" :key="`${svc.type}:${svc.name}`" class="service-row">
-          <span class="service-name">{{ svc.name }}</span>
-          <n-tag size="tiny" round :bordered="false" type="info">{{ svc.type }}</n-tag>
-          <span v-if="svc.device_count !== null" class="service-detail">
-            {{ t('setting.diagnostics.deviceCount', { count: svc.device_count }) }}
-          </span>
-          <span v-else-if="svc.detail" class="service-detail">{{ svc.detail }}</span>
-          <n-tag size="tiny" round :bordered="false" :type="svc.running ? 'success' : 'default'">
-            {{ svc.running ? t('setting.diagnostics.running') : t('setting.diagnostics.stopped') }}
-          </n-tag>
+      <div v-else-if="networkResult" class="metric-grid">
+        <div class="metric-item">
+          <div class="metric-label">{{ t('setting.diagnostics.tcpRtt') }}</div>
+          <div class="metric-value">{{ formatLatency(networkResult.tcp_rtt_ms) }}</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">{{ t('setting.diagnostics.downloadSpeed') }}</div>
+          <div class="metric-value">{{ formatSpeed(networkResult.download_speed_bps) }}</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">{{ t('setting.diagnostics.downloadLatency') }}</div>
+          <div class="metric-value">{{ formatLatency(networkResult.download_latency_ms) }}</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">{{ t('setting.diagnostics.uploadSpeed') }}</div>
+          <div class="metric-value">{{ formatSpeed(networkResult.upload_speed_bps) }}</div>
+        </div>
+        <div class="metric-item">
+          <div class="metric-label">{{ t('setting.diagnostics.uploadLatency') }}</div>
+          <div class="metric-value">{{ formatLatency(networkResult.upload_latency_ms) }}</div>
         </div>
       </div>
+    </template>
+
+    <!-- 服务状态：列表由内核事件推送（services-data），没有可手动查询的命令 -->
+    <template v-if="supportsServiceEndpoints">
+      <div class="setting-row top-align">
+        <div class="setting-info">
+          <div class="setting-label">{{ t('setting.diagnostics.services') }}</div>
+          <div class="setting-desc">{{ t('setting.diagnostics.servicesDesc') }}</div>
+        </div>
+        <n-button
+          size="small"
+          secondary
+          :loading="servicesLoading"
+          :disabled="!kernelRunning"
+          @click="refreshServices"
+        >
+          <template #icon>
+            <n-icon><RefreshOutline /></n-icon>
+          </template>
+          {{ t('common.refresh') }}
+        </n-button>
+      </div>
+
+      <!-- 内核没运行时，上一轮的服务快照已失效：既不显示状态标签，也不显示旧列表 -->
+      <div v-if="!kernelRunning" class="hint">{{ t('setting.diagnostics.kernelStopped') }}</div>
+
+      <template v-else>
+        <div v-if="serviceStatus || serviceError" class="service-status">
+          <n-tag
+            v-if="serviceStatus"
+            size="small"
+            round
+            :bordered="false"
+            :type="serviceStatusType"
+          >
+            {{ serviceStatusLabel }}
+          </n-tag>
+          <span v-if="serviceError" class="service-error">{{ serviceError }}</span>
+        </div>
+
+        <!-- 还没收到过推送 ≠ 内核确实没有服务：两种情况必须分开说 -->
+        <div v-if="!servicesReceived" class="hint">
+          {{ t('setting.diagnostics.servicesWaiting') }}
+        </div>
+
+        <div v-else-if="services.length === 0" class="hint">
+          {{ t('setting.diagnostics.noServices') }}
+        </div>
+
+        <div v-else class="service-list">
+          <div v-for="svc in services" :key="`${svc.type}:${svc.name}`" class="service-row">
+            <span class="service-name">{{ svc.name }}</span>
+            <n-tag size="tiny" round :bordered="false" type="info">{{ svc.type }}</n-tag>
+            <span v-if="svc.device_count !== null" class="service-detail">
+              {{ t('setting.diagnostics.deviceCount', { count: svc.device_count }) }}
+            </span>
+            <span v-else-if="svc.detail" class="service-detail">{{ svc.detail }}</span>
+            <n-tag size="tiny" round :bordered="false" :type="svc.running ? 'success' : 'default'">
+              {{
+                svc.running ? t('setting.diagnostics.running') : t('setting.diagnostics.stopped')
+              }}
+            </n-tag>
+          </div>
+        </div>
+      </template>
     </template>
   </div>
 </template>
@@ -135,6 +147,10 @@ const serviceStatus = ref<ServiceStatus | ''>('')
 const serviceError = ref('')
 
 const kernelRunning = computed(() => kernelStore.isRunning)
+const supportsQualityTest = computed(() => kernelStore.activeCapabilities?.quality_test ?? true)
+const supportsServiceEndpoints = computed(
+  () => kernelStore.activeCapabilities?.service_endpoints ?? true,
+)
 
 /** 服务列表来自 `services-data` 事件（后端聚合四条 server-streaming） */
 const services = computed(() => serviceStore.services)

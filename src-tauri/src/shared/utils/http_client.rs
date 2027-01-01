@@ -14,7 +14,7 @@ const USER_AGENT: &str = "sing-box-windows/1.0 (sing-box; compatible; Windows NT
 pub struct HttpClientManager {
     client: Client,
     proxy_client: Client,
-    /// 300s 超时：内核二进制下载
+    /// 1h 总时长上限：内核二进制下载（逐源响应/空闲超时由下载层单独控制）
     long_download: Client,
     /// 20s 超时：GitHub Release 元数据
     github_api: Client,
@@ -32,7 +32,7 @@ pub struct HttpClientManager {
 pub enum ClientProfile {
     /// 默认：30s 超时，适用于常规 GET / JSON / 文本
     Default,
-    /// 300s 超时，适用于内核二进制等大文件下载
+    /// 1h 总时长上限，适用于内核二进制等大文件下载
     LongDownload,
     /// 20s 超时，适用于 GitHub Release API
     GitHubApi,
@@ -74,7 +74,7 @@ impl HttpClientManager {
             .user_agent(USER_AGENT)
             .build()?;
 
-        let long_download = Self::build_user_agent(Duration::from_secs(300), 2)?;
+        let long_download = Self::build_user_agent(Duration::from_secs(3600), 2)?;
         let github_api = Self::build_user_agent(Duration::from_secs(20), 4)?;
         let rule_set = Self::build_user_agent(Duration::from_secs(60), 4)?;
         let connectivity_probe = Self::build_user_agent(Duration::from_secs(6), 4)?;

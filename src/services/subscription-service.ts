@@ -1,4 +1,5 @@
 import { invokeWithAppContext } from './invoke-client'
+import type { KernelKind } from '@/types/generated/KernelKind'
 
 export interface SubscriptionPersistOptions {
   fileName?: string
@@ -8,6 +9,8 @@ export interface SubscriptionPersistOptions {
 
 export interface SetActiveConfigOptions {
   useOriginalConfig?: boolean
+  /** 是否按订阅首选内核自动切换（启动恢复不传，避免覆盖用户手动选择的内核） */
+  autoSelectKernel?: boolean
 }
 
 interface BackendSubscriptionPersistResult {
@@ -20,6 +23,26 @@ interface BackendSubscriptionPersistResult {
   validated?: boolean
   /** 校验被跳过时的原因（仅在 `validated = false` 时有意义） */
   validation_skip_reason?: string | null
+  preferred_kernel?: string | null
+}
+
+export interface SetActiveConfigResult {
+  activeKernel?: KernelKind
+  kernelSwitched: boolean
+  preferredKernel?: KernelKind
+  kernelFallback?: string
+}
+
+interface BackendSetActiveConfigResult {
+  active_kernel?: string | null
+  kernel_switched?: boolean
+  preferred_kernel?: string | null
+  kernel_fallback?: string | null
+}
+
+const mapKernelKind = (value?: string | null): KernelKind | undefined => {
+  if (value === 'mihomo' || value === 'sing-box') return value
+  return undefined
 }
 
 export interface SubscriptionPersistResult {
@@ -32,6 +55,7 @@ export interface SubscriptionPersistResult {
   validated: boolean
   /** 校验被跳过时的原因（仅在 `validated = false` 时有意义） */
   validationSkipReason?: string
+  preferredKernel?: KernelKind
 }
 
 const mapPersistResult = (result: BackendSubscriptionPersistResult): SubscriptionPersistResult => ({
@@ -42,6 +66,16 @@ const mapPersistResult = (result: BackendSubscriptionPersistResult): Subscriptio
   subscriptionExpire: result.subscription_expire ?? undefined,
   validated: result.validated ?? true,
   validationSkipReason: result.validation_skip_reason ?? undefined,
+  preferredKernel: mapKernelKind(result.preferred_kernel),
+})
+
+const mapSetActiveConfigResult = (
+  result?: BackendSetActiveConfigResult | null,
+): SetActiveConfigResult => ({
+  activeKernel: mapKernelKind(result?.active_kernel),
+  kernelSwitched: Boolean(result?.kernel_switched),
+  preferredKernel: mapKernelKind(result?.preferred_kernel),
+  kernelFallback: result?.kernel_fallback ?? undefined,
 })
 
 export const subscriptionService = {
@@ -82,14 +116,15 @@ export const subscriptionService = {
   },
 
   setActiveConfig(configPath: string | null, options: SetActiveConfigOptions = {}) {
-    return invokeWithAppContext<void>(
+    return invokeWithAppContext<BackendSetActiveConfigResult | null>(
       'set_active_config_path',
       {
         configPath,
         useOriginalConfig: options.useOriginalConfig,
+        autoSelectKernel: options.autoSelectKernel ?? false,
       },
       undefined,
-    )
+    ).then(mapSetActiveConfigResult)
   },
 
   deleteConfig(configPath: string) {

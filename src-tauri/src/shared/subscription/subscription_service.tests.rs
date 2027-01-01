@@ -1,11 +1,62 @@
 use super::{
-    active_config_change_requires_restart, extract_nodes_from_subscription,
-    extract_subscription_userinfo, merge_subscription_fetch_result, parse_subscription_userinfo,
+    active_config_change_requires_restart, detect_preferred_kernel,
+    extract_nodes_from_subscription, extract_subscription_userinfo,
+    merge_subscription_fetch_result, parse_preferred_kernel, parse_subscription_userinfo,
     should_retry_subscription_userinfo, try_decode_base64_to_text, FetchStrategy,
     SubscriptionFetchResult, SubscriptionUserInfo, NODE_IMPORT_COMPAT_USER_AGENT,
 };
 use base64::{engine::general_purpose, Engine as _};
+use kernel_contract::KernelKind;
 use reqwest::header::{HeaderMap, HeaderValue};
+
+#[test]
+fn detect_preferred_kernel_recognizes_native_config_formats() {
+    let clash_yaml = "proxies:\n  - name: node-a\n    type: ss\n    server: 1.2.3.4\n    port: 443\n    cipher: aes-128-gcm\n    password: pass\n";
+    assert_eq!(
+        detect_preferred_kernel(clash_yaml),
+        Some(KernelKind::Mihomo)
+    );
+
+    let singbox_json = r#"{"outbounds":[{"type":"direct","tag":"direct"}]}"#;
+    assert_eq!(
+        detect_preferred_kernel(singbox_json),
+        Some(KernelKind::SingBox)
+    );
+
+    let uri_list = "vmess://eyJhZGQiOiIxLjIuMy40In0=\nvless://uuid@example.com:443";
+    assert_eq!(detect_preferred_kernel(uri_list), None);
+    assert_eq!(detect_preferred_kernel(""), None);
+}
+
+#[test]
+fn detect_preferred_kernel_handles_base64_wrapped_content() {
+    let clash_yaml = "proxies:\n  - name: node-a\n    type: ss\n    server: 1.2.3.4\n    port: 443\n    cipher: aes-128-gcm\n    password: pass\n";
+    let encoded_yaml = general_purpose::STANDARD.encode(clash_yaml);
+    assert_eq!(
+        detect_preferred_kernel(&encoded_yaml),
+        Some(KernelKind::Mihomo)
+    );
+
+    let encoded_json = general_purpose::STANDARD.encode(r#"{"outbounds":[]}"#);
+    assert_eq!(
+        detect_preferred_kernel(&encoded_json),
+        Some(KernelKind::SingBox)
+    );
+}
+
+#[test]
+fn preferred_kernel_parser_rejects_unknown_values() {
+    assert_eq!(
+        parse_preferred_kernel(Some("sing-box")),
+        Some(KernelKind::SingBox)
+    );
+    assert_eq!(
+        parse_preferred_kernel(Some("clash-meta")),
+        Some(KernelKind::Mihomo)
+    );
+    assert_eq!(parse_preferred_kernel(Some("unknown")), None);
+    assert_eq!(parse_preferred_kernel(None), None);
+}
 
 #[test]
 fn fetch_strategy_for_original_config_uses_default_user_agent() {

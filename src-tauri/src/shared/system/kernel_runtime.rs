@@ -32,9 +32,18 @@ use tauri::{AppHandle, Manager};
 
 use crate::shared::system::kernel_health::KernelHealth;
 use crate::shared::system::kernel_installation::KernelInstallation;
+use kernel_contract::KernelKind;
 
 /// 共享层持有的内核运行时实现。
 pub type SharedKernelRuntime = Arc<dyn KernelRuntime>;
+
+/// 按订阅首选内核调整活跃内核的结果。
+#[derive(Debug, Clone)]
+pub struct KernelSelectionOutcome {
+    pub active_kernel: KernelKind,
+    /// 是否真正发生了内核切换（目标与当前一致或平台不支持时为 false）。
+    pub switched: bool,
+}
 
 /// 内核运行时能力。
 ///
@@ -56,6 +65,16 @@ pub trait KernelRuntime: Send + Sync {
     ///
     /// `force_restart` 为真时即使内核在跑也要重启；`reason` 只用于日志。
     fn auto_manage(&self, app: &AppHandle, force_restart: bool, reason: &str) -> BoxFuture<'_, ()>;
+
+    /// 激活订阅前按订阅首选内核调整活跃内核。
+    ///
+    /// 桌面端会停止正在运行的旧内核并落库新选择（不负责拉起，由随后的配置应用流程启动）；
+    /// 移动端仅支持 sing-box，Mihomo 偏好会保持当前内核不变。
+    fn select_kernel(
+        &self,
+        app: &AppHandle,
+        target: KernelKind,
+    ) -> BoxFuture<'_, Result<KernelSelectionOutcome, String>>;
 }
 
 /// 共享层使用的 future 别名（与 `singbox-api` 的 `BoxFuture` 同一形状）。
@@ -93,4 +112,12 @@ pub async fn auto_manage_kernel(app: &AppHandle, force_restart: bool, reason: &s
             tracing::warn!("跳过内核自动管理({}): {}", reason, e);
         }
     }
+}
+
+/// 按订阅首选内核调整活跃内核（平台壳实现具体切换方式）。
+pub async fn select_kernel(
+    app: &AppHandle,
+    target: KernelKind,
+) -> Result<KernelSelectionOutcome, String> {
+    kernel_runtime(app)?.select_kernel(app, target).await
 }

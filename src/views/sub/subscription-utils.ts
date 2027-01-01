@@ -1,5 +1,7 @@
 import type { FrontendSubscription } from '@/stores/subscription/types'
 
+export const kernelLabel = (kernel?: string | null) => (kernel === 'mihomo' ? 'Mihomo' : 'sing-box')
+
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string
 
 export const generateConfigFileName = (name: string) => {

@@ -4,10 +4,18 @@
 
 ### ✨ 新功能
 
+- **双内核支持（sing-box / Mihomo）**：新增内核对契约 `crates/kernel-contract` 与 Mihomo 配置编译核心 `crates/mihomo-core`，桌面端可在设置 → 内核中分别安装/导入两个内核，并指定当前运行内核。两者使用独立目录与原生配置：每个订阅同时保存 sing-box JSON 与 Mihomo 原生 YAML（Clash 订阅直接落盘为 `*.mihomo.yaml`，启动时仅叠加端口/TUN/自定义规则等运行时设置，不再把 Clash 配置转成 sing-box 再转回）；仅旧订阅或非 Clash 订阅源才回退到编译生成。切换时先停旧内核再启动新内核、失败自动回滚；代理组/节点/测速/模式/连接/日志/规则等命令按活跃内核自动分派到 gRPC 或 Clash REST API，前端数据模型保持不变。TUN 辅助服务升级到协议 v2，安装目录同时携带两个内核副本并按请求选择内核与参数。移动端仍固定使用 sing-box。详见 `docs/multi-kernel-architecture.md`。
+- **订阅按格式自动选择运行内核**：默认 `sing-box` 时添加 Clash/Mihomo YAML 订阅会自动识别并切换到 Mihomo 原生配置，不再需要用户手动判断和切换；sing-box JSON 订阅会自动切回 sing-box，URI 节点列表沿用当前内核。订阅新增 `preferred_kernel` 元数据并在卡片显示首选内核标签；激活/刷新/回滚时桌面端自动切换内核并启动，目标内核不可用时回退当前内核的兼容配置并提示；启动恢复不会覆盖用户手动切换的内核。四语言提示与测试同步补齐。
+- **双内核随包内嵌**：`scripts/fetch-kernel.mjs` 默认同时下载 sing-box 与 Mihomo（支持 `--kernel sing-box|mihomo|all`、`--mihomo-version`）并分别写入 `version.txt` / `mihomo-version.txt`；`scripts/kernel-targets.mjs` 将两个可执行文件与两个版本文件一并注入 Tauri 资源映射。应用启动与 `check_kernel_version(kernel?)` 会为两个内核分别补齐/升级本地内嵌副本（独立目录与版本探测），Mihomo 发布包的 Windows zip（内部文件名为 `mihomo-windows-<arch>.exe`）与 Linux/macOS 单文件 `.gz` 在打包拉取、应用内下载、手动导入三条链路统一支持。设置页 Mihomo 能力矩阵同步标记支持内嵌安装。详见 `docs/multi-kernel-architecture.md`。
 - **对齐 sing-box gRPC API（稳定版 1.14.13 / API 4，前向核对 1.15-beta / API 7）**：协议层补齐日志管理（`GetDefaultLogLevel`、`ClearLogs`）、`StartSTUNTest`、ClashMode/通知订阅、Tailscale 控制（Ping/出口节点/登出/证书，以及 1.15 的重新认证）、OpenConnect/OpenVPN 认证提交与取消，共覆盖 34/42 个稳定版方法。连接、日志与网络质量消息补齐此前漏解码的字段：`Connection.chainList`/`processInfo`、`Log.defaultLevel`、`NetworkQualityTest` 五个请求参数与四项精度、`USBIPServerStatus.readOnly`。新增 API 版本能力判断，状态接口返回 `api_version`/`api_supported`；仅 1.15 存在的接口（如 `TailscaleReauthenticate`）需先做版本门控。
 - **日志清空与内核日志流同步**：日志页「清空」会调用内核 `ClearLogs` 并清空前端列表；内核推送 `reset=true` 的日志帧（首次订阅 / 内核重启 / 清空日志）时前端会先清空本地列表再接收历史日志，修复重连后历史日志重复叠加的问题；1.15 的默认日志级别也会随事件记录到 `LogStore.kernelLogLevel`。
 - **连接页数据补齐与增量事件修正**：后端改为按 `reset/NEW/UPDATE/CLOSED` 维护活跃连接集合，每帧输出完整快照（修复事件一到其余连接从界面消失、纯流量 UPDATE 帧被丢弃导致速度不刷新）；进程、实际出站链路、源/目的端口、入站名/用户/UID 现在来自协议真实字段（此前进程与端口为空、链路靠字符串猜测）。
 - **网络诊断接口扩展**：`network_quality_test` 可选出站、配置 URL、串行测量、最大时长与 HTTP/3 参数；新增 `stun_test` 命令与前端 `proxyService.stunTest()` 用于 NAT 类型探测（协议 + 命令已就绪，诊断界面暂未新增入口）。
+
+### 🐛 修复
+
+- **应用内下载内核慢、卡在失效镜像上**：此前下载列表把 `v6.gh-proxy.com` 放第一位，且单源没有响应/停滞超时，只能等 HTTP 客户端 300 秒总超时后切换；日志中已出现连续等待 300 秒失败、或单个镜像耗时近 3 分钟的情况。现改用可用的镜像顺序（`gh-proxy.com` 优先，清理失效的 fastgit 源），并为每个源增加 12 秒响应超时、15 秒数据流空闲超时、前 12 秒平均速度低于约 32 KB/s 时切换下一源；下载总超时放宽至 1 小时且分块写入带缓冲，进度事件按 150ms 节流。
+- **内核下载进度显示原始字节数**：进度事件新增 `downloaded_bytes` / `total_bytes` / `speed_bps`，前端以 KB/MB/GB 与实时速度显示（如 `下载中... 2.05 MB / 23.68 MB · 180.00 KB/s`），并支持四语言文案；后端消息同步改为人类可读单位作为兜底。
 
 ## [v2.7.0] - 2026-12-31
 

@@ -61,9 +61,10 @@ pub fn get_platform_name() -> &'static str {
     platform_get_platform_name()
 }
 
-/// 获取内核可执行文件名
+/// 获取当前活跃内核的可执行文件名
 pub fn get_kernel_executable_name() -> &'static str {
-    platform_get_kernel_executable_name()
+    crate::shared::system::kernel_selection::cached_kind()
+        .executable_name(cfg!(target_os = "windows"))
 }
 
 /// 获取系统运行时间（毫秒）

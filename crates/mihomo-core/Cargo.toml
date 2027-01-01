@@ -1,0 +1,21 @@
+[package]
+name = "mihomo-core"
+version = "0.1.0"
+description = "将本项目配置语义编译为 Mihomo (Clash.Meta) YAML 配置的纯逻辑核心"
+license = "MIT"
+repository = "https://github.com/xinggaoya/sing-box-windows"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "mihomo_core"
+path = "src/lib.rs"
+
+[dependencies]
+# ⚠️ 保持纯逻辑：不引入 tauri / sqlx / reqwest / tokio，桌面与移动端共享。
+singbox-core = { path = "../singbox-core" }
+serde = { version = "1.0.228", features = ["derive"] }
+chrono = { version = "0.4.42", features = ["serde"] }
+serde_json = "1.0.145"
+serde_yaml = "0.9"

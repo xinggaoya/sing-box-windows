@@ -14,6 +14,8 @@ pub const DEFAULT_BYPASS_LIST: &str =
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "../../../src/types/generated/AppConfig.ts")]
 pub struct AppConfig {
+    /// 当前用于运行的内核标识：`sing-box` / `mihomo`。安装与配置按内核隔离，运行态二者互斥。
+    pub active_kernel: String,
     pub auto_start_kernel: bool,
     pub auto_start_app: bool,
     pub auto_hide_to_tray_on_autostart: bool,
@@ -119,6 +121,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            active_kernel: "sing-box".to_string(),
             auto_start_kernel: true,
             auto_start_app: false,
             auto_hide_to_tray_on_autostart: true,
@@ -344,6 +347,10 @@ pub struct Subscription {
     pub is_manual: bool,
     pub manual_content: Option<String>,
     pub use_original_config: bool,
+    /// 订阅源原生格式对应的首选内核（`mihomo` / `sing-box`）；
+    /// URI 列表等通用格式为 `None`，激活时沿用当前内核。
+    #[serde(default)]
+    pub preferred_kernel: Option<String>,
     pub config_path: Option<String>,
     pub backup_path: Option<String>,
     #[ts(type = "number | null")]

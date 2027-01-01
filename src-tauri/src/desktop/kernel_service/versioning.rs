@@ -25,7 +25,8 @@ fn github_api_candidates(path: &str) -> Vec<String> {
         .collect()
 }
 
-pub(super) async fn get_latest_kernel_version(
+pub(super) async fn get_latest_kernel_version_for(
+    kind: kernel_contract::KernelKind,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     #[derive(Deserialize)]
     struct GitHubRelease {
@@ -34,7 +35,8 @@ pub(super) async fn get_latest_kernel_version(
 
     let client = http_client::profile_client(http_client::ClientProfile::GitHubApi);
 
-    let api_urls = github_api_candidates("/repos/SagerNet/sing-box/releases/latest");
+    let path = format!("/repos/{}/releases/latest", kind.repository());
+    let api_urls = github_api_candidates(&path);
 
     for (index, api_url) in api_urls.iter().enumerate() {
         info!("尝试第 {} 个 API 源获取版本: {}", index + 1, api_url);
@@ -70,7 +72,8 @@ pub(super) async fn get_latest_kernel_version(
     Err("所有 API 源都获取版本失败".into())
 }
 
-pub(super) async fn get_kernel_releases(
+pub(super) async fn get_kernel_releases_for(
+    kind: kernel_contract::KernelKind,
 ) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
     #[derive(Deserialize)]
     struct GitHubRelease {
@@ -80,7 +83,8 @@ pub(super) async fn get_kernel_releases(
 
     let client = http_client::profile_client(http_client::ClientProfile::GitHubApi);
 
-    let api_urls = github_api_candidates("/repos/SagerNet/sing-box/releases");
+    let path = format!("/repos/{}/releases", kind.repository());
+    let api_urls = github_api_candidates(&path);
 
     for (index, api_url) in api_urls.iter().enumerate() {
         info!("尝试第 {} 个 API 源获取版本列表: {}", index + 1, api_url);
@@ -131,56 +135,84 @@ pub(super) async fn get_kernel_releases(
 }
 
 #[tauri::command]
-pub async fn check_kernel_version(app_handle: AppHandle) -> Result<String, String> {
-    // 1) 文件不在时先尝试装内嵌内核 —— 这是「检查安装」按钮的**修复**语义：
-    //    首次运行（或内核文件被清理后）应当能自愈，而不是只回一句「不存在」。
-    let kernel_path = paths::get_kernel_path();
+pub async fn check_kernel_version(
+    app_handle: AppHandle,
+    kernel: Option<String>,
+) -> Result<String, String> {
+    let kind = kernel
+        .as_deref()
+        .map(kernel_contract::KernelKind::parse)
+        .unwrap_or_else(crate::shared::system::kernel_selection::cached_kind);
+
+    // 1) 两个内核都支持内嵌资源自愈：本地文件缺失时从随包资源恢复
+    let kernel_path = paths::get_kernel_path_for(kind);
     if !kernel_path.exists() {
-        let _ = crate::desktop::kernel_service::embedded::ensure_embedded_kernel(&app_handle).await;
+        let _ =
+            crate::desktop::kernel_service::embedded::ensure_embedded_kernel_for(&app_handle, kind)
+                .await;
     }
 
     // 2) 统一走安装态探测：文件在不在、版本读不读得到、历史上装过没有。
-    //    与 `get_kernel_installation` 共用同一套判定，避免「两处结论互相矛盾」。
     let installation =
-        crate::shared::system::kernel_installation::probe_installation(&app_handle).await;
+        crate::shared::system::kernel_installation::probe_installation_for(&app_handle, kind).await;
 
     use crate::shared::system::kernel_installation::InstallState;
     match installation.state {
         InstallState::Installed => Ok(installation.version.unwrap_or_default()),
-        // 文件在但跑不起来：把 stderr 带出去（多半是被安全软件拦截或文件损坏）
         InstallState::Unreadable => Err(installation
             .detail
             .unwrap_or_else(|| messages::ERR_GET_VERSION_FAILED.to_string())),
-        // 曾经装过、现在文件没了：多半被杀毒软件隔离了
         InstallState::FileLost => Err(messages::ERR_KERNEL_FILE_LOST.to_string()),
         InstallState::Missing => Err(messages::ERR_KERNEL_NOT_FOUND.to_string()),
     }
 }
 
-/// 调用内核二进制执行 `sing-box check`，校验指定配置的语法与可加载性。
-///
-/// 供自动管理流程在重启前做门禁校验；与 `config_validator` 的静态校验互补
-/// （后者不依赖内核可执行文件）。
+/// 启动前配置门禁：按当前活跃内核校验对应配置文件。
 pub async fn check_config_validity(
     app_handle: AppHandle,
     config_path: String,
 ) -> Result<(), String> {
-    let kernel_path = paths::get_kernel_path();
+    let app_config = db_get_app_config(app_handle.clone())
+        .await
+        .map_err(|e| format!("获取应用配置失败: {}", e))?;
+    let kind = kernel_contract::KernelKind::parse(&app_config.active_kernel);
 
+    if kind == kernel_contract::KernelKind::Mihomo {
+        if !app_config
+            .active_config_path
+            .as_deref()
+            .is_some_and(|path| std::path::Path::new(path).exists())
+        {
+            crate::shared::system::config_service::ensure_singbox_config(&app_handle)
+                .await
+                .map_err(|e| format!("准备基础配置失败: {}", e))?;
+        }
+        crate::shared::system::mihomo_runtime_config::prepare_mihomo_runtime_preview(&app_handle)
+            .await?;
+        let compiled = paths::get_kernel_config_path_for(kind);
+        let outcome = tokio::task::spawn_blocking(move || {
+            crate::shared::config_validator::validate_mihomo_config(&compiled)
+        })
+        .await
+        .map_err(|e| format!("配置校验任务异常: {}", e))??;
+        return match outcome {
+            crate::shared::config_validator::ValidationOutcome::Invalid { summary, .. } => {
+                Err(format!("配置检查失败: {}", summary))
+            }
+            _ => Ok(()),
+        };
+    }
+
+    let kernel_path = paths::get_kernel_path_for(kernel_contract::KernelKind::SingBox);
     if !kernel_path.exists() {
         return Err(messages::ERR_KERNEL_NOT_FOUND.to_string());
     }
 
     let path = if config_path.is_empty() {
-        let app_config = db_get_app_config(app_handle)
-            .await
-            .map_err(|e| format!("获取应用配置失败: {}", e))?;
-
         if let Some(path_str) = app_config.active_config_path {
             path_str
         } else {
-            paths::get_config_dir()
-                .join("config.json")
+            paths::get_kernel_config_path_for(kernel_contract::KernelKind::SingBox)
                 .to_string_lossy()
                 .to_string()
         }
@@ -310,11 +342,23 @@ pub(super) fn get_system_arch() -> &'static str {
 }
 
 #[tauri::command]
-pub async fn get_latest_kernel_version_cmd() -> Result<String, String> {
-    get_latest_kernel_version().await.map_err(|e| e.to_string())
+pub async fn get_latest_kernel_version_cmd(kernel: Option<String>) -> Result<String, String> {
+    let kind = kernel
+        .as_deref()
+        .map(kernel_contract::KernelKind::parse)
+        .unwrap_or_else(crate::shared::system::kernel_selection::cached_kind);
+    get_latest_kernel_version_for(kind)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-pub async fn get_kernel_releases_cmd() -> Result<Vec<String>, String> {
-    get_kernel_releases().await.map_err(|e| e.to_string())
+pub async fn get_kernel_releases_cmd(kernel: Option<String>) -> Result<Vec<String>, String> {
+    let kind = kernel
+        .as_deref()
+        .map(kernel_contract::KernelKind::parse)
+        .unwrap_or_else(crate::shared::system::kernel_selection::cached_kind);
+    get_kernel_releases_for(kind)
+        .await
+        .map_err(|e| e.to_string())
 }

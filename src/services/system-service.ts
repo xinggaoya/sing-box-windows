@@ -58,13 +58,15 @@ export const systemService = {
     })
   },
 
-  importKernelExecutable(filePath: string) {
+  importKernelExecutable(filePath: string, kernel?: string) {
     return invokeWithAppContext<{
       imported_version: string
       restarted: boolean
       backup_path?: string | null
       message: string
-    }>('import_kernel_executable', { filePath }, { skipDataRestore: true })
+    }>('import_kernel_executable', kernel ? { filePath, kernel } : { filePath }, {
+      skipDataRestore: true,
+    })
   },
 
   checkAdmin() {
@@ -146,8 +148,12 @@ export const systemService = {
     return invokeWithAppContext<void>('download_and_install_update', { downloadUrl })
   },
 
-  downloadKernel(version?: string) {
-    return invokeWithAppContext<void>('download_kernel', { version }, { skipDataRestore: true })
+  downloadKernel(version?: string, kernel?: string) {
+    return invokeWithAppContext<void>(
+      'download_kernel',
+      { version, kernel },
+      { skipDataRestore: true },
+    )
   },
 
   openDevtools() {

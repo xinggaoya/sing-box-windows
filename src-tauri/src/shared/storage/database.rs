@@ -194,6 +194,7 @@ impl DatabaseService {
                 tun_route_exclude_address TEXT,
                 active_config_path TEXT,
                 installed_kernel_version TEXT,
+                active_kernel TEXT DEFAULT 'sing-box',
                 singbox_dns_proxy TEXT DEFAULT 'https://1.1.1.1/dns-query',
                 singbox_dns_cn TEXT DEFAULT 'https://dns.alidns.com/dns-query',
                 singbox_dns_resolver TEXT DEFAULT '114.114.114.114',
@@ -272,6 +273,7 @@ impl DatabaseService {
                 ("enable_tailscale_endpoint", "BOOLEAN DEFAULT FALSE"),
                 ("tailscale_run_ssh_server", "BOOLEAN DEFAULT FALSE"),
                 ("tailscale_taildrop_directory", "TEXT DEFAULT 'Taildrop'"),
+                ("active_kernel", "TEXT DEFAULT 'sing-box'"),
                 // 1.13 早期 schema 可能缺失的基础列
                 ("proxy_mode", "TEXT DEFAULT 'manual'"),
                 ("created_at", "DATETIME DEFAULT CURRENT_TIMESTAMP"),
@@ -394,7 +396,15 @@ impl DatabaseService {
 
         if let Some(row) = row {
             let default_config = AppConfig::default();
-            Ok(Some(AppConfig {
+            let stored_kernel: String = row
+                .try_get("active_kernel")
+                .unwrap_or_else(|_| default_config.active_kernel.clone());
+            let config = AppConfig {
+                active_kernel: if stored_kernel.trim().is_empty() {
+                    default_config.active_kernel.clone()
+                } else {
+                    stored_kernel
+                },
                 auto_start_kernel: row.get("auto_start_kernel"),
                 auto_start_app: row.get("auto_start_app"),
                 auto_hide_to_tray_on_autostart: row
@@ -542,7 +552,11 @@ impl DatabaseService {
                 tailscale_taildrop_directory: row
                     .try_get("tailscale_taildrop_directory")
                     .unwrap_or_else(|_| default_config.tailscale_taildrop_directory.clone()),
-            }))
+            };
+            crate::shared::system::kernel_selection::set_cached_kind(
+                kernel_contract::KernelKind::parse(&config.active_kernel),
+            );
+            Ok(Some(config))
         } else {
             Ok(None)
         }
@@ -556,8 +570,8 @@ impl DatabaseService {
         sqlx::query(
             r#"
             INSERT OR REPLACE INTO app_config
-            (id, auto_start_kernel, auto_start_app, auto_hide_to_tray_on_autostart, tray_close_behavior, prefer_ipv6, allow_lan_access, proxy_port, api_port, proxy_mode, system_proxy_enabled, tun_enabled, tray_instance_id, system_proxy_bypass, tun_auto_route, tun_strict_route, tun_mtu, tun_ipv4, tun_ipv6, tun_stack, tun_enable_ipv6, active_config_path, installed_kernel_version, singbox_dns_proxy, singbox_dns_cn, singbox_dns_resolver, singbox_urltest_url, singbox_default_proxy_outbound, singbox_block_ads, singbox_download_detour, singbox_dns_hijack, singbox_fake_dns_enabled, singbox_fake_dns_ipv4_range, singbox_fake_dns_ipv6_range, singbox_fake_dns_filter_mode, singbox_enable_app_groups, tun_self_heal_enabled, tun_self_heal_cooldown_secs, created_at, updated_at, tun_route_exclude_address, kernel_update_track, singbox_dns_optimistic_cache, singbox_dns_optimistic_timeout, singbox_dns_timeout, singbox_dns_final_strategy, singbox_dns_use_mdns, singbox_enable_tls_spoof, tun_dns_mode, tun_include_macs, tun_exclude_macs, hysteria2_disable_chrome_parrot, hysteria2_obfs_type, clash_mode, enable_web_dashboard, enable_tailscale_endpoint, tailscale_run_ssh_server, tailscale_taildrop_directory)
-            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, auto_start_kernel, auto_start_app, auto_hide_to_tray_on_autostart, tray_close_behavior, prefer_ipv6, allow_lan_access, proxy_port, api_port, proxy_mode, system_proxy_enabled, tun_enabled, tray_instance_id, system_proxy_bypass, tun_auto_route, tun_strict_route, tun_mtu, tun_ipv4, tun_ipv6, tun_stack, tun_enable_ipv6, active_config_path, installed_kernel_version, singbox_dns_proxy, singbox_dns_cn, singbox_dns_resolver, singbox_urltest_url, singbox_default_proxy_outbound, singbox_block_ads, singbox_download_detour, singbox_dns_hijack, singbox_fake_dns_enabled, singbox_fake_dns_ipv4_range, singbox_fake_dns_ipv6_range, singbox_fake_dns_filter_mode, singbox_enable_app_groups, tun_self_heal_enabled, tun_self_heal_cooldown_secs, created_at, updated_at, tun_route_exclude_address, kernel_update_track, singbox_dns_optimistic_cache, singbox_dns_optimistic_timeout, singbox_dns_timeout, singbox_dns_final_strategy, singbox_dns_use_mdns, singbox_enable_tls_spoof, tun_dns_mode, tun_include_macs, tun_exclude_macs, hysteria2_disable_chrome_parrot, hysteria2_obfs_type, clash_mode, enable_web_dashboard, enable_tailscale_endpoint, tailscale_run_ssh_server, tailscale_taildrop_directory, active_kernel)
+            VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             "#,
         )
         .bind(config.auto_start_kernel)
@@ -620,9 +634,13 @@ impl DatabaseService {
         .bind(config.enable_tailscale_endpoint)
         .bind(config.tailscale_run_ssh_server)
         .bind(&config.tailscale_taildrop_directory)
+        .bind(&config.active_kernel)
         .execute(&self.pool)
         .await?;
 
+        crate::shared::system::kernel_selection::set_cached_kind(
+            kernel_contract::KernelKind::parse(&config.active_kernel),
+        );
         Ok(())
     }
 

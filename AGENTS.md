@@ -15,6 +15,8 @@
 ```
 ./
 ├── crates/              # Cargo workspace 成员（与桌面/移动端共用的共享核心 + 平台辅助进程）
+│   ├── kernel-contract/ # 多内核契约：KernelKind / 能力矩阵 / 目录与安装态类型（ts-rs 导出）
+│   ├── mihomo-core/     # Mihomo 配置编译：sing-box JSON → YAML（节点/分组/规则/DNS/TUN）
 │   ├── singbox-core/    # 纯逻辑：模型 / TUN profile / 配置生成 / 订阅解析（禁 tauri、sqlx）
 │   ├── singbox-api/     # gRPC 协议层：daemon 协议编解码 + 可替换传输层（GrpcTransport trait）
 │   └── singbox-macos-helper/ # macOS TUN 的 root LaunchDaemon helper（Unix socket 租约）
@@ -75,6 +77,12 @@
 | 语言切换生效链路     | `src/stores/app/LocaleStore.ts`                    | `currentLocale` 必须同步到 `i18n.global.locale`，否则 store/service 层的 `i18n.global.t` 停在初始语言 |
 | gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7） |
 | 连接事件聚合         | `src-tauri/src/shared/proxy_service/connection_state.rs` | `SubscribeConnections` 增量事件 → 活跃连接快照；映射 `chainList`/`processInfo`/端口/入站字段，带单测 |
+| 多内核契约 / 能力矩阵 | `crates/kernel-contract/`                        | `KernelKind`、`KernelCapabilities`、目录/安装态类型；新增内核先改这里 |
+| Mihomo 原生配置       | `crates/mihomo-core/`                            | `native.rs` 原生 Clash YAML 运行时叠加；`compile_config` 仅作旧订阅/非 Clash 源回退 |
+| 活跃内核选择 / 切换   | `src-tauri/src/desktop/kernel_service/switch.rs` + `src-tauri/src/shared/system/kernel_selection.rs` | `active_kernel` 落库 + 进程内缓存；停旧→启新，失败回滚 |
+| Mihomo REST 适配与中继 | `src-tauri/src/shared/proxy_service/mihomo_api.rs` + `event_relay.rs` | Clash API → 既有模型；连接/流量/分组轮询 + 日志 WS |
+| 双内核 TUN 辅助服务   | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | 协议 v2：helper 目录同时携带 sing-box / mihomo 副本，按 `kernel` 选择参数 |
+| 多内核实施方案        | `docs/multi-kernel-architecture.md`              | 架构、能力矩阵、映射、切换回滚与扩展指南 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
 | 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
@@ -166,7 +174,7 @@
 ```bash
 # 开发（桌面应用 + vite dev server；浏览器可直接调试，见 docs/development.md）
 pnpm install            # 首次
-pnpm kernel:fetch       # 首次构建前必须；--all 为全平台（stable/oldstable/beta/testing 轨道）
+pnpm kernel:fetch       # 首次构建前必须（默认拉取当前平台 sing-box + Mihomo）；--all 为全平台；--kernel 可限定内核
 pnpm tauri dev
 
 # 品牌资产（Logo / 各平台图标 / 托盘图标；产物已入库，改图形时才需要跑）
@@ -222,7 +230,9 @@ pnpm tauri build:linux:rpm
 - ⚠️ **共享核心的测试必须真的跑到**：`src-tauri` 是 workspace 的默认成员，cargo 命令一旦漏了 `--workspace`（或被加了 `--exclude` / `--doc` 等），共享核心的 171 个用例（含 3 个配置黄金样本守护）就一次都不跑，而 CI 仍然是绿的。两道防线：`scripts/ci-workspace.test.mjs` 守 CI **配置**（cargo 命令带 `--workspace`、`pull_request.paths` 覆盖 `crates/**`、不得有 `if:` / `continue-on-error`），`scripts/verify-core-tests.mjs` 守**结果**（独立跑一次 `cargo test -p singbox-core`，断言用例数 ≥ 171、failed = 0、ignored = 0）。改 CI 或 npm scripts 时两个都要同步。
 - **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内核 gRPC API 基线（2027-01-01 核对）**：最新稳定版 **1.14.13**（2026-12-31 发布）的 `APIVersion = 4`，`daemon/started_service.proto` 与 1.14.4 **逐字节相同**；CI 与安卓发布仍固定拉取 1.14.4，应用内下载默认取最新稳定版（仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取）。**1.15.0-beta.8 / testing 已到 `APIVersion = 7`**：新增 `TailscaleReauthenticate`、NetBird、统一 VPN 状态/认证接口，`Log.defaultLevel` 与 `USBIPServerStatus.readOnly` 为新字段；协议层已在 `crates/singbox-api` 做前向兼容解码，并对仅 API 7 存在的方法用 `api_version_at_least(api, API_VERSION_1_15)` 门控。当前客户端覆盖 34/42 个稳定版方法（再加 1 个 API 7 方法共 35 个），未封装的 Taildrop/SSH/USB 设备供给及 1.15 beta 接口清单见 `crates/singbox-api/AGENTS.md`。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制），并 diff `daemon/*.proto` 与 `service/api/web_bridge.go`。
-- **内核下载带进度显示**：`scripts/fetch-kernel.mjs` 的 `downloadFile` 会按块统计字节并回调 `onStart(total)` / `onProgress(delta)`，由 `createProgressReporter` 渲染——TTY 下用 `\r` 原地刷新一行进度条（百分比 / 已下载 / 速度 / ETA），非 TTY（CI）下退化成周期性打印一行；代理源不给 `content-length` 时按未知总量处理。进度逻辑是纯函数（`formatBytes` / `formatDuration` / `formatProgressLine`），改动时须让 `scripts/fetch-kernel.test.mjs` 的断言保持通过；`--no-progress` / `SING_BOX_NO_PROGRESS=1` 可关闭。
+- **双内核内嵌资源**：`src-tauri/resources/kernel/<平台>/<架构>/` 同时放置 `sing-box(.exe)` + `version.txt` 与 `mihomo(.exe)` + `mihomo-version.txt`（均由 `pnpm kernel:fetch` 拉取、gitignore）；`scripts/kernel-targets.mjs::getKernelResourceMap` 将四个文件映射进当前 target 的 `bundle.resources`。后端 `desktop/kernel_service/embedded.rs` 按 `KernelKind` 分别安装/升级内嵌内核，启动自动管理与 `check_kernel_version` 均覆盖两个内核；Mihomo Windows 发布包内可执行文件名为 `mihomo-windows-<arch>.exe`，由 `archive::find_executable_for_kernel` 统一识别。
+- **内核下载带进度显示**：`scripts/fetch-kernel.mjs` 的 `downloadFile` 会按块统计字节并回调 `onStart(total)` / `onProgress(delta)`，由 `createProgressReporter` 渲染——TTY 下用 `\r` 原地刷新一行进度条（百分比 / 已下载 / 速度 / ETA），非 TTY（CI）下退化成周期性打印一行；代理源不给 `content-length` 时按未知总量处理；单源增加响应头/流空闲超时，避免失效镜像卡死。进度逻辑是纯函数（`formatBytes` / `formatDuration` / `formatProgressLine`），改动时须让 `scripts/fetch-kernel.test.mjs` 的断言保持通过；`--no-progress` / `SING_BOX_NO_PROGRESS=1` 可关闭。
+- **应用内内核下载**：`src-tauri/src/desktop/kernel_service/download.rs` 使用多镜像顺序回退（`gh-proxy.com` 优先，清理失效 fastgit 源），单源 12s 响应超时 / 15s 空闲超时 / 首 12s 低速切换；进度事件带 `downloaded_bytes` / `total_bytes` / `speed_bps` 并按 150ms 节流，前端 `useKernelDownload` 用 `formatBytes` / `formatSpeed` 与四语言文案格式化。`LongDownload` 客户端总超时 1h，实际停滞由下载层空闲超时兜底。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `crates/singbox-core/src/config/config_rules.rs::build_route_rules`，**只改那里**。
 - ⚠️ **`dns.rules` 不写 `geoip-cn`**：IP 规则集在 DNS 阶段无法匹配未解析的域名，且属 sing-box 1.14 起废弃的 "Legacy Address Filter Fields"（1.16 移除，内核打印弃用告警）。IP 判定交给 `route.rules`。
 - ⚠️ **`dns.final` 默认国内解析器**（`dns_cn`）：未命中任何 DNS 规则的域名由国内解析器**直连**解析，不依赖代理链路——否则代理一挂，全部域名解析失败（国内站点也打不开）。
@@ -236,6 +246,7 @@ pnpm tauri build:linux:rpm
 - 事件：统一走 `eventService`，并使用 `on*()` 返回的 unlisten 做**精确**退订；「清空某事件全部监听器」是显式的 `removeAllListenersForEvent()`。已移除 `mitt` 事件总线（事件链从 4 跳缩到 2 跳）。
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
+- **双内核运行模型**：同一时刻只运行一个活跃内核（`AppConfig.active_kernel`），桌面端支持 sing-box 与 Mihomo，移动端仍固定 sing-box。两个内核安装目录、配置、版本探测完全隔离；订阅同时保存原生产物：sing-box JSON（`active_config_path`）与 Mihomo YAML（同目录 `*.mihomo.yaml`）；Clash/Mihomo 订阅直接落盘为原生 YAML，启动时由 `mihomo_runtime_config` 仅叠加端口/TUN/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`，不改写订阅 `proxies/proxy-groups/rules`。只有旧订阅或非 Clash 订阅源才回退到 `mihomo-core::compile_config` 生成一次。订阅通过 `Subscription.preferred_kernel` 记录首选内核（Clash YAML → `mihomo`，sing-box JSON → `sing-box`，URI/通用格式为空），添加/使用/刷新/回滚时 `set_active_config_path(autoSelectKernel: true)` 会通过 `KernelRuntime::select_kernel` 自动切换（失败回退当前内核兼容配置），启动恢复不传该标志以免覆盖手动选择。Mihomo 控制走 Clash REST API（`external-controller`），事件中继轮询 `/connections` 与 `/proxies` 并通过 WS 订阅 `/logs`。首次启动需下载地理库（`geox-url` 指向 gh-proxy 镜像），稳定窗口会放宽；修改内核路径/名/启动参数时必须同步 `kernel-contract`、`constants::paths`、`ProcessManager`、下载/导入与 TUN helper。
 - **安卓 CI 构建有四条硬约束**：Go 1.27.0 / NDK 28.0.13004108 / 只建 `android/arm64` / sing-box 版本固定 `v1.14.4`。改 `release.yml` 的 `build-android` 前先读 `docs/release-playbook.md` 的「安卓构建的硬约束」，那里同时记了三个会静默吞掉成功的脚本陷阱（legacy AAR 退出码、`set -e` 下的管道退出码、`RETURN` trap 的 unbound variable）。
 - 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/shared/system/update_service.rs` 自研（GitHub Releases API；Windows / Android / macOS 支持应用内下载，macOS 为下载后自动挂载 DMG、由用户拖入「应用程序」的半自动安装）。
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。

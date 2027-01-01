@@ -219,9 +219,9 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Fetch desktop kernel resources
-        # tauri-wrapper 会校验资源目录；Android 侧用 libbox.aar，不依赖这些文件，
-        # 但缺少时构建脚本会直接报错。
-        run: pnpm kernel:fetch
+        # tauri-wrapper 会校验资源目录；Android 侧用 libbox.aar，仅需 sing-box 资源，
+        # Mihomo 只随桌面端发布，避免在该 job 无效下载。
+        run: node scripts/fetch-kernel.mjs --kernel sing-box
 
       - name: Initialize Android project
         # 仓库只跟踪了 gen/android 的部分文件（gradle 配置与图标），

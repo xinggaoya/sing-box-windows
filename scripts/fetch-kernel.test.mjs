@@ -5,20 +5,27 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { Writable } from 'node:stream'
+import { gzipSync } from 'node:zlib'
 import {
   buildDownloadUrls,
   buildFilename,
   buildGithubHeaders,
+  buildMihomoDownloadUrls,
+  buildMihomoFilename,
   buildTarAttempts,
   createProgressReporter,
+  decompressGzip,
   downloadFile,
+  findFileMatching,
   formatBytes,
   formatDuration,
   formatProgressLine,
+  isMihomoExecutableName,
   isProgressEnabled,
   normalizeVersionTag,
   parseArgs,
   parseContentLength,
+  parseKernelSelection,
   parseVersionFromReleaseHtml,
   parseVersionFromReleaseUrl,
   resolveRequestedTargets,
@@ -64,12 +71,80 @@ test('buildFilename 根据平台生成正确文件名', () => {
 test('buildDownloadUrls 返回镜像与原始下载地址', () => {
   const urls = buildDownloadUrls('1.12.0', 'sing-box-1.12.0-windows-amd64.zip')
 
-  assert.equal(urls.length, 7)
-  assert.match(urls[0], /gh-proxy/)
+  assert.equal(urls.length, 5)
+  assert.equal(urls[0], 'https://gh-proxy.com/https://github.com/SagerNet/sing-box/releases/download/v1.12.0/sing-box-1.12.0-windows-amd64.zip')
+  assert.ok(urls.some((url) => url.includes('ghproxy.net')))
+  assert.ok(!urls.some((url) => url.includes('fastgit') || url.includes('fgit')))
   assert.equal(
     urls.at(-1),
     'https://github.com/SagerNet/sing-box/releases/download/v1.12.0/sing-box-1.12.0-windows-amd64.zip'
   )
+})
+
+test('parseKernelSelection 默认同时下载双内核并支持按内核筛选', () => {
+  assert.deepEqual(parseKernelSelection(undefined), ['sing-box', 'mihomo'])
+  assert.deepEqual(parseKernelSelection('all'), ['sing-box', 'mihomo'])
+  assert.deepEqual(parseKernelSelection('sing-box'), ['sing-box'])
+  assert.deepEqual(parseKernelSelection('Mihomo'), ['mihomo'])
+  assert.deepEqual(parseKernelSelection('clash'), ['mihomo'])
+  assert.throws(() => parseKernelSelection('foo'), /Unknown --kernel/)
+})
+
+test('buildMihomoFilename 生成各平台发布资产名', () => {
+  assert.equal(buildMihomoFilename('windows', 'amd64', '1.19.36'), 'mihomo-windows-amd64-v1.19.36.zip')
+  assert.equal(buildMihomoFilename('linux', 'amd64', '1.19.36'), 'mihomo-linux-amd64-v1.19.36.gz')
+  assert.equal(buildMihomoFilename('macos', 'arm64', 'v1.19.36'), 'mihomo-darwin-arm64-v1.19.36.gz')
+})
+
+test('buildMihomoDownloadUrls 返回镜像与原始下载地址', () => {
+  const urls = buildMihomoDownloadUrls(
+    '1.19.36',
+    'mihomo-windows-amd64-v1.19.36.zip'
+  )
+
+  assert.equal(urls.length, 5)
+  assert.equal(urls[0], 'https://gh-proxy.com/https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1.19.36.zip')
+  assert.ok(urls.some((url) => url.includes('ghproxy.net')))
+  assert.equal(
+    urls.at(-1),
+    'https://github.com/MetaCubeX/mihomo/releases/download/v1.19.36/mihomo-windows-amd64-v1.19.36.zip'
+  )
+})
+
+test('Mihomo 发布包内可执行文件名匹配 Windows 与 Unix 命名', () => {
+  assert.equal(isMihomoExecutableName('mihomo-windows-amd64.exe', 'windows'), true)
+  assert.equal(isMihomoExecutableName('mihomo.exe', 'windows'), true)
+  assert.equal(isMihomoExecutableName('mihomo-windows-amd64.exe.old', 'windows'), false)
+  assert.equal(isMihomoExecutableName('mihomo', 'linux'), true)
+  assert.equal(isMihomoExecutableName('sing-box', 'linux'), false)
+})
+
+test('findFileMatching 递归按谓词匹配文件', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'find-file-matching-'))
+  try {
+    await fs.mkdir(path.join(root, 'nested'), { recursive: true })
+    await fs.writeFile(path.join(root, 'nested', 'mihomo-windows-amd64.exe'), 'bin')
+    const found = await findFileMatching(root, (name) => /^mihomo-.*\.exe$/.test(name))
+    assert.equal(found, path.join(root, 'nested', 'mihomo-windows-amd64.exe'))
+    assert.equal(await findFileMatching(root, (name) => name === 'missing'), null)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('decompressGzip 可以还原单文件 Mihomo 发布包', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'decompress-gzip-'))
+  const source = path.join(root, 'mihomo-linux-amd64-v1.19.36.gz')
+  const destination = path.join(root, 'out', 'mihomo')
+  const payload = Buffer.from('fake-mihomo-binary')
+  try {
+    await fs.writeFile(source, gzipSync(payload))
+    await decompressGzip(source, destination)
+    const actual = await fs.readFile(destination)
+    assert.ok(actual.equals(payload))
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
 })
 
 test('版本辅助函数可以解析 tag、URL 和 HTML', () => {
@@ -86,6 +161,13 @@ test('版本辅助函数可以解析 tag、URL 和 HTML', () => {
   assert.equal(
     parseVersionFromReleaseHtml('<a href="/SagerNet/sing-box/releases/tag/v1.12.1">release</a>'),
     '1.12.1'
+  )
+  assert.equal(
+    parseVersionFromReleaseHtml(
+      '<a href="/MetaCubeX/mihomo/releases/tag/v1.19.36">release</a>',
+      'MetaCubeX/mihomo'
+    ),
+    '1.19.36'
   )
   assert.equal(parseVersionFromReleaseHtml('<html></html>'), null)
 })
@@ -399,6 +481,53 @@ test('downloadFile 在服务端不给 content-length 时按未知总量处理', 
     assert.equal(reported, 2048, '仍应完整上报已下载字节数')
     assert.equal((await fs.readFile(destination)).length, 2048)
   } finally {
+    server.close()
+    await fs.rm(destination, { force: true })
+  }
+})
+
+test('downloadFile 在响应头超时时中止并抛错', async () => {
+  const server = http.createServer((_req, _res) => {
+    // 故意不返回响应头，模拟无响应的镜像源
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  const destination = path.join(os.tmpdir(), `sing-box-download-timeout-${process.pid}.bin`)
+  try {
+    await assert.rejects(
+      () =>
+        downloadFile(`http://127.0.0.1:${port}/kernel`, destination, {
+          responseTimeoutMs: 80
+        }),
+      /响应超时/
+    )
+  } finally {
+    server.close()
+    await fs.rm(destination, { force: true })
+  }
+})
+
+test('downloadFile 在响应头已返回但响应体停滞时中止', async () => {
+  const server = http.createServer((_req, res) => {
+    res.writeHead(200, { 'content-length': '1024' })
+    res.flushHeaders()
+    // 故意不写响应体也不结束，模拟先返回 200 后卡住的镜像
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+
+  const destination = path.join(os.tmpdir(), `sing-box-download-stalled-${process.pid}.bin`)
+  try {
+    await assert.rejects(
+      () =>
+        downloadFile(`http://127.0.0.1:${port}/kernel`, destination, {
+          idleTimeoutMs: 80
+        }),
+      /下载超时/
+    )
+  } finally {
+    server.closeAllConnections?.()
     server.close()
     await fs.rm(destination, { force: true })
   }

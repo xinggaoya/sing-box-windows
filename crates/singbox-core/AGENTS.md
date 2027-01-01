@@ -6,7 +6,7 @@
 
 | 文件 | 角色 |
 | ---- | ---- |
-| `model/state_model.rs` | 应用配置模型（`AppConfig`，55 个字段）、订阅、自定义规则 |
+| `model/state_model.rs` | 应用配置模型（`AppConfig`，56 个字段，含 `active_kernel`）、订阅（含 `preferred_kernel` 首选内核元数据）、自定义规则 |
 | `model/custom_rule.rs` | 自定义规则的 CRUD 数据模型 |
 | `model/entity/` | 实体模型（`config_model` / `github_model`），供 ts-rs 导出 |
 | `tun_profile.rs` | TUN 适配器参数归一化与 inbound 渲染 |

@@ -136,6 +136,9 @@ async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, Str
 }
 
 async fn set_clash_mode_via_grpc(app_handle: &AppHandle, mode: &str) -> Result<(), String> {
+    if crate::shared::proxy_service::mihomo_api::is_active(app_handle).await {
+        return crate::shared::proxy_service::mihomo_api::set_clash_mode(app_handle, mode).await;
+    }
     let handle = make_grpc_handle(app_handle).await?;
     handle
         .set_clash_mode(mode)
@@ -144,6 +147,11 @@ async fn set_clash_mode_via_grpc(app_handle: &AppHandle, mode: &str) -> Result<(
 }
 
 async fn get_clash_mode_via_grpc(app_handle: &AppHandle) -> Result<String, String> {
+    if crate::shared::proxy_service::mihomo_api::is_active(app_handle).await {
+        return crate::shared::proxy_service::mihomo_api::clash_mode_status(app_handle)
+            .await
+            .map(|status| status.current_mode);
+    }
     let handle = make_grpc_handle(app_handle).await?;
     handle
         .get_clash_mode_status()

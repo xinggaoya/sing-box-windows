@@ -17,6 +17,7 @@ pub mod log_rotation;
 pub mod orchestrator;
 pub mod runtime;
 pub mod status;
+pub mod switch;
 pub mod utils;
 pub mod versioning;
 
@@ -37,4 +38,5 @@ pub use status::{
     get_system_uptime, is_kernel_running, is_kernel_running_ref, kernel_check_health,
     kernel_check_health_ref,
 };
+pub use switch::set_active_kernel;
 pub use versioning::{check_config_validity, check_kernel_version, get_latest_kernel_version_cmd};

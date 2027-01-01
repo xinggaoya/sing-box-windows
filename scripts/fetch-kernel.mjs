@@ -6,6 +6,7 @@ import os from 'node:os'
 import { spawn } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { Readable, Transform } from 'node:stream'
+import { createGunzip } from 'node:zlib'
 import { pathToFileURL } from 'node:url'
 import {
   getAllKernelTargets,
@@ -21,10 +22,19 @@ export async function main(rawArgs = process.argv.slice(2)) {
     return 0
   }
 
+  let kernels
+  try {
+    kernels = parseKernelSelection(args.kernel)
+  } catch (error) {
+    console.error(error?.message ?? String(error))
+    return 1
+  }
+
   const baseDir = args.out
     ? path.resolve(args.out)
     : path.resolve('src-tauri', 'resources', 'kernel')
   let resolvedVersion = args.version ?? null
+  let resolvedMihomoVersion = args['mihomo-version'] ?? args.mihomoVersion ?? null
   const skipExisting = Boolean(args['skip-existing'] || args.skipExisting)
   const force = Boolean(args.force)
   const progress = isProgressEnabled(args)
@@ -37,21 +47,41 @@ export async function main(rawArgs = process.argv.slice(2)) {
 
   const errors = []
   for (const target of targets) {
-    try {
-      await fetchKernel(target, resolvedVersion, baseDir, {
-        skipExisting,
-        force,
-        progress,
-        getVersion: async () => {
-          if (!resolvedVersion) {
-            // --track 必须透传给版本解析,否则 oldstable/beta/testing 永远解析成 stable
-            resolvedVersion = await getLatestVersion({ track: args.track })
+    if (kernels.includes('sing-box')) {
+      try {
+        await fetchKernel(target, resolvedVersion, baseDir, {
+          skipExisting,
+          force,
+          progress,
+          getVersion: async () => {
+            if (!resolvedVersion) {
+              // --track 必须透传给版本解析,否则 oldstable/beta/testing 永远解析成 stable
+              resolvedVersion = await getLatestVersion({ track: args.track })
+            }
+            return resolvedVersion
           }
-          return resolvedVersion
-        }
-      })
-    } catch (error) {
-      errors.push(error)
+        })
+      } catch (error) {
+        errors.push(error)
+      }
+    }
+
+    if (kernels.includes('mihomo')) {
+      try {
+        await fetchMihomoKernel(target, resolvedMihomoVersion, baseDir, {
+          skipExisting,
+          force,
+          progress,
+          getVersion: async () => {
+            if (!resolvedMihomoVersion) {
+              resolvedMihomoVersion = await getLatestMihomoVersion()
+            }
+            return resolvedMihomoVersion
+          }
+        })
+      } catch (error) {
+        errors.push(error)
+      }
     }
   }
 
@@ -105,17 +135,39 @@ export function resolveRequestedTargets(
 
 export function printHelp() {
   console.log(`Usage:
-  node scripts/fetch-kernel.mjs [--all] [--platform windows|linux|macos] [--arch amd64|arm64|386|armv5] [--version x.y.z] [--track stable|oldstable|beta|testing] [--out path] [--skip-existing] [--force] [--no-progress]
+  node scripts/fetch-kernel.mjs [--all] [--platform windows|linux|macos] [--arch amd64|arm64|386|armv5] [--kernel sing-box|mihomo|all] [--version x.y.z] [--mihomo-version x.y.z] [--track stable|oldstable|beta|testing] [--out path] [--skip-existing] [--force] [--no-progress]
+
+说明：
+  --kernel 默认 all（同时下载 sing-box 与 Mihomo 到各自资源文件）；发布与开发构建需要两者随包。
+  --version 指定 sing-box 版本，--mihomo-version 指定 Mihomo 版本；省略时拉取各自最新稳定版。
 
 Examples:
   node scripts/fetch-kernel.mjs --platform windows --arch amd64
   node scripts/fetch-kernel.mjs --all
-  node scripts/fetch-kernel.mjs --platform macos --arch arm64 --version 1.14.4
+  node scripts/fetch-kernel.mjs --platform macos --arch arm64 --version 1.14.4 --kernel sing-box
+  node scripts/fetch-kernel.mjs --platform windows --arch amd64 --kernel mihomo --mihomo-version 1.19.36
   node scripts/fetch-kernel.mjs --all --skip-existing
   node scripts/fetch-kernel.mjs --all --track oldstable   # 上一稳定版（适合兼容性回退）
   node scripts/fetch-kernel.mjs --all --track beta        # 预发版
   node scripts/fetch-kernel.mjs --no-progress             # 关闭下载进度显示
 `)
+}
+
+/** 解析 --kernel：默认 all，兼容 singbox / clash 等别名。 */
+export function parseKernelSelection(raw) {
+  const value = String(raw ?? 'all')
+    .trim()
+    .toLowerCase()
+  if (value === '' || value === 'all') {
+    return ['sing-box', 'mihomo']
+  }
+  if (value === 'sing-box' || value === 'singbox' || value === 'sing') {
+    return ['sing-box']
+  }
+  if (value === 'mihomo' || value === 'clash' || value === 'clash-meta') {
+    return ['mihomo']
+  }
+  throw new Error(`Unknown --kernel '${raw}'. Supported: sing-box | mihomo | all`)
 }
 
 /**
@@ -143,14 +195,44 @@ export function buildFilename(platformName, archName, versionName) {
 export function buildDownloadUrls(versionName, filenameName) {
   const base = `https://github.com/SagerNet/sing-box/releases/download/v${versionName}/${filenameName}`
   return [
-    `https://v6.gh-proxy.com/${base}`,
     `https://gh-proxy.com/${base}`,
+    `https://v6.gh-proxy.com/${base}`,
     `https://ghfast.top/${base}`,
-    `https://hub.fastgit.xyz/SagerNet/sing-box/releases/download/v${versionName}/${filenameName}`,
-    `https://hub.fgit.cf/SagerNet/sing-box/releases/download/v${versionName}/${filenameName}`,
-    `https://cdn.jsdelivr.net/gh/SagerNet/sing-box@releases/download/v${versionName}/${filenameName}`,
+    `https://ghproxy.net/${base}`,
     base
   ]
+}
+
+export function buildMihomoFilename(platformName, archName, versionName) {
+  const version = String(versionName).trim().replace(/^v/i, '')
+  if (platformName === 'windows') {
+    return `mihomo-windows-${archName}-v${version}.zip`
+  }
+  if (platformName === 'macos') {
+    return `mihomo-darwin-${archName}-v${version}.gz`
+  }
+  return `mihomo-linux-${archName}-v${version}.gz`
+}
+
+export function buildMihomoDownloadUrls(versionName, filenameName) {
+  const version = String(versionName).trim().replace(/^v/i, '')
+  const base = `https://github.com/MetaCubeX/mihomo/releases/download/v${version}/${filenameName}`
+  return [
+    `https://gh-proxy.com/${base}`,
+    `https://v6.gh-proxy.com/${base}`,
+    `https://ghfast.top/${base}`,
+    `https://ghproxy.net/${base}`,
+    base
+  ]
+}
+
+/** 判断压缩包内文件名是否为 Mihomo 可执行文件（Windows 发布包内为 mihomo-windows-<arch>.exe）。 */
+export function isMihomoExecutableName(fileName, platformName = 'windows') {
+  const lower = String(fileName ?? '').toLowerCase()
+  if (platformName === 'windows') {
+    return /^mihomo(?:-.*)?\.exe$/.test(lower)
+  }
+  return lower === 'mihomo' || /^mihomo-[a-z0-9_-]+$/.test(lower)
 }
 
 export async function fetchKernel(target, version, kernelBaseDir, options = {}) {
@@ -236,6 +318,102 @@ export async function fetchKernel(target, version, kernelBaseDir, options = {}) 
   console.log(`[${target.platform}/${target.arch}] Saved: ${targetExecutable}`)
 }
 
+export async function fetchMihomoKernel(target, version, kernelBaseDir, options = {}) {
+  const targetDir = path.join(kernelBaseDir, target.platform, target.arch)
+  const executableName =
+    target.mihomoExecutable ?? (target.platform === 'windows' ? 'mihomo.exe' : 'mihomo')
+  const targetExecutable = path.join(targetDir, executableName)
+  const versionPath = path.join(targetDir, 'mihomo-version.txt')
+  const label = `mihomo ${target.platform}/${target.arch}`
+
+  await fsPromises.mkdir(targetDir, { recursive: true })
+
+  if (
+    options.skipExisting &&
+    !options.force &&
+    fs.existsSync(targetExecutable) &&
+    fs.existsSync(versionPath)
+  ) {
+    console.log(`[${label}] Exists, skipping download.`)
+    return
+  }
+
+  const resolvedTargetVersion = version ?? (await options.getVersion?.())
+  if (!resolvedTargetVersion) {
+    throw new Error(`[${label}] Missing version info.`)
+  }
+
+  const filename = buildMihomoFilename(
+    target.platform,
+    target.arch,
+    resolvedTargetVersion
+  )
+  const downloadUrls = buildMihomoDownloadUrls(resolvedTargetVersion, filename)
+  const tempDir = await fsPromises.mkdtemp(path.join(os.tmpdir(), 'mihomo-'))
+  const archivePath = path.join(tempDir, filename)
+  const extractDir = path.join(tempDir, 'extract')
+  await fsPromises.mkdir(extractDir, { recursive: true })
+
+  let downloaded = false
+  for (const url of downloadUrls) {
+    const reporter =
+      options.progress === false ? null : createProgressReporter({ label })
+    try {
+      console.log(`[${label}] Downloading: ${url}`)
+      await downloadFile(
+        url,
+        archivePath,
+        reporter
+          ? {
+              onStart: (total) => reporter.setTotal(total),
+              onProgress: (delta) => reporter.add(delta)
+            }
+          : {}
+      )
+      reporter?.finish()
+      downloaded = true
+      break
+    } catch (error) {
+      reporter?.clear()
+      console.warn(`[${label}] Download failed: ${error?.message ?? error}`)
+    }
+  }
+
+  if (!downloaded) {
+    await cleanupTemp(tempDir)
+    throw new Error(`[${label}] All download sources failed.`)
+  }
+
+  let foundExecutable = null
+  if (filename.endsWith('.gz') && !filename.endsWith('.tar.gz')) {
+    foundExecutable = path.join(extractDir, executableName)
+    await decompressGzip(archivePath, foundExecutable)
+  } else {
+    await extractArchive(archivePath, extractDir)
+    foundExecutable = await findFile(extractDir, executableName)
+    if (!foundExecutable) {
+      foundExecutable = await findFileMatching(extractDir, (name) =>
+        isMihomoExecutableName(name, target.platform)
+      )
+    }
+  }
+
+  if (!foundExecutable) {
+    await cleanupTemp(tempDir)
+    throw new Error(`[${label}] Executable not found in archive.`)
+  }
+
+  await fsPromises.copyFile(foundExecutable, targetExecutable)
+  if (target.platform !== 'windows') {
+    await fsPromises.chmod(targetExecutable, 0o755)
+  }
+
+  await fsPromises.writeFile(versionPath, `${resolvedTargetVersion}\n`, 'utf8')
+
+  await cleanupTemp(tempDir)
+  console.log(`[${label}] Saved: ${targetExecutable}`)
+}
+
 export async function getLatestVersion(options = {}) {
   // sing-box 1.14 起 Linux/Docker 有 4 个发布轨：
   // - stable：当前稳定版（默认），走 `releases/latest`
@@ -259,7 +437,16 @@ export async function getLatestVersion(options = {}) {
   return await getLatestFromReleases(includePrerelease, track);
 }
 
-async function getLatestFromEndpoint(url) {
+export async function getLatestMihomoVersion() {
+  return await getLatestFromEndpoint(
+    'https://api.github.com/repos/MetaCubeX/mihomo/releases/latest',
+    { repository: 'MetaCubeX/mihomo', label: 'mihomo' }
+  );
+}
+
+async function getLatestFromEndpoint(url, options = {}) {
+  const repository = options.repository ?? 'SagerNet/sing-box';
+  const label = options.label ?? 'track';
   const apiSources = [
     { url, withAuth: true },
     {
@@ -288,7 +475,7 @@ async function getLatestFromEndpoint(url) {
       const data = await res.json();
       const version = normalizeVersionTag(data?.tag_name);
       if (version) {
-        console.log(`[track] resolved version ${version} from ${source.url}`);
+        console.log(`[${label}] resolved version ${version} from ${source.url}`);
         return version;
       }
     } catch (error) {
@@ -297,7 +484,7 @@ async function getLatestFromEndpoint(url) {
   }
 
   // Fallback to release page scraping
-  return await scrapeLatestFromReleasePage();
+  return await scrapeLatestFromReleasePage({ repository, label });
 }
 
 async function getLatestFromReleases(includePrerelease, track) {
@@ -421,12 +608,15 @@ function selectVersionFromReleases(releases, track, includePrerelease) {
   return null;
 }
 
-async function scrapeLatestFromReleasePage() {
+async function scrapeLatestFromReleasePage(options = {}) {
+  const repository = options.repository ?? 'SagerNet/sing-box';
+  const label = options.label ?? 'track';
+  const page = `https://github.com/${repository}/releases/latest`;
   const releasePageSources = [
-    'https://github.com/SagerNet/sing-box/releases/latest',
-    'https://v6.gh-proxy.com/https://github.com/SagerNet/sing-box/releases/latest',
-    'https://gh-proxy.com/https://github.com/SagerNet/sing-box/releases/latest',
-    'https://ghfast.top/https://github.com/SagerNet/sing-box/releases/latest'
+    page,
+    `https://v6.gh-proxy.com/${page}`,
+    `https://gh-proxy.com/${page}`,
+    `https://ghfast.top/${page}`
   ];
 
   for (const url of releasePageSources) {
@@ -443,16 +633,16 @@ async function scrapeLatestFromReleasePage() {
         return fromFinalUrl;
       }
       const html = await res.text();
-      const fromHtml = parseVersionFromReleaseHtml(html);
+      const fromHtml = parseVersionFromReleaseHtml(html, repository);
       if (fromHtml) {
         return fromHtml;
       }
     } catch (error) {
-      console.warn(`Latest release page fetch failed: ${error?.message ?? error}`);
+      console.warn(`Latest release page fetch failed (${label}): ${error?.message ?? error}`);
     }
   }
 
-  throw new Error('Unable to fetch latest version (fallback also failed).');
+  throw new Error(`Unable to fetch latest version for ${repository} (fallback also failed).`);
 }
 
 export function normalizeVersionTag(tag) {
@@ -477,11 +667,13 @@ export function parseVersionFromReleaseUrl(url) {
   return normalizeVersionTag(match[1])
 }
 
-export function parseVersionFromReleaseHtml(html) {
+export function parseVersionFromReleaseHtml(html, repository = 'SagerNet/sing-box') {
   if (!html || typeof html !== 'string') {
     return null
   }
-  const match = html.match(/\/SagerNet\/sing-box\/releases\/tag\/v?([A-Za-z0-9._-]+)/i)
+  const escaped = String(repository).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp(`/${escaped}/releases/tag/v?([A-Za-z0-9._-]+)`, 'i')
+  const match = html.match(pattern)
   if (!match || !match[1]) {
     return null
   }
@@ -726,10 +918,42 @@ export function createProgressReporter(options = {}) {
 }
 
 export async function downloadFile(url, destination, options = {}) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'sing-box-windows' },
-    redirect: 'follow'
-  })
+  // 镜像可能只建立连接不返回响应，或返回响应头后不再发送数据；
+  // 分别用响应头超时与流空闲超时触发回退，不限制正常流式下载的总时长。
+  const responseTimeoutMs = Number.isFinite(options.responseTimeoutMs)
+    ? options.responseTimeoutMs
+    : 30_000
+  const idleTimeoutMs = Number.isFinite(options.idleTimeoutMs)
+    ? options.idleTimeoutMs
+    : 30_000
+  const controller = new AbortController()
+  let timer = null
+  const armTimer = (timeoutMs) => {
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    if (timeoutMs > 0) {
+      timer = setTimeout(() => controller.abort(), timeoutMs)
+    }
+  }
+
+  armTimer(responseTimeoutMs)
+  let res
+  try {
+    res = await fetch(url, {
+      headers: { 'User-Agent': 'sing-box-windows' },
+      redirect: 'follow',
+      signal: controller.signal
+    })
+  } catch (error) {
+    armTimer(0)
+    if (controller.signal.aborted) {
+      throw new Error(`响应超时（${Math.round(responseTimeoutMs / 1000)}s）`)
+    }
+    throw error
+  }
+  armTimer(0)
   if (!res.ok) {
     throw new Error(`HTTP ${res.status}`)
   }
@@ -742,24 +966,29 @@ export async function downloadFile(url, destination, options = {}) {
   const onStart = options.onStart
   const onProgress = options.onProgress
 
-  if (!onStart && !onProgress) {
-    const fileStream = fs.createWriteStream(destination)
-    await pipeline(Readable.fromWeb(body), fileStream)
-    return
-  }
-
   // 响应头到达后才知道总大小，先回调一次
   onStart?.(parseContentLength(res.headers))
 
+  armTimer(idleTimeoutMs)
   const counter = new Transform({
     transform(chunk, _encoding, callback) {
+      armTimer(idleTimeoutMs)
       onProgress?.(chunk.length)
       callback(null, chunk)
     }
   })
 
-  const fileStream = fs.createWriteStream(destination)
-  await pipeline(Readable.fromWeb(body), counter, fileStream)
+  try {
+    const fileStream = fs.createWriteStream(destination)
+    await pipeline(Readable.fromWeb(body), counter, fileStream)
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(`下载超时（${Math.round(idleTimeoutMs / 1000)}s 无数据）`)
+    }
+    throw error
+  } finally {
+    armTimer(0)
+  }
 }
 
 export async function extractArchive(archivePath, outputDir) {
@@ -799,6 +1028,16 @@ export async function extractArchive(archivePath, outputDir) {
   }
 
   throw new Error(`Unsupported archive: ${archivePath}`)
+}
+
+/** 解压单文件 gzip（Mihomo 的 Linux / macOS 发布包）到指定路径。 */
+export async function decompressGzip(sourcePath, destinationPath) {
+  await fsPromises.mkdir(path.dirname(destinationPath), { recursive: true })
+  await pipeline(
+    fs.createReadStream(sourcePath),
+    createGunzip(),
+    fs.createWriteStream(destinationPath)
+  )
 }
 
 /**
@@ -915,13 +1154,17 @@ export async function runCommand(command, commandArgs, options = {}) {
 }
 
 export async function findFile(rootDir, fileName) {
+  return await findFileMatching(rootDir, (name) => name === fileName)
+}
+
+export async function findFileMatching(rootDir, matcher) {
   const entries = await fsPromises.readdir(rootDir, { withFileTypes: true })
   for (const entry of entries) {
     const entryPath = path.join(rootDir, entry.name)
     if (entry.isDirectory()) {
-      const nested = await findFile(entryPath, fileName)
+      const nested = await findFileMatching(entryPath, matcher)
       if (nested) return nested
-    } else if (entry.isFile() && entry.name === fileName) {
+    } else if (entry.isFile() && matcher(entry.name)) {
       return entryPath
     }
   }

@@ -25,7 +25,7 @@ pub mod unix_impl {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    pub const PROTOCOL_VERSION: u32 = 1;
+    pub const PROTOCOL_VERSION: u32 = 2;
     #[cfg(target_os = "macos")]
     pub const DEFAULT_SOCKET: &str = "/var/run/cn.moncn.singbox.tun-helper.sock";
     #[cfg(not(target_os = "macos"))]
@@ -111,6 +111,10 @@ pub mod unix_impl {
             "sing-box.log.2",
             "sing-box.log.3",
             "cache.db",
+            "GeoSite.dat",
+            "GeoIP.dat",
+            "Country.mmdb",
+            "ASN.mmdb",
             ".managed-kernel.pid",
             STDERR_FILE,
         ] {
@@ -135,8 +139,29 @@ pub mod unix_impl {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
-    fn is_owned_kernel_path(executable: &str, kernel: &str) -> bool {
-        executable == kernel || executable.ends_with("/sing-box-windows/sing-box/sing-box")
+    fn normalize_kernel_kind(raw: Option<&str>) -> &'static str {
+        match raw
+            .unwrap_or("sing-box")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "mihomo" | "clash-meta" | "clash" => "mihomo",
+            _ => "sing-box",
+        }
+    }
+
+    fn is_owned_kernel_path(executable: &str, kernels: &[String]) -> bool {
+        if kernels.iter().any(|kernel| kernel == executable) {
+            return true;
+        }
+        let is_kernel_name = executable.ends_with("/sing-box")
+            || executable.ends_with("/mihomo")
+            || executable == "sing-box"
+            || executable == "mihomo";
+        is_kernel_name
+            && (executable.contains("cn.moncn.singbox")
+                || executable.contains("/sing-box-windows/"))
     }
 
     #[derive(Debug, Clone)]
@@ -148,6 +173,17 @@ pub mod unix_impl {
     }
 
     impl HelperOptions {
+        fn kernel_path_for(&self, kind: &str) -> PathBuf {
+            if kind == "mihomo" {
+                self.kernel
+                    .parent()
+                    .map(|dir| dir.join("mihomo"))
+                    .unwrap_or_else(|| PathBuf::from("mihomo"))
+            } else {
+                self.kernel.clone()
+            }
+        }
+
         pub fn parse(args: &[String]) -> Result<Self, String> {
             let current =
                 std::env::current_exe().map_err(|e| format!("无法定位 helper 路径: {}", e))?;
@@ -257,6 +293,8 @@ pub mod unix_impl {
         config_path: Option<String>,
         #[serde(default)]
         work_dir: Option<String>,
+        #[serde(default)]
+        kernel: Option<String>,
     }
 
     struct ActiveSession {
@@ -277,16 +315,33 @@ pub mod unix_impl {
 
     impl SharedState {
         pub fn new(options: HelperOptions) -> Result<Arc<Self>, String> {
-            if !options.kernel.is_file() {
-                return Err(format!("内核副本不存在: {}", options.kernel.display()));
+            let singbox = options.kernel.clone();
+            let mihomo = options.kernel_path_for("mihomo");
+            if !singbox.is_file() && !mihomo.is_file() {
+                return Err(format!(
+                    "内核副本不存在: {} / {}",
+                    singbox.display(),
+                    mihomo.display()
+                ));
             }
-            let kernel_sha256 = sha256_file(&options.kernel)?;
+            let kernel_sha256 = match sha256_file(&singbox) {
+                Ok(hash) => hash,
+                Err(_) => sha256_file(&mihomo)?,
+            };
             Ok(Arc::new(Self {
                 options,
                 kernel_sha256,
                 active: Mutex::new(None),
                 next_token: AtomicU64::new(1),
             }))
+        }
+
+        fn kernel_sha256_for(&self, kind: &str) -> Result<String, String> {
+            let path = self.options.kernel_path_for(kind);
+            if !path.is_file() {
+                return Err(format!("{} 内核副本不存在: {}", kind, path.display()));
+            }
+            sha256_file(&path)
         }
 
         fn cleanup_session_files(&self, session: &ActiveSession) {
@@ -370,7 +425,13 @@ pub mod unix_impl {
                 Ok(output) if output.status.success() => output,
                 _ => return 0,
             };
-            let kernel = self.options.kernel.to_string_lossy().to_string();
+            let kernels = vec![
+                self.options.kernel.to_string_lossy().to_string(),
+                self.options
+                    .kernel_path_for("mihomo")
+                    .to_string_lossy()
+                    .to_string(),
+            ];
             let mut killed = 0usize;
             for line in String::from_utf8_lossy(&output.stdout).lines() {
                 let mut parts = line.split_whitespace();
@@ -384,7 +445,7 @@ pub mod unix_impl {
                 if Some(pid) == active_pid || pid == std::process::id() {
                     continue;
                 }
-                if !is_owned_kernel_path(&comm, &kernel) {
+                if !is_owned_kernel_path(&comm, &kernels) {
                     continue;
                 }
                 let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -403,7 +464,13 @@ pub mod unix_impl {
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
                 .map(|s| s.pid);
-            let kernel = self.options.kernel.to_string_lossy().to_string();
+            let kernels = vec![
+                self.options.kernel.to_string_lossy().to_string(),
+                self.options
+                    .kernel_path_for("mihomo")
+                    .to_string_lossy()
+                    .to_string(),
+            ];
             let mut killed = 0usize;
             let Ok(entries) = fs::read_dir("/proc") else {
                 return 0;
@@ -420,7 +487,7 @@ pub mod unix_impl {
                     continue;
                 };
                 let exe = exe.to_string_lossy();
-                if !is_owned_kernel_path(&exe, &kernel) {
+                if !is_owned_kernel_path(&exe, &kernels) {
                     continue;
                 }
                 let rc = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
@@ -461,7 +528,29 @@ pub mod unix_impl {
             config: &Path,
             work_dir: &Path,
             token: u64,
+            kind: &str,
         ) -> Result<PathBuf, String> {
+            let parent = self
+                .options
+                .socket
+                .parent()
+                .ok_or_else(|| "socket 路径没有父目录".to_string())?;
+            if kind == "mihomo" {
+                let original = fs::read(config)
+                    .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
+                let copy_path = parent.join(format!("cn.moncn.singbox.tun-config-{}.yaml", token));
+                let _ = fs::remove_file(&copy_path);
+                let mut options = OpenOptions::new();
+                options.create_new(true).write(true).mode(0o600);
+                let mut file = options
+                    .open(&copy_path)
+                    .map_err(|e| format!("无法创建临时配置 {}: {}", copy_path.display(), e))?;
+                file.write_all(&original)
+                    .and_then(|_| file.sync_all())
+                    .map_err(|e| format!("写入临时配置失败: {}", e))?;
+                return Ok(copy_path);
+            }
+
             let original = fs::read_to_string(config)
                 .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
             let mut value: serde_json::Value =
@@ -493,11 +582,6 @@ pub mod unix_impl {
                     serde_json::json!(work_dir.join("cache.db").to_string_lossy()),
                 );
             }
-            let parent = self
-                .options
-                .socket
-                .parent()
-                .ok_or_else(|| "socket 路径没有父目录".to_string())?;
             let copy_path = parent.join(format!("cn.moncn.singbox.tun-config-{}.json", token));
             let _ = fs::remove_file(&copy_path);
             let mut options = OpenOptions::new();
@@ -518,16 +602,25 @@ pub mod unix_impl {
             request: &Request,
         ) -> Result<(u64, u32), String> {
             let (config, work_dir) = self.validate_paths(request)?;
+            let kind = normalize_kernel_kind(request.kernel.as_deref());
+            let kernel_path = self.options.kernel_path_for(kind);
+            if !kernel_path.is_file() {
+                return Err(format!(
+                    "{} 内核副本不存在: {}",
+                    kind,
+                    kernel_path.display()
+                ));
+            }
             if euid() == 0 {
-                let meta = fs::metadata(&self.options.kernel)
-                    .map_err(|e| format!("无法检查内核副本: {}", e))?;
+                let meta =
+                    fs::metadata(&kernel_path).map_err(|e| format!("无法检查内核副本: {}", e))?;
                 if meta.uid() != 0 || meta.mode() & 0o022 != 0 {
                     return Err("内核副本必须归 root 所有且不可被组/其他用户写入".to_string());
                 }
             }
             let stale = self.kill_stale_kernels();
             if stale > 0 {
-                eprintln!("[helper] killed {} stale sing-box process(es)", stale);
+                eprintln!("[helper] killed {} stale kernel process(es)", stale);
             }
             let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
             if self.refresh_locked(&mut guard) {
@@ -535,7 +628,7 @@ pub mod unix_impl {
             }
             chown_known_workdir_files(&work_dir, self.options.owner_uid, self.options.owner_gid);
             let token = self.next_token.fetch_add(1, Ordering::SeqCst);
-            let config_copy = self.sanitized_config(&config, &work_dir, token)?;
+            let config_copy = self.sanitized_config(&config, &work_dir, token, kind)?;
             let stderr_path = work_dir.join(STDERR_FILE);
             let stderr = match OpenOptions::new()
                 .create(true)
@@ -556,13 +649,18 @@ pub mod unix_impl {
             chown_file(&stderr_path, self.options.owner_uid, self.options.owner_gid);
             let (peer_uid, peer_gid) = peer_credentials(stream)
                 .unwrap_or((self.options.owner_uid, self.options.owner_gid));
-            let mut command = Command::new(&self.options.kernel);
+            let mut command = Command::new(&kernel_path);
+            if kind == "mihomo" {
+                command.arg("-d").arg(&work_dir).arg("-f").arg(&config_copy);
+            } else {
+                command
+                    .arg("run")
+                    .arg("-D")
+                    .arg(&work_dir)
+                    .arg("-c")
+                    .arg(&config_copy);
+            }
             command
-                .arg("run")
-                .arg("-D")
-                .arg(&work_dir)
-                .arg("-c")
-                .arg(&config_copy)
                 .current_dir(&work_dir)
                 .env("SUDO_UID", peer_uid.to_string())
                 .env("SUDO_GID", peer_gid.to_string())
@@ -661,11 +759,19 @@ pub mod unix_impl {
             };
             match request.action.as_str() {
                 "ping" => {
-                    let mut response = Response::ok();
-                    response.protocol = Some(PROTOCOL_VERSION);
-                    response.version = Some(VERSION.to_string());
-                    response.kernel_sha256 = Some(shared.kernel_sha256.clone());
-                    let _ = write_response(&mut writer, &response);
+                    let kind = normalize_kernel_kind(request.kernel.as_deref());
+                    match shared.kernel_sha256_for(kind) {
+                        Ok(hash) => {
+                            let mut response = Response::ok();
+                            response.protocol = Some(PROTOCOL_VERSION);
+                            response.version = Some(VERSION.to_string());
+                            response.kernel_sha256 = Some(hash);
+                            let _ = write_response(&mut writer, &response);
+                        }
+                        Err(err) => {
+                            let _ = write_response(&mut writer, &Response::error(err));
+                        }
+                    }
                 }
                 "status" => {
                     let (running, pid) = shared.status();
@@ -839,7 +945,9 @@ pub mod unix_impl {
                 for entry in entries.flatten() {
                     let name = entry.file_name();
                     let name = name.to_string_lossy();
-                    if name.starts_with("cn.moncn.singbox.tun-config-") && name.ends_with(".json") {
+                    if name.starts_with("cn.moncn.singbox.tun-config-")
+                        && (name.ends_with(".json") || name.ends_with(".yaml"))
+                    {
                         let _ = fs::remove_file(entry.path());
                     }
                 }
@@ -930,12 +1038,14 @@ pub mod unix_impl {
                 action: "start".to_string(),
                 config_path: Some(other.join("config.json").to_string_lossy().to_string()),
                 work_dir: Some(work.to_string_lossy().to_string()),
+                kernel: None,
             };
             assert!(shared.validate_paths(&request).is_err());
             let ok_request = Request {
                 action: "start".to_string(),
                 config_path: Some(work.join("config.json").to_string_lossy().to_string()),
                 work_dir: Some(work.to_string_lossy().to_string()),
+                kernel: None,
             };
             assert!(shared.validate_paths(&ok_request).is_ok());
         }
@@ -961,7 +1071,9 @@ pub mod unix_impl {
                 kernel,
             };
             let shared = SharedState::new(options).unwrap();
-            let copy = shared.sanitized_config(&config, &root, 7).unwrap();
+            let copy = shared
+                .sanitized_config(&config, &root, 7, "sing-box")
+                .unwrap();
             let value: serde_json::Value =
                 serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
             assert_eq!(

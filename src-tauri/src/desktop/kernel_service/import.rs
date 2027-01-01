@@ -7,7 +7,9 @@ use crate::desktop::kernel_service::PROCESS_MANAGER;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
+use crate::shared::system::kernel_selection;
 use crate::shared::system::kernel_version::extract_clean_version;
+use kernel_contract::KernelKind;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -25,23 +27,23 @@ pub struct KernelImportResult {
 
 #[tauri::command]
 pub fn pick_kernel_import_file() -> Result<Option<String>, String> {
-    // 这里不限制后缀，让 Linux/macOS 下无扩展名二进制也可选择。
     let file = rfd::FileDialog::new()
-        .set_title("选择 sing-box 内核文件（可执行文件或压缩包）")
+        .set_title("选择内核文件（可执行文件或压缩包）")
         .pick_file();
     Ok(file.map(|p| p.to_string_lossy().to_string()))
 }
 
-/// 导入内核文件（支持可执行文件或压缩包）。
-///
-/// 支持：
-/// - Windows: `sing-box.exe` / `.zip`
-/// - Linux/macOS: `sing-box` / `.tar.gz` / `.tgz` / `.zip` / `.tar`
+/// 导入内核文件（支持可执行文件或 zip / tar.gz / tgz / tar / gz）。
 #[tauri::command]
 pub async fn import_kernel_executable(
     app_handle: AppHandle,
     file_path: String,
+    kernel: Option<String>,
 ) -> Result<KernelImportResult, String> {
+    let kind = kernel
+        .as_deref()
+        .map(KernelKind::parse)
+        .unwrap_or_else(kernel_selection::cached_kind);
     let raw_path = file_path.trim();
     if raw_path.is_empty() {
         return Err("请选择要导入的内核文件".to_string());
@@ -55,7 +57,7 @@ pub async fn import_kernel_executable(
         return Err("请选择文件而不是目录".to_string());
     }
 
-    let kernel_dir = paths::get_config_dir();
+    let kernel_dir = paths::get_kernel_work_dir_for(kind);
     tokio::fs::create_dir_all(&kernel_dir)
         .await
         .map_err(|e| format!("创建内核目录失败: {}", e))?;
@@ -65,7 +67,7 @@ pub async fn import_kernel_executable(
         .await
         .map_err(|e| format!("创建临时目录失败: {}", e))?;
 
-    let result = import_kernel_executable_inner(&app_handle, &selected_path, &temp_dir).await;
+    let result = import_kernel_executable_inner(&app_handle, kind, &selected_path, &temp_dir).await;
 
     if let Err(e) = tokio::fs::remove_dir_all(&temp_dir).await {
         warn!("清理临时导入目录失败 {:?}: {}", temp_dir, e);
@@ -76,15 +78,18 @@ pub async fn import_kernel_executable(
 
 async fn import_kernel_executable_inner(
     app_handle: &AppHandle,
+    kind: KernelKind,
     selected_path: &Path,
     temp_dir: &Path,
 ) -> Result<KernelImportResult, String> {
-    let source_binary_path = resolve_kernel_binary_source(selected_path, temp_dir).await?;
-    let staged_binary_path = stage_kernel_binary(&source_binary_path, temp_dir).await?;
-    let imported_version = validate_kernel_binary(&staged_binary_path).await?;
+    let source_binary_path = resolve_kernel_binary_source(selected_path, temp_dir, kind).await?;
+    let staged_binary_path = stage_kernel_binary(&source_binary_path, temp_dir, kind).await?;
+    let imported_version = validate_kernel_binary(&staged_binary_path, kind).await?;
 
-    let kernel_path = paths::get_kernel_path();
-    let was_running_before_import = is_kernel_running_ref(app_handle).await.unwrap_or(false);
+    let kernel_path = paths::get_kernel_path_for(kind);
+    let active_kind = kernel_selection::cached_kind();
+    let was_running_before_import =
+        active_kind == kind && is_kernel_running_ref(app_handle).await.unwrap_or(false);
     if was_running_before_import {
         stop_running_kernel_for_replace(app_handle).await?;
     }
@@ -110,10 +115,12 @@ async fn import_kernel_executable_inner(
         false
     };
 
-    if let Ok(mut app_config) = db_get_app_config(app_handle.clone()).await {
-        app_config.installed_kernel_version = Some(imported_version.clone());
-        if let Err(e) = db_save_app_config_internal(app_config, app_handle).await {
-            warn!("保存导入后的内核版本失败: {}", e);
+    if active_kind == kind {
+        if let Ok(mut app_config) = db_get_app_config(app_handle.clone()).await {
+            app_config.installed_kernel_version = Some(imported_version.clone());
+            if let Err(e) = db_save_app_config_internal(app_config, app_handle).await {
+                warn!("保存导入后的内核版本失败: {}", e);
+            }
         }
     }
 
@@ -122,7 +129,8 @@ async fn import_kernel_executable_inner(
         restarted,
         backup_path,
         message: format!(
-            "内核导入成功，版本 {}{}",
+            "{} 内核导入成功，版本 {}{}",
+            kind.display_name(),
             imported_version,
             if restarted {
                 "，已自动重启内核"
@@ -140,37 +148,38 @@ fn now_timestamp_secs() -> u64 {
         .as_secs()
 }
 
-fn kernel_executable_name() -> &'static str {
-    if cfg!(target_os = "windows") {
-        "sing-box.exe"
-    } else {
-        "sing-box"
-    }
-}
-
 fn is_archive_file(path: &Path) -> bool {
     let lower = path.to_string_lossy().to_ascii_lowercase();
     lower.ends_with(".zip")
         || lower.ends_with(".tar.gz")
         || lower.ends_with(".tgz")
         || lower.ends_with(".tar")
+        || lower.ends_with(".gz")
 }
 
 async fn resolve_kernel_binary_source(
     selected_path: &Path,
     temp_dir: &Path,
+    kind: KernelKind,
 ) -> Result<PathBuf, String> {
     if !is_archive_file(selected_path) {
         return Ok(selected_path.to_path_buf());
     }
 
-    // 解压与查找统一走 archive 模块（格式支持 zip / tar.gz / tgz / tar，
-    // 且内部在 spawn_blocking 中执行，不会阻塞异步运行时）
     let extract_dir = temp_dir.join("extract");
+    let lower = selected_path.to_string_lossy().to_ascii_lowercase();
+    if lower.ends_with(".gz") && !lower.ends_with(".tar.gz") {
+        let output = extract_dir.join(kind.executable_name(cfg!(target_os = "windows")));
+        archive::decompress_gzip(selected_path, &output)
+            .await
+            .map_err(|e| e.to_string())?;
+        return Ok(output);
+    }
+
     archive::extract(selected_path, &extract_dir)
         .await
         .map_err(|e| e.to_string())?;
-    archive::find_executable(&extract_dir, kernel_executable_name())
+    archive::find_executable_for_kernel(&extract_dir, kind)
         .await
         .map_err(|e| e.to_string())
 }
@@ -178,18 +187,28 @@ async fn resolve_kernel_binary_source(
 async fn stage_kernel_binary(
     source_binary_path: &Path,
     temp_dir: &Path,
+    kind: KernelKind,
 ) -> Result<PathBuf, String> {
-    let staged_path = temp_dir.join(kernel_executable_name());
-    tokio::fs::copy(source_binary_path, &staged_path)
-        .await
-        .map_err(|e| format!("复制导入文件失败: {}", e))?;
+    let staged_path = temp_dir.join(kind.executable_name(cfg!(target_os = "windows")));
+    if source_binary_path != staged_path {
+        tokio::fs::copy(source_binary_path, &staged_path)
+            .await
+            .map_err(|e| format!("复制导入文件失败: {}", e))?;
+    }
     archive::set_executable_permission(&staged_path).map_err(|e| e.to_string())?;
     Ok(staged_path)
 }
 
-async fn validate_kernel_binary(binary_path: &Path) -> Result<String, String> {
+async fn validate_kernel_binary(binary_path: &Path, kind: KernelKind) -> Result<String, String> {
     let mut cmd = Command::new(binary_path);
-    cmd.arg("version");
+    match kind {
+        KernelKind::SingBox => {
+            cmd.arg("version");
+        }
+        KernelKind::Mihomo => {
+            cmd.arg("-v");
+        }
+    }
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(crate::constants::core::process::CREATE_NO_WINDOW);
@@ -206,21 +225,36 @@ async fn validate_kernel_binary(binary_path: &Path) -> Result<String, String> {
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let merged = format!("{stdout}\n{stderr}").to_ascii_lowercase();
+    let merged = format!("{}\n{}", stdout, stderr).to_ascii_lowercase();
 
     let mut version = extract_clean_version(&stdout);
     if version.is_empty() {
         version = extract_clean_version(&stderr);
     }
+    if version.is_empty() {
+        version = stdout
+            .split_whitespace()
+            .find(|token| token.contains('.') && token.chars().any(|ch| ch.is_ascii_digit()))
+            .map(|token| token.trim_start_matches('v').to_string())
+            .unwrap_or_default();
+    }
 
     let file_name_hint = binary_path
         .file_name()
         .and_then(|n| n.to_str())
-        .map(|n| n.to_ascii_lowercase().contains("sing-box"))
+        .map(|n| n.to_ascii_lowercase())
+        .map(|lower| match kind {
+            KernelKind::SingBox => lower.contains("sing-box"),
+            KernelKind::Mihomo => lower.contains("mihomo") || lower.contains("clash"),
+        })
         .unwrap_or(false);
+    let output_hint = match kind {
+        KernelKind::SingBox => merged.contains("sing-box"),
+        KernelKind::Mihomo => merged.contains("mihomo") || merged.contains("clash"),
+    };
 
-    if version.is_empty() || (!merged.contains("sing-box") && !file_name_hint) {
-        return Err("选中的文件不是有效的 sing-box 内核".to_string());
+    if version.is_empty() || (!output_hint && !file_name_hint) {
+        return Err(format!("选中的文件不是有效的 {} 内核", kind.display_name()));
     }
 
     Ok(version)

@@ -1,5 +1,42 @@
 <template>
   <div class="setting-section">
+    <div v-if="props.catalog && props.catalog.kernels.length > 0" class="kernel-selector">
+      <button
+        v-for="item in props.catalog.kernels"
+        :key="item.id"
+        type="button"
+        class="kernel-card"
+        :class="{
+          selected: props.selectedKernel === item.id,
+          active: props.activeKernel === item.id,
+          busy: props.switchingKernel === item.id,
+        }"
+        :disabled="Boolean(props.switchingKernel) || props.downloading"
+        :aria-pressed="props.selectedKernel === item.id"
+        @click="props.onSelectKernel(item.id)"
+      >
+        <div class="kernel-card-head">
+          <span class="kernel-card-name">{{ item.name }}</span>
+          <span class="kernel-card-badge" :class="item.installed ? 'installed' : 'missing'">
+            {{
+              props.activeKernel === item.id
+                ? props.t('setting.kernel.card.active')
+                : item.installed
+                  ? props.t('setting.kernel.card.installed')
+                  : props.t('setting.kernel.card.missing')
+            }}
+          </span>
+        </div>
+        <div class="kernel-card-meta">
+          {{ item.vendor }} · {{ item.config_file_name }}
+          <template v-if="item.installed_version">
+            · v{{ props.formatVersion(item.installed_version) }}</template
+          >
+        </div>
+        <div class="kernel-card-desc">{{ item.description }}</div>
+      </button>
+    </div>
+
     <div class="kernel-status-row">
       <div class="kernel-version-badge" :class="versionBadgeClass">
         <n-icon :size="14">
@@ -20,7 +57,7 @@
       <n-select
         :value="props.selectedKernelVersion"
         :options="props.kernelVersionOptions"
-        :loading="props.kernelStore.isLoading"
+        :loading="props.loading"
         :disabled="props.downloading"
         size="small"
         style="width: 160px"
@@ -29,10 +66,6 @@
       />
     </div>
 
-    <!--
-      安装态告警：把「未安装 / 文件被隔离 / 文件在但跑不起来」分开说，
-      避免所有异常都退化成一句「内核未安装」（issue #70）。
-    -->
     <n-alert
       v-if="installAlert"
       class="kernel-install-alert"
@@ -45,7 +78,6 @@
       </div>
     </n-alert>
 
-    <!-- 启动失败归因：配置非法 / 权限不足 / 端口占用 / 被安全软件拦截 -->
     <KernelDiagnosisCard class="setting-diagnosis" />
 
     <div v-if="props.hasNewVersion" class="setting-alert warning">
@@ -86,7 +118,7 @@
       <n-button
         :type="isInstalled ? 'default' : 'primary'"
         :loading="props.loading"
-        :disabled="props.downloading"
+        :disabled="props.downloading || Boolean(props.switchingKernel)"
         @click="props.downloadTheKernel"
       >
         <template #icon>
@@ -136,6 +168,8 @@ import {
   AlertCircleOutline,
 } from '@vicons/ionicons5'
 import type { useKernelStore } from '@/stores'
+import type { KernelCatalog } from '@/types/generated/KernelCatalog'
+import type { KernelKind } from '@/types/generated/KernelKind'
 import KernelDiagnosisCard from '@/components/kernel/KernelDiagnosisCard.vue'
 
 type KernelStoreLike = ReturnType<typeof useKernelStore>
@@ -148,6 +182,10 @@ interface Option {
 const props = defineProps<{
   t: (key: string, params?: Record<string, string | number>) => string
   kernelStore: KernelStoreLike
+  catalog: KernelCatalog | null
+  activeKernel: KernelKind
+  selectedKernel: KernelKind
+  switchingKernel: KernelKind | null
   selectedKernelVersion?: string
   kernelVersionOptions: Option[]
   hasNewVersion: boolean
@@ -156,6 +194,7 @@ const props = defineProps<{
   loading: boolean
   downloadProgress: number
   downloadMessage: string
+  onSelectKernel: (kernel: KernelKind) => void | Promise<void>
   onSelectedKernelVersionChange: (value: string | undefined) => void
   downloadTheKernel: () => void | Promise<void>
   showManualDownloadModal: () => void
@@ -163,25 +202,35 @@ const props = defineProps<{
   formatVersion: (value: string) => string
 }>()
 
-/**
- * 「已安装」= 内核文件确实在磁盘上（文件层事实）。
- *
- * 此前这里用的是 `hasVersionInfo()`，而它读的是**运行中**内核的版本号——
- * 内核一停就变成空，界面于是永远显示「未安装」（issue #70）。
- */
-const isInstalled = computed(() => props.kernelStore.isKernelInstalled)
-
-const versionDisplay = computed(() =>
-  isInstalled.value
-    ? 'v' + props.formatVersion(props.kernelStore.getVersionString())
-    : props.t('setting.notInstalled'),
+const selectedEntry = computed(
+  () => props.catalog?.kernels.find((item) => item.id === props.selectedKernel) ?? null,
 )
+
+const isInstalled = computed(() => {
+  if (selectedEntry.value) return selectedEntry.value.installed
+  return props.selectedKernel === props.activeKernel && props.kernelStore.isKernelInstalled
+})
+
+const selectedVersionText = computed(() => {
+  const entryVersion = selectedEntry.value?.installed_version || ''
+  if (entryVersion) return entryVersion
+  if (props.selectedKernel === props.activeKernel) return props.kernelStore.getVersionString()
+  return ''
+})
+
+const versionDisplay = computed(() => {
+  if (!isInstalled.value) return props.t('setting.notInstalled')
+  const version = props.formatVersion(selectedVersionText.value)
+  return version ? `v${version}` : '—'
+})
 
 const versionBadgeClass = computed(() => (isInstalled.value ? 'installed' : 'missing'))
 
-/** 安装态说明行：告诉用户「装了但没跑」和「压根没装」的区别 */
 const installStateDesc = computed(() => {
   if (!isInstalled.value) return props.t('setting.kernel.installState.missingHint')
+  if (props.selectedKernel !== props.activeKernel) {
+    return props.t('setting.kernel.installState.readyToSwitch')
+  }
   if (props.kernelStore.isRunning) return props.t('setting.kernel.installState.running')
   return props.t('setting.kernel.installState.installedNotRunning')
 })
@@ -193,18 +242,8 @@ interface InstallAlert {
   detail?: string
 }
 
-/**
- * 安装态告警。
- *
- * - `file_lost`：文件曾经存在、现在没了 —— 典型是杀毒软件把它隔离了；
- * - `unreadable`：文件在，但执行不了 —— 同样常见于被安全软件拦截；
- * - `missing`：确实没装。
- */
 const installAlert = computed<InstallAlert | null>(() => {
-  const state = props.kernelStore.installState
-  const detail = props.kernelStore.installation?.detail || undefined
-
-  // 安装态未知时（还没探测出来）不报警，避免先闪一句「未检测到内核」
+  const state = selectedEntry.value?.install_state
   if (!state) return null
 
   if (state === 'file_lost') {
@@ -219,7 +258,6 @@ const installAlert = computed<InstallAlert | null>(() => {
       tone: 'error',
       title: props.t('setting.kernel.installState.unreadable'),
       hint: props.t('setting.kernel.installState.unreadableHint'),
-      detail,
     }
   }
   if (state === 'missing') {
@@ -234,10 +272,93 @@ const installAlert = computed<InstallAlert | null>(() => {
 </script>
 
 <style scoped>
+.kernel-selector {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.kernel-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 6px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--panel-border);
+  background: var(--bg-surface-2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.kernel-card:hover:not(:disabled) {
+  border-color: var(--primary-border, var(--primary-color));
+}
+
+.kernel-card.selected {
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 1px var(--primary-color) inset;
+}
+
+.kernel-card:disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+
+.kernel-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.kernel-card-name {
+  font-size: var(--text-base);
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.kernel-card-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.kernel-card-badge.installed {
+  background: var(--success-soft);
+  color: var(--success-color);
+}
+
+.kernel-card-badge.missing {
+  background: var(--error-soft);
+  color: var(--error-color);
+}
+
+.kernel-card-meta {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.kernel-card-desc {
+  font-size: var(--text-xs);
+  color: var(--text-tertiary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .kernel-status-row {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
   padding: var(--space-4) 0;
 }
 
@@ -263,8 +384,13 @@ const installAlert = computed<InstallAlert | null>(() => {
 }
 
 .kernel-status-info {
-  flex: 1;
+  flex: 1 1 150px;
   min-width: 0;
+}
+
+.kernel-status-row :deep(.n-select) {
+  flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .download-progress-card {

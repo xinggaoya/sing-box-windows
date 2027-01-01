@@ -14,6 +14,21 @@ import type {
   KernelOperationFailedPayload,
   StartupDiagnosis,
 } from '@/types/events'
+import type { InstallState } from '@/types/generated/InstallState'
+import type { KernelCapabilities } from '@/types/generated/KernelCapabilities'
+import type { KernelCatalog } from '@/types/generated/KernelCatalog'
+import type { KernelInstallation } from '@/types/generated/KernelInstallation'
+import type { KernelKind } from '@/types/generated/KernelKind'
+
+export type { KernelCatalog, KernelInstallation }
+
+export interface KernelSwitchResult {
+  success: boolean
+  changed: boolean
+  active_kernel: KernelKind
+  restarted?: boolean
+  message: string
+}
 
 export interface KernelStatus {
   process_running: boolean
@@ -34,6 +49,8 @@ export interface KernelStatus {
   /** 内核安装态（文件层）：从未安装 / 文件丢失（疑似被隔离）/ 已安装 / 文件存在但不可读 */
   install_state?: KernelInstallState
   error?: string
+  active_kernel?: KernelKind
+  capabilities?: KernelCapabilities
   kernel_state?: 'stopped' | 'starting' | 'running' | 'stopping' | 'failed' | 'crashed'
   state_version?: number
   op_id?: string
@@ -41,15 +58,7 @@ export interface KernelStatus {
 }
 
 /** 内核安装态（文件层） */
-export type KernelInstallState = 'missing' | 'file_lost' | 'installed' | 'unreadable'
-
-/** 内核安装态探测结果 */
-export interface KernelInstallation {
-  state: KernelInstallState
-  version: string | null
-  detail: string | null
-  kernel_path: string
-}
+export type KernelInstallState = InstallState
 
 export interface KernelCommandResult {
   success: boolean
@@ -110,7 +119,10 @@ export interface KernelAutoManageResult {
 export interface KernelDownloadPayload {
   progress?: number
   message?: string
-  status?: 'downloading' | 'completed' | 'error'
+  status?: 'downloading' | 'extracting' | 'completed' | 'error'
+  downloaded_bytes?: number
+  total_bytes?: number
+  speed_bps?: number
 }
 
 class KernelService {
@@ -237,11 +249,15 @@ class KernelService {
     }
   }
 
-  async getKernelVersion(): Promise<string> {
+  async getKernelVersion(kernel?: KernelKind): Promise<string> {
     try {
-      return await invokeWithAppContext<string>('check_kernel_version', undefined, {
-        skipDataRestore: true,
-      })
+      return await invokeWithAppContext<string>(
+        'check_kernel_version',
+        kernel ? { kernel } : undefined,
+        {
+          skipDataRestore: true,
+        },
+      )
     } catch (error) {
       console.error('获取内核版本失败:', error)
       return ''
@@ -250,37 +266,65 @@ class KernelService {
 
   /**
    * 查询内核安装态（文件层事实）。
-   *
-   * 与 `getKernelVersion()` 的区别：后者读的是**运行中**内核的版本（内核没跑就拿不到），
-   * 这里回答的是「内核装没装、文件还在不在、曾经装过现在是不是被隔离了」。
    */
-  async getKernelInstallation(): Promise<KernelInstallation | null> {
+  async getKernelInstallation(kernel?: KernelKind): Promise<KernelInstallation | null> {
     try {
-      return await invokeWithAppContext<KernelInstallation>('get_kernel_installation', undefined, {
-        skipDataRestore: true,
-      })
+      return await invokeWithAppContext<KernelInstallation>(
+        'get_kernel_installation',
+        kernel ? { kernel } : undefined,
+        {
+          skipDataRestore: true,
+        },
+      )
     } catch (error) {
       console.error('查询内核安装态失败:', error)
       return null
     }
   }
 
-  async getLatestKernelVersion(): Promise<string> {
+  async getKernelCatalog(): Promise<KernelCatalog | null> {
     try {
-      return await invokeWithAppContext<string>('get_latest_kernel_version_cmd', undefined, {
+      return await invokeWithAppContext<KernelCatalog>('get_kernel_catalog', undefined, {
         skipDataRestore: true,
       })
+    } catch (error) {
+      console.error('查询内核目录失败:', error)
+      return null
+    }
+  }
+
+  async setActiveKernel(kernel: KernelKind): Promise<KernelSwitchResult> {
+    return invokeWithAppContext<KernelSwitchResult>(
+      'set_active_kernel',
+      { kernel },
+      { skipDataRestore: true },
+    )
+  }
+
+  async getLatestKernelVersion(kernel?: KernelKind): Promise<string> {
+    try {
+      return await invokeWithAppContext<string>(
+        'get_latest_kernel_version_cmd',
+        kernel ? { kernel } : undefined,
+        {
+          skipDataRestore: true,
+        },
+      )
     } catch (error) {
       console.error('获取最新内核版本失败:', error)
       return ''
     }
   }
 
-  async getKernelReleases(): Promise<string[]> {
+  async getKernelReleases(kernel?: KernelKind): Promise<string[]> {
     try {
-      return await invokeWithAppContext<string[]>('get_kernel_releases_cmd', undefined, {
-        skipDataRestore: true,
-      })
+      return await invokeWithAppContext<string[]>(
+        'get_kernel_releases_cmd',
+        kernel ? { kernel } : undefined,
+        {
+          skipDataRestore: true,
+        },
+      )
     } catch (error) {
       console.error('获取内核版本列表失败:', error)
       return []

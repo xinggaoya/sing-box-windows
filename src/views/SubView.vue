@@ -40,6 +40,18 @@
                   {{ t('sub.inUse') }}
                 </n-tag>
                 <n-tag
+                  v-if="!isMobile && item.preferredKernel"
+                  size="small"
+                  :bordered="false"
+                  round
+                  :type="item.preferredKernel === 'mihomo' ? 'warning' : 'default'"
+                  :title="
+                    t('sub.preferredKernelHint', { kernel: kernelLabel(item.preferredKernel) })
+                  "
+                >
+                  {{ kernelLabel(item.preferredKernel) }}
+                </n-tag>
+                <n-tag
                   v-if="
                     !item.isManual &&
                     (item.autoUpdateIntervalMinutes ?? DEFAULT_AUTO_UPDATE_MINUTES) > 0
@@ -264,7 +276,7 @@ import { ref, computed, onMounted, onUnmounted, h } from 'vue'
 import { useMessage } from 'naive-ui'
 import { useSubStore } from '@/stores/subscription/SubStore'
 import { useAppStore } from '@/stores'
-import { subscriptionService } from '@/services/subscription-service'
+import { subscriptionService, type SetActiveConfigResult } from '@/services/subscription-service'
 import { kernelService } from '@/services/kernel-service'
 import { useI18n } from 'vue-i18n'
 import { DEFAULT_AUTO_UPDATE_MINUTES, type FrontendSubscription } from '@/stores/subscription/types'
@@ -276,7 +288,9 @@ import {
   generateConfigFileName,
   hasSubscriptionTraffic,
   isJsonContent,
+  kernelLabel,
 } from '@/views/sub/subscription-utils'
+import { useSubscriptionKernelSync } from '@/composables/useSubscriptionKernel'
 import { useSubscriptionAutoUpdate } from '@/views/sub/useSubscriptionAutoUpdate'
 import {
   AddOutline,
@@ -315,6 +329,7 @@ const subStore = useSubStore()
 const appStore = useAppStore()
 const { t } = useI18n()
 const { isMobile } = usePlatformCapabilities()
+const { syncKernelAfterApply, refreshAndSyncActiveKernel } = useSubscriptionKernelSync()
 
 const showConfigModal = ref(false)
 const currentConfig = ref('')
@@ -462,15 +477,32 @@ const refreshSubscription = async (index: number, applyRuntime = false, silent =
     subStore.list[index].lastUpdate = Date.now()
     await subStore.saveToBackend()
 
+    let applyResult: SetActiveConfigResult | null = null
     if (savedPath && applyRuntime) {
-      await subscriptionService.setActiveConfig(savedPath, {
+      applyResult = await subscriptionService.setActiveConfig(savedPath, {
         useOriginalConfig: item.useOriginalConfig,
+        autoSelectKernel: true,
       })
-      await appStore.setActiveConfigPath(savedPath)
+      await syncKernelAfterApply(applyResult, savedPath)
     }
 
     if (!silent) {
-      message.success(applyRuntime ? t('sub.refreshAndApplied') : t('sub.refreshSuccess'))
+      if (applyResult?.kernelFallback && applyResult.preferredKernel) {
+        message.warning(
+          t('sub.kernelFallback', {
+            preferred: kernelLabel(applyResult.preferredKernel),
+            active: kernelLabel(applyResult.activeKernel),
+          }),
+        )
+      } else if (applyResult?.kernelSwitched) {
+        message.success(
+          t('sub.refreshAndAppliedWithKernel', {
+            kernel: kernelLabel(applyResult.activeKernel),
+          }),
+        )
+      } else {
+        message.success(applyRuntime ? t('sub.refreshAndApplied') : t('sub.refreshSuccess'))
+      }
     }
   } catch (error) {
     message.error(t('sub.refreshFailed') + error)
@@ -491,10 +523,11 @@ const rollbackSubscription = async (index: number) => {
     await subscriptionService.rollbackConfig(item.configPath)
     message.success(t('sub.rollbackSuccess'))
     if (subStore.activeIndex === index) {
-      await subscriptionService.setActiveConfig(item.configPath, {
+      const applyResult = await subscriptionService.setActiveConfig(item.configPath, {
         useOriginalConfig: item.useOriginalConfig,
+        autoSelectKernel: true,
       })
-      await appStore.setActiveConfigPath(item.configPath)
+      await syncKernelAfterApply(applyResult, item.configPath)
       if (appStore.isRunning) {
         await kernelService.restartKernel()
       }
@@ -529,13 +562,27 @@ const useSubscription = async (index: number) => {
       throw new Error(t('sub.missingConfigFile'))
     }
     await subStore.saveToBackend()
-    await subscriptionService.setActiveConfig(item.configPath, {
+    const applyResult = await subscriptionService.setActiveConfig(item.configPath, {
       useOriginalConfig: item.useOriginalConfig,
+      autoSelectKernel: true,
     })
-    await appStore.setActiveConfigPath(item.configPath)
+    await syncKernelAfterApply(applyResult, item.configPath)
     await subStore.setActiveIndex(index)
     subStore.list[index].lastUpdate = Date.now()
-    message.success(t('sub.useSuccess'))
+    if (applyResult?.kernelFallback && applyResult.preferredKernel) {
+      message.warning(
+        t('sub.kernelFallback', {
+          preferred: kernelLabel(applyResult.preferredKernel),
+          active: kernelLabel(applyResult.activeKernel),
+        }),
+      )
+    } else if (applyResult?.kernelSwitched) {
+      message.success(
+        t('sub.useSuccessWithKernel', { kernel: kernelLabel(applyResult.activeKernel) }),
+      )
+    } else {
+      message.success(t('sub.useSuccess'))
+    }
   } catch (error) {
     message.error(t('sub.useFailed') + error)
   } finally {
@@ -617,7 +664,12 @@ const saveCurrentConfig = async () => {
       activeItem.lastUpdate = Date.now()
       activeItem.configPath = savedPath || activeItem.configPath
       activeItem.backupPath = savedPath ? `${savedPath}.bak` : activeItem.backupPath
+      if (savedResult.preferredKernel !== undefined) {
+        activeItem.preferredKernel = savedResult.preferredKernel
+      }
     }
+    // add_manual_subscription(applyRuntime=true) 内部可能已按配置类型自动切换内核
+    await refreshAndSyncActiveKernel(activeItem?.configPath ?? savedPath ?? null)
     message.success(t('sub.configSaved'))
     showConfigModal.value = false
   } catch (error) {

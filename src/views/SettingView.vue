@@ -44,6 +44,11 @@
             v-if="activeTab === 'kernel'"
             :t="t"
             :kernel-store="kernelStore"
+            :catalog="kernelStore.catalog"
+            :active-kernel="kernelStore.activeKernel"
+            :selected-kernel="selectedKernel"
+            :switching-kernel="kernelStore.switchingKernel"
+            :on-select-kernel="onSelectKernel"
             :selected-kernel-version="selectedKernelVersion"
             :kernel-version-options="kernelVersionOptions"
             :has-new-version="hasNewVersion"
@@ -180,6 +185,7 @@ import { ACCENT_PRESETS, TUN_STACK_OPTIONS } from '@/views/setting/setting-optio
 import { useKernelDownload } from '@/views/setting/useKernelDownload'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useUpdateProgressListener } from '@/views/setting/useUpdateProgressListener'
+import type { KernelKind } from '@/types/generated/KernelKind'
 import SettingsBasicTab from '@/views/setting/components/SettingsBasicTab.vue'
 import SettingsKernelTab from '@/views/setting/components/SettingsKernelTab.vue'
 import SettingsAdvancedTab from '@/views/setting/components/SettingsAdvancedTab.vue'
@@ -208,6 +214,7 @@ const subStore = useSubStore()
 type SettingTabKey = 'basics' | 'kernel' | 'advanced' | 'maintenance' | 'about'
 
 const activeTab = ref<SettingTabKey>('basics')
+const selectedKernel = ref<KernelKind>('sing-box')
 const selectedKernelVersion = ref<string | undefined>(undefined)
 const platformInfo = ref<{ os: string; arch: string; display_name: string } | null>(null)
 
@@ -287,12 +294,20 @@ const trayCloseBehaviorOptions = computed<{ label: string; value: TrayCloseBehav
 
 const tunStackOptions = TUN_STACK_OPTIONS
 
-const kernelLatestVersion = computed(() => kernelStore.latestAvailableVersion || '')
+const kernelLatestVersion = computed(
+  () =>
+    kernelStore.latestByKernel?.[selectedKernel.value] ||
+    (selectedKernel.value === kernelStore.activeKernel ? kernelStore.latestAvailableVersion : '') ||
+    '',
+)
 const activeSubscription = computed(() => subStore.getActiveSubscription())
 const usingOriginalConfig = computed(() => activeSubscription.value?.useOriginalConfig ?? false)
-const hasNewVersion = computed(() => kernelStore.hasKernelUpdate)
+const hasNewVersion = computed(() => kernelStore.hasKernelUpdateFor(selectedKernel.value))
 const kernelVersionOptions = computed(() => {
-  const versions = kernelStore.availableVersions || []
+  const versions =
+    kernelStore.releasesByKernel?.[selectedKernel.value] ||
+    (selectedKernel.value === kernelStore.activeKernel ? kernelStore.availableVersions : []) ||
+    []
   return [
     { label: t('setting.kernel.latest'), value: undefined },
     ...versions.map((v) => ({ label: v, value: v })),
@@ -320,10 +335,56 @@ const {
   cleanupDownloadListener,
 } = useKernelDownload({
   selectedVersion: selectedKernelVersion,
+  kernel: selectedKernel,
   message,
   t,
-  checkKernelInstallation: () => kernelStore.checkKernelInstallation(),
+  checkKernelInstallation: async () => {
+    await kernelStore.checkKernelInstallation(selectedKernel.value)
+    await kernelStore.refreshCatalog()
+  },
 })
+
+const switchKernelTo = async (kernel: KernelKind) => {
+  const ok = await kernelStore.switchActiveKernel(kernel)
+  if (ok) {
+    selectedKernel.value = kernel
+    message.success(
+      t('setting.kernel.kernelSwitched', { kernel: kernel === 'mihomo' ? 'Mihomo' : 'sing-box' }),
+    )
+  } else {
+    message.error(kernelStore.lastError || t('setting.kernel.kernelSwitchFailed'))
+  }
+}
+
+const onSelectKernel = async (kernel: KernelKind) => {
+  if (kernelStore.switchingKernel) return
+  if (kernel === selectedKernel.value && kernel === kernelStore.activeKernel) return
+  const entry = kernelStore.catalog?.kernels.find((item) => item.id === kernel)
+  if (!entry?.installed || kernel === kernelStore.activeKernel) {
+    selectedKernel.value = kernel
+    return
+  }
+  if (!kernelStore.isRunning) {
+    await switchKernelTo(kernel)
+    return
+  }
+  dialog.warning({
+    title: t('setting.kernel.switchKernelTitle'),
+    content: t('setting.kernel.switchKernelContent', {
+      kernel: kernel === 'mihomo' ? 'Mihomo' : 'sing-box',
+    }),
+    positiveText: t('setting.kernel.switchKernelAction'),
+    negativeText: t('common.cancel'),
+    maskClosable: false,
+    onPositiveClick: () => {
+      void switchKernelTo(kernel)
+    },
+  })
+}
+
+const onSelectedKernelVersionChange = (value: string | undefined) => {
+  selectedKernelVersion.value = value
+}
 
 const { setupUpdateProgressListener, cleanupUpdateProgressListener } = useUpdateProgressListener({
   message,
@@ -341,7 +402,10 @@ const confirmAndDownloadKernel = () => {
   }
   dialog.warning({
     title: t('setting.kernel.versionConfirmTitle'),
-    content: t('setting.kernel.versionConfirmContent', { version }),
+    content:
+      selectedKernel.value === 'mihomo'
+        ? t('setting.kernel.versionConfirmContentMihomo', { version })
+        : t('setting.kernel.versionConfirmContent', { version }),
     positiveText: t('setting.kernel.versionConfirmAction'),
     negativeText: t('common.cancel'),
     maskClosable: false,
@@ -353,9 +417,12 @@ const confirmAndDownloadKernel = () => {
 
 const formatVersion = (v: string) => v.replace(/^v/, '')
 const isSupportedLocale = (l: string) => languageOptions.value.some((opt) => opt.value === l)
-const onSelectedKernelVersionChange = (value: string | undefined) => {
-  selectedKernelVersion.value = value
-}
+
+watch(selectedKernel, (kernel) => {
+  selectedKernelVersion.value = undefined
+  void kernelStore.fetchLatestKernelVersion(kernel)
+  void kernelStore.fetchKernelReleases(kernel)
+})
 
 watch(showManualImportModal, (visible) => {
   if (!visible) {
@@ -513,11 +580,15 @@ const importManualKernel = async () => {
 
   manualImporting.value = true
   try {
-    const result = await systemService.importKernelExecutable(manualKernelPath.value)
+    const result = await systemService.importKernelExecutable(
+      manualKernelPath.value,
+      selectedKernel.value,
+    )
     message.success(result.message || t('common.saveSuccess'))
     showManualImportModal.value = false
     manualKernelPath.value = ''
-    await kernelStore.checkKernelInstallation()
+    await kernelStore.checkKernelInstallation(selectedKernel.value)
+    await kernelStore.refreshCatalog()
   } catch (error) {
     console.error('导入内核失败:', error)
     const errMsg = error instanceof Error ? error.message : t('setting.kernel.importFailed')
@@ -528,7 +599,8 @@ const importManualKernel = async () => {
 }
 
 const checkManualInstall = async () => {
-  await kernelStore.checkKernelInstallation()
+  await kernelStore.checkKernelInstallation(selectedKernel.value)
+  await kernelStore.refreshCatalog()
 }
 
 const handleUpdateNow = async () => {
@@ -716,15 +788,18 @@ onMounted(async () => {
     console.error('获取平台信息失败:', error)
   }
 
-  await kernelStore.checkKernelInstallation()
+  await kernelStore.refreshCatalog()
+  selectedKernel.value = kernelStore.activeKernel
+  await kernelStore.checkKernelInstallation(selectedKernel.value)
   if (kernelStore.fetchLatestKernelVersion) {
-    await kernelStore.fetchLatestKernelVersion()
+    await kernelStore.fetchLatestKernelVersion(selectedKernel.value)
   }
   if (
     kernelStore.fetchKernelReleases &&
-    (!kernelStore.availableVersions || kernelStore.availableVersions.length === 0)
+    (!kernelStore.releasesByKernel?.[selectedKernel.value] ||
+      kernelStore.releasesByKernel[selectedKernel.value]?.length === 0)
   ) {
-    await kernelStore.fetchKernelReleases()
+    await kernelStore.fetchKernelReleases(selectedKernel.value)
   }
   await updateStore.initializeStore?.()
   await setupUpdateProgressListener()

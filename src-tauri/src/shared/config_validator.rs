@@ -55,7 +55,7 @@ const SINGBOX_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// - 内核返回非 0：返回 `Ok(Invalid)`，由调用方决定如何处理。
 /// - 进程启动本身失败（极少见，比如权限问题）：返回 `Err`。
 pub fn validate_singbox_config(config_path: &Path) -> Result<ValidationOutcome, String> {
-    let kernel_path = paths::get_kernel_path();
+    let kernel_path = paths::get_kernel_path_for(kernel_contract::KernelKind::SingBox);
 
     if !kernel_path.exists() {
         warn!(
@@ -103,6 +103,74 @@ pub fn validate_singbox_config(config_path: &Path) -> Result<ValidationOutcome, 
         summary,
         raw: truncate_for_log(&raw, 512),
     })
+}
+
+/// 调用 `mihomo -t -f <path>` 校验 Mihomo YAML 配置。
+///
+/// 与 sing-box 校验一致：二进制缺失/执行失败时返回 `Skipped`（优雅降级），
+/// 语法或语义错误返回 `Invalid`。
+pub fn validate_mihomo_config(config_path: &Path) -> Result<ValidationOutcome, String> {
+    let raw_config =
+        std::fs::read_to_string(config_path).map_err(|e| format!("读取 Mihomo 配置失败: {}", e))?;
+    if let Err(e) = mihomo_core::parse_yaml(&raw_config) {
+        return Ok(ValidationOutcome::Invalid {
+            summary: format!("配置解析失败: {}", e),
+            raw: truncate_for_log(&e, 512),
+        });
+    }
+
+    let kernel_path = paths::get_kernel_path_for(kernel_contract::KernelKind::Mihomo);
+    if !kernel_path.exists() {
+        return Ok(ValidationOutcome::Skipped {
+            reason: format!("mihomo 内核不存在: {}", kernel_path.display()),
+        });
+    }
+
+    let config_str = config_path
+        .to_str()
+        .ok_or_else(|| format!("配置路径包含无效字符: {}", config_path.display()))?;
+    let mut cmd = Command::new(&kernel_path);
+    cmd.args(["-t", "-f", config_str]);
+    if let Some(parent) = config_path.parent() {
+        cmd.arg("-d").arg(parent);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    crate::shared::utils::process_util::configure_std_command(&mut cmd);
+
+    let output = match run_with_timeout(cmd, SINGBOX_CHECK_TIMEOUT) {
+        Ok(output) => output,
+        Err(e) => {
+            warn!("mihomo -t 执行失败（降级）: {}", e);
+            return Ok(ValidationOutcome::Skipped { reason: e });
+        }
+    };
+
+    if output.status.success() {
+        info!("mihomo 配置校验通过: {}", config_str);
+        return Ok(ValidationOutcome::Valid);
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let raw = if !stderr.is_empty() { stderr } else { stdout };
+    let summary = first_meaningful_line(&raw);
+    Ok(ValidationOutcome::Invalid {
+        summary: format!("Mihomo 配置校验失败: {}", summary),
+        raw: truncate_for_log(&raw, 512),
+    })
+}
+
+/// 按内核类型选择配置校验器。
+pub fn validate_config_for_kernel(
+    kind: kernel_contract::KernelKind,
+    config_path: &Path,
+) -> Result<ValidationOutcome, String> {
+    match kind {
+        kernel_contract::KernelKind::SingBox => validate_singbox_config(config_path),
+        kernel_contract::KernelKind::Mihomo => validate_mihomo_config(config_path),
+    }
 }
 
 /// 便捷封装：写 `target_path` 前先写到 `<target>.tmp` → sing-box check → 原子 rename。

@@ -256,18 +256,22 @@ pnpm run tauri build --target x86_64-unknown-linux-gnu --bundles rpm
 2. 实际进入 `scripts/tauri-wrapper.mjs`
 3. wrapper 会根据宿主平台或 `--target` 解析目标平台
 4. 自动调用 `scripts/fetch-kernel.mjs`
-5. 仅拉取目标平台对应的 sing-box 内核资源
+5. 拉取目标平台对应的双内核资源（sing-box + Mihomo，各自携带版本文件）
 6. 构建时生成 `src-tauri/.generated/tauri.kernel.<platform>.<arch>.conf.json`
 7. 将目标平台资源注入 Tauri bundle，避免把多平台内核一起打进安装包
 
 ### 常用命令
 
 ```bash
-# 拉取当前平台最新内核
+# 拉取当前平台最新双内核（sing-box + Mihomo）
 pnpm kernel:fetch
 
-# 拉取所有受支持平台的内核
+# 拉取所有受支持平台的双内核
 pnpm kernel:fetch:all
+
+# 仅拉取指定内核或固定版本
+node scripts/fetch-kernel.mjs --kernel sing-box --version 1.14.4
+node scripts/fetch-kernel.mjs --kernel mihomo --mihomo-version 1.19.36
 
 # 强制重新拉取（通过环境变量让 wrapper 走强制模式）
 # Windows PowerShell:
@@ -294,6 +298,10 @@ $env:SING_BOX_KERNEL_FETCH_MODE='force'; pnpm tauri build
 - 下载失败时会先擦掉当前进度行，再打印失败原因，避免报错日志跟在进度条尾巴后面
 
 需要关闭时：`node scripts/fetch-kernel.mjs --no-progress`，或设置 `SING_BOX_NO_PROGRESS=1`。
+
+## 多内核适配（sing-box / Mihomo）
+
+桌面端支持安装并选择运行 `sing-box` 或 `mihomo`，同一时刻只运行一个活跃内核。每个订阅同时保存 sing-box JSON 与 Mihomo 原生 YAML（`*.mihomo.yaml`，Clash 订阅直接落盘、不做转换）；Mihomo 启动时只在原生 YAML 副本上叠加端口/TUN/自定义规则等运行时设置并写入 `<work>/mihomo/config.yaml`，仅旧订阅或非 Clash 源回退编译；代理组、连接、日志、模式等命令由 `shared/proxy_service` 自动分派到 gRPC 或 Clash REST。完整架构、能力矩阵、切换回滚与新增内核扩展步骤见 `docs/multi-kernel-architecture.md`。
 
 ## 浏览器调试桥
 

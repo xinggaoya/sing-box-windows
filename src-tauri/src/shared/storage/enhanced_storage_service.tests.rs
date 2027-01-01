@@ -158,6 +158,7 @@ fn build_subscription(use_original_config: bool) -> Subscription {
         is_manual: false,
         manual_content: None,
         use_original_config,
+        preferred_kernel: None,
         config_path: Some("/tmp/sub.json".to_string()),
         backup_path: None,
         auto_update_interval_minutes: Some(60),

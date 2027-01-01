@@ -14,6 +14,7 @@ pub mod connection_state;
 pub mod custom_rule_crud;
 pub mod event_relay;
 pub mod grpc_bridge;
+pub mod mihomo_api;
 pub mod platform_policy;
 pub mod route_rule_reader;
 pub mod status;

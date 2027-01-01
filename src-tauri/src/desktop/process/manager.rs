@@ -1,7 +1,9 @@
 use super::{ProcessError, Result};
 use crate::constants::{messages, paths};
 use crate::desktop::utils::proxy_util::disable_system_proxy;
+use crate::shared::system::kernel_selection;
 use crate::shared::system::kernel_state::KERNEL_STATE;
+use kernel_contract::KernelKind;
 
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
@@ -478,9 +480,11 @@ impl ProcessManager {
             self.clear_managed_pid();
         }
 
-        // 获取内核路径和配置路径
-        let kernel_path = paths::get_kernel_path();
-        let kernel_work_dir = paths::get_kernel_work_dir();
+        // 获取当前活跃内核的可执行文件与独立工作目录
+        let kernel_kind = kernel_selection::cached_kind();
+        let kernel_path = paths::get_kernel_path_for(kernel_kind);
+        let kernel_work_dir = paths::get_kernel_work_dir_for(kernel_kind);
+        info!("当前活跃内核: {}", kernel_kind.as_str());
 
         // 检查系统环境，特别是在开机自启动时
         self.check_system_environment().await?;
@@ -496,6 +500,7 @@ impl ProcessManager {
             match self
                 .try_start_kernel_process(
                     app_handle,
+                    kernel_kind,
                     &kernel_path,
                     &kernel_work_dir,
                     config_path,
@@ -589,7 +594,8 @@ impl ProcessManager {
         info!("🔍 检查系统环境...");
 
         // 检查内核文件是否可执行
-        let kernel_path = paths::get_kernel_path();
+        let kernel_kind = kernel_selection::cached_kind();
+        let kernel_path = paths::get_kernel_path_for(kernel_kind);
         if !kernel_path.exists() {
             return Err(ProcessError::ConfigError(format!(
                 "内核文件不存在: {}",
@@ -598,7 +604,7 @@ impl ProcessManager {
         }
 
         // 检查工作目录
-        let kernel_work_dir = paths::get_kernel_work_dir();
+        let kernel_work_dir = paths::get_kernel_work_dir_for(kernel_kind);
         if !kernel_work_dir.exists() {
             if let Err(e) = tokio::fs::create_dir_all(&kernel_work_dir).await {
                 return Err(ProcessError::SystemError(format!(
@@ -615,19 +621,26 @@ impl ProcessManager {
     /// 统一的 TUN 启动入口：校验辅助服务与内核副本一致，然后建立租约会话。
     fn start_tun_via_service(
         &self,
+        kernel_kind: KernelKind,
         config_path: &std::path::Path,
         kernel_work_dir: &std::path::Path,
     ) -> Result<ManagedProcess> {
-        info!("🔐 TUN 模式启用，通过 TUN 辅助服务启动内核");
+        info!(
+            "🔐 TUN 模式启用，通过 TUN 辅助服务启动内核 ({})",
+            kernel_kind.as_str()
+        );
         if !crate::desktop::system::tun_service::helper_ready_for_current_kernel() {
             return Err(ProcessError::PermissionError(format!(
                 "{}: TUN 辅助服务尚未安装、未运行或版本不匹配，请重新开启 TUN 完成一次管理员授权",
                 crate::desktop::system::tun_service::NOT_READY_MARKER
             )));
         }
-        let session =
-            crate::desktop::system::tun_service::HelperSession::start(config_path, kernel_work_dir)
-                .map_err(ProcessError::StartFailed)?;
+        let session = crate::desktop::system::tun_service::HelperSession::start_for_kernel(
+            kernel_kind,
+            config_path,
+            kernel_work_dir,
+        )
+        .map_err(ProcessError::StartFailed)?;
         Ok(ManagedProcess::TunService(session))
     }
 
@@ -635,6 +648,7 @@ impl ProcessManager {
     async fn try_start_kernel_process(
         &self,
         app_handle: &AppHandle,
+        kernel_kind: KernelKind,
         kernel_path: &std::path::Path,
         kernel_work_dir: &std::path::Path,
         config_path: &std::path::Path,
@@ -649,6 +663,7 @@ impl ProcessManager {
         let config_str = config_path
             .to_str()
             .ok_or_else(|| ProcessError::StartFailed("配置文件路径包含无效字符".to_string()))?;
+        let args = kernel_process_args(kernel_kind, work_dir_str, config_str);
 
         let _ = (app_handle, kernel_str);
         // 三端统一：TUN 模式交给已安装的特权辅助服务（root/SYSTEM 运行内核）；
@@ -656,10 +671,10 @@ impl ProcessManager {
         #[cfg(target_os = "windows")]
         {
             if tun_enabled {
-                return self.start_tun_via_service(config_path, kernel_work_dir);
+                return self.start_tun_via_service(kernel_kind, config_path, kernel_work_dir);
             }
             let mut cmd = Command::new(kernel_path);
-            cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
+            cmd.args(&args);
             cmd.stdout(Stdio::null()).stderr(Stdio::piped());
             crate::desktop::platform::configure_std_command(&mut cmd);
             let mut child = cmd
@@ -672,10 +687,10 @@ impl ProcessManager {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             if tun_enabled {
-                return self.start_tun_via_service(config_path, kernel_work_dir);
+                return self.start_tun_via_service(kernel_kind, config_path, kernel_work_dir);
             }
             let mut cmd = Command::new(kernel_path);
-            cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
+            cmd.args(&args);
             cmd.stdout(Stdio::null()).stderr(Stdio::piped());
             let mut child = cmd
                 .spawn()
@@ -689,7 +704,7 @@ impl ProcessManager {
         {
             let _ = (tun_enabled, app_handle);
             let mut cmd = Command::new(kernel_path);
-            cmd.args(["run", "-D", work_dir_str, "-c", config_str]);
+            cmd.args(&args);
             cmd.stdout(Stdio::null()).stderr(Stdio::piped());
 
             let mut child = cmd
@@ -1012,8 +1027,9 @@ impl ProcessManager {
         // 走 `shared::config_validator` 公共路径，错误信息中文化与订阅写入路径保持一致。
         // 校验是阻塞命令，spawn_blocking 防止阻塞 tokio runtime 线程。
         let cp = config_path.to_path_buf();
+        let kind = kernel_selection::cached_kind();
         let outcome = tokio::task::spawn_blocking(move || {
-            crate::shared::config_validator::validate_singbox_config(&cp)
+            crate::shared::config_validator::validate_config_for_kernel(kind, &cp)
         })
         .await
         .map_err(|e| ProcessError::ConfigError(format!("配置校验任务执行失败: {}", e)))?
@@ -1080,6 +1096,29 @@ impl ProcessManager {
     }
 }
 
+/// 各内核的启动参数（纯函数，便于单测）。
+pub(crate) fn kernel_process_args(
+    kind: KernelKind,
+    work_dir: &str,
+    config_path: &str,
+) -> Vec<String> {
+    match kind {
+        KernelKind::SingBox => vec![
+            "run".to_string(),
+            "-D".to_string(),
+            work_dir.to_string(),
+            "-c".to_string(),
+            config_path.to_string(),
+        ],
+        KernelKind::Mihomo => vec![
+            "-d".to_string(),
+            work_dir.to_string(),
+            "-f".to_string(),
+            config_path.to_string(),
+        ],
+    }
+}
+
 // 使用PID强制终止进程
 fn kill_process_by_pid(pid: u32) -> std::io::Result<()> {
     crate::desktop::platform::kill_process_by_pid(pid).map_err(std::io::Error::other)
@@ -1088,6 +1127,18 @@ fn kill_process_by_pid(pid: u32) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kernel_process_args_match_each_kernel_cli() {
+        assert_eq!(
+            kernel_process_args(KernelKind::SingBox, "C:/work/sing-box", "C:/c.json"),
+            vec!["run", "-D", "C:/work/sing-box", "-c", "C:/c.json"]
+        );
+        assert_eq!(
+            kernel_process_args(KernelKind::Mihomo, "C:/work/mihomo", "C:/c.yaml"),
+            vec!["-d", "C:/work/mihomo", "-f", "C:/c.yaml"]
+        );
+    }
 
     #[tokio::test]
     async fn stderr_tail_should_keep_only_recent_lines() {

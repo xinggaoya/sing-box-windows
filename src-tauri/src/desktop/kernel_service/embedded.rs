@@ -2,13 +2,57 @@ use crate::constants::paths;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
+use crate::shared::system::kernel_installation::read_version_from_binary_for;
+use crate::shared::system::kernel_selection;
+use kernel_contract::KernelKind;
 use semver::Version;
 use std::path::Path;
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
-pub async fn ensure_embedded_kernel(app_handle: &AppHandle) -> Result<Option<String>, String> {
-    let kernel_path = paths::get_kernel_path();
+fn embedded_version_file_name(kind: KernelKind) -> &'static str {
+    match kind {
+        KernelKind::SingBox => "version.txt",
+        KernelKind::Mihomo => "mihomo-version.txt",
+    }
+}
+
+fn current_platform() -> Option<&'static str> {
+    if cfg!(target_os = "windows") {
+        Some("windows")
+    } else if cfg!(target_os = "linux") {
+        Some("linux")
+    } else if cfg!(target_os = "macos") {
+        Some("macos")
+    } else {
+        None
+    }
+}
+
+/// 确保所有受支持的内核都已安装内嵌版本。
+///
+/// 两个内核独立判定与覆盖，单个内核失败不影响另一个内核安装。
+pub async fn ensure_embedded_kernels(app_handle: &AppHandle) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for kind in KernelKind::ALL {
+        if let Err(error) = ensure_embedded_kernel_for(app_handle, kind).await {
+            warn!("安装内嵌 {} 内核失败: {}", kind.display_name(), error);
+            errors.push(format!("{}: {}", kind.display_name(), error));
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
+}
+
+/// 检查应用资源目录中的内嵌内核并按需安装/升级到指定内核的工作目录。
+pub async fn ensure_embedded_kernel_for(
+    app_handle: &AppHandle,
+    kind: KernelKind,
+) -> Result<Option<String>, String> {
+    let kernel_path = paths::get_kernel_path_for(kind);
 
     let resource_dir = match app_handle.path().resource_dir() {
         Ok(dir) => dir,
@@ -18,27 +62,13 @@ pub async fn ensure_embedded_kernel(app_handle: &AppHandle) -> Result<Option<Str
         }
     };
 
-    let platform = if cfg!(target_os = "windows") {
-        "windows"
-    } else if cfg!(target_os = "linux") {
-        "linux"
-    } else if cfg!(target_os = "macos") {
-        "macos"
-    } else {
-        "unknown"
-    };
-
-    if platform == "unknown" {
+    let Some(platform) = current_platform() else {
         warn!("当前平台不支持内嵌内核安装");
         return Ok(None);
-    }
+    };
 
     let arch = super::versioning::get_system_arch();
-    let executable_name = if cfg!(target_os = "windows") {
-        "sing-box.exe"
-    } else {
-        "sing-box"
-    };
+    let executable_name = kind.executable_name(cfg!(target_os = "windows"));
 
     let mut embedded_dir = None;
     let mut embedded_kernel_path = None;
@@ -60,49 +90,64 @@ pub async fn ensure_embedded_kernel(app_handle: &AppHandle) -> Result<Option<Str
     let (embedded_dir, embedded_kernel_path) = match (embedded_dir, embedded_kernel_path) {
         (Some(dir), Some(path)) => (dir, path),
         _ => {
-            info!("未找到内嵌内核资源文件，跳过安装");
+            info!("未找到内嵌 {} 内核资源文件，跳过安装", kind.display_name());
             return Ok(None);
         }
     };
-    let embedded_version = read_embedded_version(&embedded_dir).await;
+    let embedded_version = read_embedded_version(&embedded_dir, kind).await;
 
     if kernel_path.exists() {
         let Some(target_version) = embedded_version.as_deref() else {
-            info!("当前已存在本地内核，且内嵌资源缺少版本信息，跳过覆盖更新");
+            info!(
+                "当前已存在本地 {} 内核，且内嵌资源缺少版本信息，跳过覆盖更新",
+                kind.display_name()
+            );
             return Ok(None);
         };
 
-        let installed_version = resolve_installed_version(app_handle, &kernel_path).await;
+        let installed_version = resolve_installed_version(app_handle, kind, &kernel_path).await;
         let Some(current_version) = installed_version else {
-            warn!("当前已存在本地内核，但无法识别版本，跳过覆盖更新");
+            warn!(
+                "当前已存在本地 {} 内核，但无法识别版本，跳过覆盖更新",
+                kind.display_name()
+            );
             return Ok(None);
         };
 
         match is_embedded_newer(&current_version, target_version) {
             Some(true) => {
                 info!(
-                    "检测到内嵌内核版本更新，将覆盖安装: {} -> {}",
-                    current_version, target_version
+                    "检测到内嵌 {} 内核版本更新，将覆盖安装: {} -> {}",
+                    kind.display_name(),
+                    current_version,
+                    target_version
                 );
             }
             Some(false) => {
                 info!(
-                    "本地内核版本不低于内嵌版本，跳过覆盖: 本地={}, 内嵌={}",
-                    current_version, target_version
+                    "本地 {} 内核版本不低于内嵌版本，跳过覆盖: 本地={}, 内嵌={}",
+                    kind.display_name(),
+                    current_version,
+                    target_version
                 );
-                let _ = save_installed_version(app_handle, current_version).await;
+                let _ = save_installed_version(app_handle, kind, current_version).await;
                 return Ok(None);
             }
             None => {
                 warn!(
-                    "无法比较版本，保守跳过覆盖更新: 本地={}, 内嵌={}",
-                    current_version, target_version
+                    "无法比较 {} 内核版本，保守跳过覆盖更新: 本地={}, 内嵌={}",
+                    kind.display_name(),
+                    current_version,
+                    target_version
                 );
                 return Ok(None);
             }
         }
     } else {
-        info!("未检测到本地内核，准备安装内嵌内核");
+        info!(
+            "未检测到本地 {} 内核，准备安装内嵌内核",
+            kind.display_name()
+        );
     }
 
     if let Some(parent) = kernel_path.parent() {
@@ -123,10 +168,10 @@ pub async fn ensure_embedded_kernel(app_handle: &AppHandle) -> Result<Option<Str
     }
 
     if let Some(version) = embedded_version.clone() {
-        let _ = save_installed_version(app_handle, version).await;
+        let _ = save_installed_version(app_handle, kind, version).await;
     }
 
-    info!("内嵌内核已安装: {:?}", kernel_path);
+    info!("内嵌 {} 内核已安装: {:?}", kind.display_name(), kernel_path);
     Ok(embedded_version)
 }
 
@@ -145,8 +190,8 @@ fn set_executable_permission(_file_path: &std::path::Path) -> Result<(), std::io
     Ok(())
 }
 
-async fn read_embedded_version(embedded_dir: &Path) -> Option<String> {
-    let version_path = embedded_dir.join("version.txt");
+async fn read_embedded_version(embedded_dir: &Path, kind: KernelKind) -> Option<String> {
+    let version_path = embedded_dir.join(embedded_version_file_name(kind));
     match tokio::fs::read_to_string(&version_path).await {
         Ok(content) => {
             let trimmed = content.trim();
@@ -160,16 +205,27 @@ async fn read_embedded_version(embedded_dir: &Path) -> Option<String> {
     }
 }
 
-async fn resolve_installed_version(app_handle: &AppHandle, kernel_path: &Path) -> Option<String> {
-    if let Some(version) = read_kernel_version_from_binary(kernel_path).await {
-        return Some(version);
+async fn resolve_installed_version(
+    app_handle: &AppHandle,
+    kind: KernelKind,
+    kernel_path: &Path,
+) -> Option<String> {
+    if let Ok(version) = read_version_from_binary_for(kind, kernel_path).await {
+        let normalized = normalize_version_string(&version);
+        if !normalized.is_empty() {
+            return Some(normalized);
+        }
     }
 
-    if let Ok(config) = db_get_app_config(app_handle.clone()).await {
-        if let Some(version) = config.installed_kernel_version {
-            let normalized = normalize_version_string(&version);
-            if !normalized.is_empty() {
-                return Some(normalized);
+    if kernel_selection::cached_kind() == kind {
+        if let Ok(config) = db_get_app_config(app_handle.clone()).await {
+            if KernelKind::parse(&config.active_kernel) == kind {
+                if let Some(version) = config.installed_kernel_version {
+                    let normalized = normalize_version_string(&version);
+                    if !normalized.is_empty() {
+                        return Some(normalized);
+                    }
+                }
             }
         }
     }
@@ -177,16 +233,27 @@ async fn resolve_installed_version(app_handle: &AppHandle, kernel_path: &Path) -
     None
 }
 
-async fn save_installed_version(app_handle: &AppHandle, version: String) -> Result<(), String> {
+async fn save_installed_version(
+    app_handle: &AppHandle,
+    kind: KernelKind,
+    version: String,
+) -> Result<(), String> {
     let normalized = normalize_version_string(&version);
     if normalized.is_empty() {
+        return Ok(());
+    }
+    // installed_kernel_version 仅描述当前活跃内核；安装非活跃内嵌内核不能覆盖缓存版本。
+    if kernel_selection::cached_kind() != kind {
         return Ok(());
     }
 
     match db_get_app_config(app_handle.clone()).await {
         Ok(mut config) => {
-            if config.installed_kernel_version.as_deref() != Some(normalized.as_str()) {
+            if config.installed_kernel_version.as_deref() != Some(normalized.as_str())
+                || config.active_kernel != kind.as_str()
+            {
                 config.installed_kernel_version = Some(normalized);
+                config.active_kernel = kind.as_str().to_string();
                 db_save_app_config_internal(config, app_handle).await?;
             }
             Ok(())
@@ -196,36 +263,6 @@ async fn save_installed_version(app_handle: &AppHandle, version: String) -> Resu
             Ok(())
         }
     }
-}
-
-async fn read_kernel_version_from_binary(kernel_path: &Path) -> Option<String> {
-    let mut cmd = tokio::process::Command::new(kernel_path);
-    cmd.arg("version");
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(crate::constants::core::process::CREATE_NO_WINDOW);
-
-    let output = cmd.output().await.ok()?;
-    if !output.status.success() {
-        return None;
-    }
-
-    extract_version_from_output(&String::from_utf8_lossy(&output.stdout))
-}
-
-fn extract_version_from_output(output: &str) -> Option<String> {
-    for token in output.split_whitespace() {
-        let cleaned =
-            token.trim_matches(|c: char| c == ':' || c == ',' || c == ';' || c == ')' || c == '(');
-        let normalized = normalize_version_string(cleaned);
-        if normalized.is_empty() {
-            continue;
-        }
-        if normalized.chars().any(|c| c.is_ascii_digit()) {
-            return Some(normalized);
-        }
-    }
-    None
 }
 
 fn normalize_version_string(raw: &str) -> String {
@@ -246,3 +283,7 @@ fn is_embedded_newer(current: &str, embedded: &str) -> Option<bool> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "embedded.tests.rs"]
+mod tests;

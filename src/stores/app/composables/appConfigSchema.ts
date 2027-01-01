@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import type { AppConfig } from '@/types/generated/AppConfig'
+import type { KernelKind } from '@/types/generated/KernelKind'
 
 /**
  * 应用配置的字段声明表（单一事实来源）
@@ -127,6 +128,11 @@ const writeListOrNull = (value: string[] | null): string[] | null =>
  * 顺序即 UI 分组顺序；新增字段只需在此追加一行。
  */
 export const APP_CONFIG_FIELDS = {
+  // --- 多内核 ---
+  activeKernel: defineNarrowField('active_kernel', 'sing-box' as KernelKind, {
+    read: keepCurrentIfBlank,
+  }),
+
   // --- 托盘 / 启动 ---
   trayInstanceId: defineField('tray_instance_id', null as string | null, {
     read: readOptionalString,

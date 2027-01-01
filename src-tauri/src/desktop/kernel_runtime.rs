@@ -12,7 +12,8 @@ use crate::desktop::platform;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::kernel_health::{probe_kernel, KernelHealth, TcpPortProbe};
 use crate::shared::system::kernel_installation::{probe_installation_light, KernelInstallation};
-use crate::shared::system::kernel_runtime::{BoxFuture, KernelRuntime};
+use crate::shared::system::kernel_runtime::{BoxFuture, KernelRuntime, KernelSelectionOutcome};
+use kernel_contract::KernelKind;
 use tauri::AppHandle;
 
 /// 桌面端内核运行时。
@@ -67,6 +68,17 @@ impl KernelRuntime for DesktopKernelRuntime {
         let reason = reason.to_string();
         Box::pin(async move {
             auto_manage_with_saved_config(&app, force_restart, &reason).await;
+        })
+    }
+
+    fn select_kernel(
+        &self,
+        app: &AppHandle,
+        target: KernelKind,
+    ) -> BoxFuture<'_, Result<KernelSelectionOutcome, String>> {
+        let app = app.clone();
+        Box::pin(async move {
+            crate::desktop::kernel_service::switch::select_kernel_for_runtime(&app, target).await
         })
     }
 }

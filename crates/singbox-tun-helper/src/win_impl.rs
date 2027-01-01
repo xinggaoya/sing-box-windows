@@ -73,10 +73,35 @@ fn log_line(message: &str) {
     }
 }
 
+fn normalize_kernel_kind(raw: Option<&str>) -> &'static str {
+    match raw
+        .unwrap_or("sing-box")
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "mihomo" | "clash-meta" | "clash" => "mihomo",
+        _ => "sing-box",
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HelperOptions {
     pub owner_sid: String,
     pub kernel: PathBuf,
+}
+
+impl HelperOptions {
+    fn kernel_path_for(&self, kind: &str) -> PathBuf {
+        if kind == "mihomo" {
+            self.kernel
+                .parent()
+                .map(|dir| dir.join("mihomo.exe"))
+                .unwrap_or_else(|| PathBuf::from("mihomo.exe"))
+        } else {
+            self.kernel.clone()
+        }
+    }
 }
 
 fn parse_options(args: &[String]) -> Result<HelperOptions, String> {
@@ -439,6 +464,8 @@ struct Request {
     config_path: Option<String>,
     #[serde(default)]
     work_dir: Option<String>,
+    #[serde(default)]
+    kernel: Option<String>,
 }
 
 struct ActiveSession {
@@ -450,7 +477,6 @@ struct ActiveSession {
 
 struct SharedState {
     options: HelperOptions,
-    kernel_sha256: String,
     active: Mutex<Option<ActiveSession>>,
     next_token: AtomicU64,
     pid_file: PathBuf,
@@ -458,10 +484,21 @@ struct SharedState {
 
 impl SharedState {
     fn new(options: HelperOptions) -> Result<Arc<Self>, String> {
-        if !options.kernel.is_file() {
-            return Err(format!("内核副本不存在: {}", options.kernel.display()));
+        let singbox = options.kernel.clone();
+        let mihomo = options.kernel_path_for("mihomo");
+        if !singbox.is_file() && !mihomo.is_file() {
+            return Err(format!(
+                "内核副本不存在: {} / {}",
+                singbox.display(),
+                mihomo.display()
+            ));
         }
-        let kernel_sha256 = sha256_file(&options.kernel)?;
+        match sha256_file(&singbox) {
+            Ok(_) => {}
+            Err(_) => {
+                sha256_file(&mihomo)?;
+            }
+        }
         let pid_file = options
             .kernel
             .parent()
@@ -469,11 +506,18 @@ impl SharedState {
             .unwrap_or_else(|| PathBuf::from("tun-helper.kernel.pid"));
         Ok(Arc::new(Self {
             options,
-            kernel_sha256,
             active: Mutex::new(None),
             next_token: AtomicU64::new(1),
             pid_file,
         }))
+    }
+
+    fn kernel_sha256_for(&self, kind: &str) -> Result<String, String> {
+        let path = self.options.kernel_path_for(kind);
+        if !path.is_file() {
+            return Err(format!("{} 内核副本不存在: {}", kind, path.display()));
+        }
+        sha256_file(&path)
     }
 
     fn cleanup_session_files(&self, session: &ActiveSession) {
@@ -528,14 +572,17 @@ impl SharedState {
     }
 
     fn kill_stale_kernels(&self) -> usize {
-        let output = Command::new("taskkill")
-            .args(["/F", "/IM", "sing-box.exe"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-        match output {
-            Ok(output) if output.status.success() => 1,
-            _ => 0,
+        let mut killed = 0usize;
+        for name in ["sing-box.exe", "mihomo.exe"] {
+            let output = Command::new("taskkill")
+                .args(["/F", "/IM", name])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+            if matches!(output, Ok(output) if output.status.success()) {
+                killed += 1;
+            }
         }
+        killed
     }
 
     fn validate_paths(&self, request: &Request) -> Result<(PathBuf, PathBuf), String> {
@@ -568,7 +615,28 @@ impl SharedState {
         config: &Path,
         work_dir: &Path,
         token: u64,
+        kind: &str,
     ) -> Result<PathBuf, String> {
+        let parent = self
+            .options
+            .kernel
+            .parent()
+            .ok_or_else(|| "内核路径没有父目录".to_string())?;
+        if kind == "mihomo" {
+            let original = fs::read(config)
+                .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
+            let copy_path = parent.join(format!("tun-config-{}.yaml", token));
+            let _ = fs::remove_file(&copy_path);
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&copy_path)
+                .map_err(|e| format!("无法创建临时配置 {}: {}", copy_path.display(), e))?;
+            file.write_all(&original)
+                .and_then(|_| file.sync_all())
+                .map_err(|e| format!("写入临时配置失败: {}", e))?;
+            return Ok(copy_path);
+        }
         let original = fs::read_to_string(config)
             .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
         let mut value: serde_json::Value =
@@ -599,11 +667,6 @@ impl SharedState {
                 serde_json::json!(work_dir.join("cache.db").to_string_lossy()),
             );
         }
-        let parent = self
-            .options
-            .kernel
-            .parent()
-            .ok_or_else(|| "内核路径没有父目录".to_string())?;
         let copy_path = parent.join(format!("tun-config-{}.json", token));
         let _ = fs::remove_file(&copy_path);
         let mut file = OpenOptions::new()
@@ -620,19 +683,28 @@ impl SharedState {
 
     fn start_session(&self, request: &Request) -> Result<(u64, u32), String> {
         let (config, work_dir) = self.validate_paths(request)?;
+        let kind = normalize_kernel_kind(request.kernel.as_deref());
+        let kernel_path = self.options.kernel_path_for(kind);
+        if !kernel_path.is_file() {
+            return Err(format!(
+                "{} 内核副本不存在: {}",
+                kind,
+                kernel_path.display()
+            ));
+        }
         if self.status().0 {
             return Err("已有 TUN 内核会话在运行".to_string());
         }
         let stale = self.kill_stale_kernels();
         if stale > 0 {
-            eprintln!("[helper] cleaned stale sing-box process(es)");
+            eprintln!("[helper] cleaned stale kernel process(es)");
         }
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         if self.refresh_locked(&mut guard) {
             return Err("已有 TUN 内核会话在运行".to_string());
         }
         let token = self.next_token.fetch_add(1, Ordering::SeqCst);
-        let config_copy = self.sanitized_config(&config, &work_dir, token)?;
+        let config_copy = self.sanitized_config(&config, &work_dir, token, kind)?;
         let stderr_path = work_dir.join(STDERR_FILE);
         let stderr = match OpenOptions::new()
             .create(true)
@@ -650,13 +722,18 @@ impl SharedState {
                 ));
             }
         };
-        let mut command = Command::new(&self.options.kernel);
+        let mut command = Command::new(&kernel_path);
+        if kind == "mihomo" {
+            command.arg("-d").arg(&work_dir).arg("-f").arg(&config_copy);
+        } else {
+            command
+                .arg("run")
+                .arg("-D")
+                .arg(&work_dir)
+                .arg("-c")
+                .arg(&config_copy);
+        }
         command
-            .arg("run")
-            .arg("-D")
-            .arg(&work_dir)
-            .arg("-c")
-            .arg(&config_copy)
             .current_dir(&work_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
@@ -746,11 +823,19 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
         };
         match request.action.as_str() {
             "ping" => {
-                let mut response = Response::ok();
-                response.protocol = Some(PROTOCOL_VERSION);
-                response.version = Some(VERSION.to_string());
-                response.kernel_sha256 = Some(shared.kernel_sha256.clone());
-                let _ = write_response(reader.get_mut(), &response);
+                let kind = normalize_kernel_kind(request.kernel.as_deref());
+                match shared.kernel_sha256_for(kind) {
+                    Ok(hash) => {
+                        let mut response = Response::ok();
+                        response.protocol = Some(PROTOCOL_VERSION);
+                        response.version = Some(VERSION.to_string());
+                        response.kernel_sha256 = Some(hash);
+                        let _ = write_response(reader.get_mut(), &response);
+                    }
+                    Err(err) => {
+                        let _ = write_response(reader.get_mut(), &Response::error(err));
+                    }
+                }
             }
             "status" => {
                 let (running, pid) = shared.status();

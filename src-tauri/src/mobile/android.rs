@@ -18,8 +18,9 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::shared::system::kernel_health::KernelHealth;
 use crate::shared::system::kernel_installation::{InstallState, KernelInstallation};
-use crate::shared::system::kernel_runtime::{BoxFuture, KernelRuntime};
+use crate::shared::system::kernel_runtime::{BoxFuture, KernelRuntime, KernelSelectionOutcome};
 use crate::singbox_api::transport::grpc_native::{Endpoint, GrpcNativeTransport};
+use kernel_contract::KernelKind;
 
 /// 安卓插件名（Rust 与 Kotlin 两侧共用）。
 pub const PLUGIN_NAME: &str = "vpn";
@@ -321,6 +322,28 @@ impl KernelRuntime for MobileKernelRuntime {
                 tracing::warn!("内核自动管理({})失败: {}", reason, e);
             }
             let _ = force_restart;
+        })
+    }
+
+    fn select_kernel(
+        &self,
+        _app: &AppHandle,
+        target: KernelKind,
+    ) -> BoxFuture<'_, Result<KernelSelectionOutcome, String>> {
+        Box::pin(async move {
+            // 移动端只有进程内 sing-box，Mihomo 偏好保持当前内核并用兼容配置运行。
+            let active_kernel = if target == KernelKind::SingBox {
+                KernelKind::SingBox
+            } else {
+                crate::shared::system::kernel_selection::cached_kind()
+            };
+            if target == KernelKind::SingBox {
+                crate::shared::system::kernel_selection::set_cached_kind(KernelKind::SingBox);
+            }
+            Ok(KernelSelectionOutcome {
+                active_kernel,
+                switched: false,
+            })
         })
     }
 }

@@ -15,7 +15,7 @@ src-tauri/
 
 ├── Cargo.toml      # 依赖、激进 release profile、平台差异依赖
 ├── tauri.conf.json # 应用窗口/打包配置（基线 decorations:false；macOS 由 tauri.macos.conf.json 切原生 Overlay，Linux 由 tauri.linux.conf.json 打开透明窗口，bundle 全平台目标）
-├── resources/kernel/ # pnpm kernel:fetch 下载的内核二进制（不入库）
+├── resources/kernel/ # pnpm kernel:fetch 下载的双内核二进制与版本文件（sing-box/mihomo，不入库）
 └── icons/          # 多平台图标资源（**生成物**，源自 scripts/brand_spec.py，见 docs/brand-assets.md）
                     #   含 tray.png / tray-template.png：托盘专用位图，不走 default_window_icon()
 ```
@@ -24,7 +24,9 @@ src-tauri/
 
 | Task           | Location          | Notes                               |
 | -------------- | ----------------- | ----------------------------------- |
-| 命令注册总入口 | `src/lib.rs`      | `invoke_handler`（88 个命令）暴露边界 |
+| 命令注册总入口 | `src/lib.rs`      | `invoke_handler` 暴露边界（含多内核命令 `get_kernel_catalog` / `set_active_kernel`） |
+| 多内核路径 / 切换 | `src/shared/system/kernel_selection.rs` + `src/desktop/kernel_service/switch.rs` | 活跃内核缓存；独立工作目录；停旧启新与失败回滚 |
+| Mihomo 配置 / API | `src/shared/system/mihomo_runtime_config.rs` + `src/shared/proxy_service/mihomo_api.rs` | 原生 YAML 保存（`*.mihomo.yaml`）与运行时叠加；Clash REST 映射为既有前端模型 |
 | 进程主入口     | `src/main.rs`     | 仅启动入口，逻辑薄                  |
 | 后端分层实现   | `src/shared/` + `src/desktop/` | shared = 两端共用；desktop = 桌面专属 |
 | gRPC API 客户端 | `crates/singbox-api/` | 替代 experimental.clash_api；桌面端经 `src/lib.rs` 的 `pub use singbox_api;` 保持旧路径兼容 |
@@ -64,10 +66,12 @@ cargo test --manifest-path src-tauri/Cargo.toml --workspace
 
 - `tauri_plugin_websocket` 仅在 `lib.rs` 注册一次，无重复注册；但运行态数据已改走 gRPC 订阅 → Tauri event，该插件属遗留。
 - `Cargo.toml` 配置了激进的 release profile（LTO/codegen-units=1/strip/panic=abort），排障时注意 release 与 dev 行为差异（panic 直接 abort，不可恢复）。
-- **API 协议**：内核交互使用 sing-box 1.14+ 官方 `type: "api"`（gRPC-Web over HTTP/1.1），由 `crates/singbox-api/` 客户端实现；metacubexd 兼容层（`experimental.clash_api`）已彻底移除。
+- **双内核（sing-box / Mihomo）**：`AppConfig.active_kernel` 选择运行内核；两者目录与配置独立（`<work>/sing-box/config.json` / `<work>/mihomo/config.yaml`），同一时刻仅运行一个。共享命令（`grpc_bridge` / `status` / `mode` / `route_rule_reader` / `event_relay`）按活跃内核分派到 gRPC 或 Clash REST；Mihomo 使用原生 Clash YAML（与主配置同目录的 `*.mihomo.yaml`，Clash 订阅直接落盘），启动时由 `mihomo_runtime_config` 只叠加端口/TUN/缺省 DNS/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`；仅旧订阅或非 Clash 源回退到 `mihomo-core::compile_config` 生成一次。订阅刷新会同时写 JSON 与原生 YAML，删除/回滚同步处理原生副本。`Subscription.preferred_kernel` 记录订阅源首选内核（Clash YAML → mihomo、sing-box JSON → sing-box），`set_active_config_path(auto_select_kernel: true)` 在应用配置前调用 `KernelRuntime::select_kernel`（桌面端停旧内核、落库新选择后再启动；移动端保持 sing-box），切换失败回退当前内核兼容配置；`download_subscription`/`add_manual_subscription` 在应用前同步更新首选内核元数据。TUN helper 协议为 v2，请求带 `kernel` 字段并复制全部已安装内核副本；移动端仅支持 sing-box。详见 `docs/multi-kernel-architecture.md`。
+- **API 协议**：sing-box 内核交互使用 1.14+ 官方 `type: "api"`（gRPC-Web over HTTP/1.1），由 `crates/singbox-api/` 客户端实现；Mihomo 使用 `external-controller` Clash REST/WS API。sing-box 的 `experimental.clash_api` 兼容层已彻底移除。
 - **gRPC 协议覆盖（2027-01 核对）**：稳定版 1.14.13 仍为 API 4（proto 与 1.14.4 逐字节相同），当前客户端已覆盖 34/42 个稳定版方法（另含 1 个 API 7 的 `TailscaleReauthenticate`，共 35 个：日志管理 `ClearLogs`/`GetDefaultLogLevel`、`StartSTUNTest`、ClashMode/通知订阅、Tailscale 控制、OpenConnect/OpenVPN 认证等）；连接事件由 `src/shared/proxy_service/connection_state.rs` 的有状态聚合器处理 `reset/NEW/UPDATE/CLOSED`，并映射 `chainList`/`processInfo`/端口/入站字段。1.15 beta 为 API 7，`TailscaleReauthenticate` 需用 `singbox_api::api_version_at_least` 门控；`kernel_get_status_enhanced_v2` 已返回 `api_version`/`api_supported`。未覆盖接口与原因见 `crates/singbox-api/AGENTS.md`。
 - **「已安装」与「运行中」是两件事**：状态接口 `kernel_get_status_enhanced_v2` 里的 `version` 取自**运行中**内核的 gRPC `GetVersion`，内核一停就是 `null`；文件层事实走 `installed` / `installed_version` / `install_state`（由 `installation.rs` 给出）。前端**不得**用 `version` 判断「内核是否已安装」——那会把「内核没在跑」误报成「未安装」。
-- **内核版本与 gRPC 基线**：稳定版最新为 **1.14.13**（API 4，proto 与 1.14.4 逐字节相同；CI/安卓发布仍固定 1.14.4，应用内下载默认取最新稳定版），1.15 beta 已到 API 7。`src-tauri/resources/kernel/<平台>/<架构>/` 为 gitignore 的构建期产物（覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标）；内核版本号兜底值在 `src/desktop/kernel_service/download.rs`（现为 1.14.4）。升级内核时先 diff 上游 `daemon/*.proto` 与 `service/api/web_bridge.go`，再跑黄金配置 `sing-box check`。
+- **内核版本与 gRPC 基线**：稳定版最新为 **1.14.13**（API 4，proto 与 1.14.4 逐字节相同；CI/安卓发布仍固定 1.14.4，应用内下载默认取最新稳定版），1.15 beta 已到 API 7。`src-tauri/resources/kernel/<平台>/<架构>/` 为 gitignore 的构建期产物（覆盖 windows/amd64+arm64、linux/amd64、macos/arm64+amd64 共 5 个目标），每个目标同时包含 sing-box（`sing-box(.exe)` + `version.txt`）与 Mihomo（`mihomo(.exe)` + `mihomo-version.txt`）；内核版本号兜底值在 `src/desktop/kernel_service/download.rs`（sing-box 现为 1.14.4，Mihomo 为 1.19.36）。升级 sing-box 时先 diff 上游 `daemon/*.proto` 与 `service/api/web_bridge.go`，再跑黄金配置 `sing-box check`；升级 Mihomo 时先用真实二进制跑 `mihomo -t -f <编译配置>`。
+- **双内核内嵌安装**：`desktop/kernel_service/embedded.rs` 按 `KernelKind` 分别处理两个内嵌内核：Windows 版本文件为 `version.txt` / `mihomo-version.txt`，安装目录为 `<work>/sing-box` 与 `<work>/mihomo`；启动自动管理与 `check_kernel_version(kernel?)` 均覆盖两个内核。Mihomo 发布包的 Windows zip 内可执行文件名为 `mihomo-windows-<arch>.exe`，下载/导入/资源映射统一经 `archive::find_executable_for_kernel` 识别。
 - **规则与代理提供者管理**未实现：官方 gRPC API 未暴露对应管理接口。规则页的运行时路由规则改为读**活动配置文件**的 `route.rules`（`src/shared/proxy_service/route_rule_reader.rs::get_route_rules`）——上游 `daemon.StartedService` **没有** `GetRules`；代理提供者管理等待上游 API 扩展。
 - ⚠️ **macOS TUN 走独立 LaunchDaemon helper，不要恢复 sudo 密码 / 整个 GUI 管理员重启方案**：`desktop/system/tun_service.rs` 负责一次性 `osascript` 安装、ping/安装校验与 `HelperSession` 会话租约；`ProcessManager` 在 macOS + TUN 时通过它启动内核，连接断开即停止内核；helper 启动前把配置的 `log.output` / `cache_file.path` 清洗到用户工作目录并传 `SUDO_UID`/`SUDO_GID`，避免 root 文件残留。helper 源码在 `crates/singbox-tun-helper/`，构建由 `scripts/tauri-wrapper.mjs` 预构建并复制为 `src-tauri/binaries/singbox-tun-helper-<triple>`（`pnpm tauri prepare-helper` 可单独生成 host sidecar；`externalBin` 仅放在桌面平台配置里，基础配置不含它，否则安卓构建也会被 build.rs 要求 android sidecar）。
 - ⚠️ **Windows 的 `elevation::can_run_tun_kernel()` 不能再按「GUI 是否管理员」判断**：TUN 已交给 SYSTEM 权限的辅助服务运行，`windows::elevated_launch_available()` 必须返回 `true`（提权通道恒可用）；若返回 `false`，`platform_policy` 会把运行态 `runtime_tun_enabled` 静默降级为 `false`，出现「TUN 开关开着但配置没有 tun inbound、内核以本地非 TUN 模式启动」。服务是否已安装/内核哈希一致由 `ProcessManager::start_tun_via_service` 校验并返回 `TUN_SERVICE_NOT_READY` 触发前端自动安装。

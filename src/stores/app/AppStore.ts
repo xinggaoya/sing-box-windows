@@ -3,6 +3,7 @@ import { ref, computed } from 'vue'
 import { enable, disable, isEnabled } from '@tauri-apps/plugin-autostart'
 import type { MessageApi } from 'naive-ui/es/message'
 import { kernelService } from '@/services/kernel-service'
+import type { KernelKind } from '@/types/generated/KernelKind'
 import { useAppMessaging } from './composables/messaging'
 import { createAppPersistence } from './composables/persistence'
 import {
@@ -50,6 +51,7 @@ export const useAppStore = defineStore(
     const fields = createAppConfigFields()
 
     const {
+      activeKernel,
       trayInstanceId,
       systemProxyEnabled,
       tunEnabled,
@@ -371,6 +373,19 @@ export const useAppStore = defineStore(
       // 保存会在 watch 中自动处理
     }
 
+    // 切换内核后同步前端字段，避免自动保存把旧内核/旧版本写回后端
+    const setActiveKernel = async (kernel: KernelKind, version?: string | null) => {
+      activeKernel.value = kernel
+      if (version !== undefined) {
+        installedKernelVersion.value = version
+      }
+      await waitForSaveCompletion()
+    }
+
+    const setInstalledKernelVersion = (version: string | null) => {
+      installedKernelVersion.value = version
+    }
+
     // 设置激活的配置文件路径
     const setActiveConfigPath = async (path: string | null) => {
       activeConfigPath.value = path
@@ -378,10 +393,28 @@ export const useAppStore = defineStore(
       await waitForSaveCompletion()
     }
 
+    // 订阅激活时一次性同步配置路径与后端自动选择的内核，避免分步保存互相覆盖
+    const applySubscriptionSelection = async (
+      path: string | null,
+      kernel: KernelKind,
+      version?: string | null,
+    ) => {
+      activeConfigPath.value = path
+      activeKernel.value = kernel
+      if (version !== undefined) {
+        installedKernelVersion.value = version
+      }
+      await waitForSaveCompletion()
+    }
+
     return {
       isRunning,
       isConnecting,
       isDataRestored,
+      activeKernel,
+      setActiveKernel,
+      applySubscriptionSelection,
+      setInstalledKernelVersion,
       trayInstanceId,
       systemProxyEnabled,
       tunEnabled,

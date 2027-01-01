@@ -2,12 +2,13 @@ import { computed, ref, watch, type Ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useMessage } from 'naive-ui'
 import type { FormInst, FormRules } from 'naive-ui'
-import { useAppStore, useSubStore } from '@/stores'
+import { useSubStore } from '@/stores'
 import {
   subscriptionService,
   type SubscriptionPersistResult,
 } from '@/services/subscription-service'
-import { generateConfigFileName, isJsonContent } from '@/views/sub/subscription-utils'
+import { generateConfigFileName, isJsonContent, kernelLabel } from '@/views/sub/subscription-utils'
+import { useSubscriptionKernelSync } from '@/composables/useSubscriptionKernel'
 import { DEFAULT_AUTO_UPDATE_MINUTES, type FrontendSubscription } from '@/stores/subscription/types'
 
 export type Subscription = FrontendSubscription
@@ -45,7 +46,7 @@ export function useSubscriptionForm(formRef: Ref<FormInst | null>) {
   const { t } = useI18n()
   const message = useMessage()
   const subStore = useSubStore()
-  const appStore = useAppStore()
+  const { syncKernelAfterApply } = useSubscriptionKernelSync()
 
   const showAddModal = ref(false)
   /** 正在编辑的条目下标；`null` 表示新增 */
@@ -137,6 +138,9 @@ export function useSubscriptionForm(formRef: Ref<FormInst | null>) {
     result: SubscriptionPersistResult | null,
     isManual: boolean,
   ) => {
+    if (result) {
+      target.preferredKernel = result.preferredKernel
+    }
     if (isManual || !result) {
       target.subscriptionUpload = undefined
       target.subscriptionDownload = undefined
@@ -209,12 +213,32 @@ export function useSubscriptionForm(formRef: Ref<FormInst | null>) {
           await subStore.saveToBackend()
           await subStore.setActiveIndex(subStore.list.length - 1)
 
+          const applyResult = savedPath
+            ? await subscriptionService.setActiveConfig(savedPath, {
+                useOriginalConfig,
+                autoSelectKernel: true,
+              })
+            : null
           if (savedPath) {
-            await subscriptionService.setActiveConfig(savedPath, { useOriginalConfig })
-            await appStore.setActiveConfigPath(savedPath)
+            await syncKernelAfterApply(applyResult, savedPath)
           }
 
-          message.success(t('sub.addAndUseSuccess'))
+          if (applyResult?.kernelFallback && applyResult.preferredKernel) {
+            message.warning(
+              t('sub.kernelFallback', {
+                preferred: kernelLabel(applyResult.preferredKernel),
+                active: kernelLabel(applyResult.activeKernel),
+              }),
+            )
+          } else if (applyResult?.kernelSwitched) {
+            message.success(
+              t('sub.addAndUseSuccessWithKernel', {
+                kernel: kernelLabel(applyResult.activeKernel),
+              }),
+            )
+          } else {
+            message.success(t('sub.addAndUseSuccess'))
+          }
         } else {
           if (isManual && resolvedManualContent && useOriginalConfig) {
             if (!isJsonContent(resolvedManualContent)) {

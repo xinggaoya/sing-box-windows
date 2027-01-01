@@ -4,4 +4,9 @@ export type Subscription = { name: string, url: string, is_loading: boolean,
 /**
  * 时间戳 / 流量数值在 JSON 里是普通数字；ts-rs 默认把 u64 映射成 `bigint`，需显式覆写。
  */
-last_update: number | null, is_manual: boolean, manual_content: string | null, use_original_config: boolean, config_path: string | null, backup_path: string | null, auto_update_interval_minutes: number | null, subscription_upload: number | null, subscription_download: number | null, subscription_total: number | null, subscription_expire: number | null, auto_update_fail_count: number | null, last_auto_update_attempt: number | null, last_auto_update_error: string | null, last_auto_update_error_type: string | null, last_auto_update_backoff_until: number | null, };
+last_update: number | null, is_manual: boolean, manual_content: string | null, use_original_config: boolean, 
+/**
+ * 订阅源原生格式对应的首选内核（`mihomo` / `sing-box`）；
+ * URI 列表等通用格式为 `None`，激活时沿用当前内核。
+ */
+preferred_kernel: string | null, config_path: string | null, backup_path: string | null, auto_update_interval_minutes: number | null, subscription_upload: number | null, subscription_download: number | null, subscription_total: number | null, subscription_expire: number | null, auto_update_fail_count: number | null, last_auto_update_attempt: number | null, last_auto_update_error: string | null, last_auto_update_error_type: string | null, last_auto_update_backoff_until: number | null, };

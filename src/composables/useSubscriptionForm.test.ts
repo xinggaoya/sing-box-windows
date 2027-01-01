@@ -48,15 +48,21 @@ vi.mock('@/stores', () => {
       saveToBackend: vi.fn(),
       setActiveIndex: vi.fn(),
     }),
-    useAppStore: () => ({ setActiveConfigPath: vi.fn() }),
+    useAppStore: () => ({ setActiveConfigPath: vi.fn(), setActiveKernel: vi.fn(async () => {}) }),
+    useKernelStore: () => ({
+      activeKernel: 'sing-box',
+      refreshCatalog: vi.fn(async () => null),
+      refreshStatus: vi.fn(async () => {}),
+      catalogEntryFor: vi.fn(() => null),
+    }),
   }
 })
 
 /** 可控的 `n-form` 引用：记录 validate 是否被调用并可模拟校验失败 */
 function makeFormRef(options: { hasErrors?: boolean } = {}) {
   return ref({
-    validate: (callback: (errors: unknown[]) => void) => {
-      callback(options.hasErrors ? [{ message: 'invalid' }] : [])
+    validate: (callback: (errors?: unknown[]) => void) => {
+      callback(options.hasErrors ? [{ message: 'invalid' }] : undefined)
     },
   } as never)
 }
@@ -282,6 +288,41 @@ describe('applySubscriptionUserinfo', () => {
     expect(target.subscriptionUpload).toBe(1)
     expect(target.subscriptionTotal).toBe(3)
     expect(target.subscriptionExpire).toBe(4)
+  })
+
+  it('同步后端识别出的首选内核', () => {
+    const { applySubscriptionUserinfo } = useSubscriptionForm(makeFormRef())
+    const target = baseItem()
+
+    applySubscriptionUserinfo(target, { preferredKernel: 'mihomo' } as never, false)
+
+    expect(target.preferredKernel).toBe('mihomo')
+  })
+
+  it('新增 Clash 订阅时持久化首选内核并按结果切换', async () => {
+    svc.downloadSubscription.mockResolvedValueOnce({
+      configPath: '/tmp/clash.json',
+      preferredKernel: 'mihomo',
+    })
+    svc.setActiveConfig.mockResolvedValueOnce({
+      activeKernel: 'mihomo',
+      kernelSwitched: true,
+      preferredKernel: 'mihomo',
+    })
+    const store = useSubStore()
+    const { submitForm, formValue } = useSubscriptionForm(makeFormRef())
+    formValue.value.name = 'clash'
+    formValue.value.url = 'https://example.com/clash'
+
+    submitForm()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+
+    expect(store.list).toHaveLength(1)
+    expect(store.list[0].preferredKernel).toBe('mihomo')
+    expect(svc.setActiveConfig).toHaveBeenCalledWith(
+      '/tmp/clash.json',
+      expect.objectContaining({ autoSelectKernel: true }),
+    )
   })
 
   it('手动订阅要**清空**而非保留旧统计（回归：切到手动后仍显示旧流量）', () => {

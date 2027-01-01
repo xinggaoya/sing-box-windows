@@ -25,6 +25,7 @@
 //! 异步运行时**，期间其他 Tauri 命令（IPC、健康检查、事件转发）全部排队。
 //! 现在统一把阻塞部分丢进 `spawn_blocking`。
 
+use kernel_contract::KernelKind;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 use tracing::{debug, info, warn};
@@ -88,6 +89,37 @@ pub async fn extract(archive_path: &Path, extract_to: &Path) -> ArchiveResult<()
         .map_err(|error| ArchiveError::Join(error.to_string()))?
 }
 
+/// 解压单文件 gzip（Mihomo 的 Linux / macOS 发布包为 `mihomo-...gz`）。
+pub async fn decompress_gzip(gzip_path: &Path, output_path: &Path) -> ArchiveResult<()> {
+    let gzip_path = gzip_path.to_path_buf();
+    let output_path = output_path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        if let Some(parent) = output_path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| ArchiveError::Extract {
+                path: output_path.to_string_lossy().to_string(),
+                message: format!("创建输出目录失败: {}", e),
+            })?;
+        }
+        let input = std::fs::File::open(&gzip_path).map_err(|e| ArchiveError::Extract {
+            path: gzip_path.to_string_lossy().to_string(),
+            message: format!("打开 gzip 失败: {}", e),
+        })?;
+        let mut decoder = flate2::read::GzDecoder::new(input);
+        let mut output =
+            std::fs::File::create(&output_path).map_err(|e| ArchiveError::Extract {
+                path: output_path.to_string_lossy().to_string(),
+                message: format!("创建解压文件失败: {}", e),
+            })?;
+        std::io::copy(&mut decoder, &mut output).map_err(|e| ArchiveError::Extract {
+            path: gzip_path.to_string_lossy().to_string(),
+            message: format!("解压 gzip 失败: {}", e),
+        })?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| ArchiveError::Join(error.to_string()))?
+}
+
 /// 在指定目录树中查找名为 `executable_name` 的可执行文件。
 ///
 /// 优先直接命中 `search_dir/executable_name`（内核发布包的常见布局），
@@ -95,14 +127,69 @@ pub async fn extract(archive_path: &Path, extract_to: &Path) -> ArchiveResult<()
 ///
 /// 阻塞 IO 部分在 `spawn_blocking` 中执行。
 pub async fn find_executable(search_dir: &Path, executable_name: &str) -> ArchiveResult<PathBuf> {
+    let expected = executable_name.to_owned();
+    find_executable_matching(search_dir, executable_name, move |name| name == expected).await
+}
+
+/// 按内核类型查找发布包中的可执行文件。
+///
+/// Mihomo 的 Windows 发布包内文件名为 `mihomo-windows-<arch>.exe`，与安装目标名
+/// `mihomo.exe` 不一致，因此除精确匹配外还要识别发布包前缀命名。
+pub async fn find_executable_for_kernel(
+    search_dir: &Path,
+    kind: KernelKind,
+) -> ArchiveResult<PathBuf> {
+    let executable_name = kind.executable_name(cfg!(target_os = "windows"));
+    let expected = executable_name.to_owned();
+    match kind {
+        KernelKind::SingBox => {
+            find_executable_matching(search_dir, executable_name, move |name| name == expected)
+                .await
+        }
+        KernelKind::Mihomo => {
+            let label = "mihomo(.exe) / mihomo-windows-*.exe";
+            find_executable_matching(search_dir, label, move |name| {
+                if name == expected {
+                    return true;
+                }
+                let lower = name.to_ascii_lowercase();
+                if cfg!(target_os = "windows") {
+                    lower.starts_with("mihomo") && lower.ends_with(".exe")
+                } else {
+                    lower == "mihomo" || (lower.starts_with("mihomo-") && !lower.contains('.'))
+                }
+            })
+            .await
+        }
+    }
+}
+
+/// 递归查找第一个文件名满足 `matcher` 的文件。
+pub async fn find_executable_matching<F>(
+    search_dir: &Path,
+    expected_label: &str,
+    matcher: F,
+) -> ArchiveResult<PathBuf>
+where
+    F: Fn(&str) -> bool + Send + 'static,
+{
     let search_dir = search_dir.to_path_buf();
-    let executable_name = executable_name.to_owned();
+    let expected_label = expected_label.to_owned();
 
     tokio::task::spawn_blocking(move || {
-        let direct = search_dir.join(&executable_name);
-        if direct.is_file() {
-            info!("直接找到可执行文件: {:?}", direct);
-            return Ok(direct);
+        if let Ok(entries) = std::fs::read_dir(&search_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(&matcher)
+                {
+                    info!("直接找到可执行文件: {:?}", path);
+                    return Ok(path);
+                }
+            }
         }
 
         for entry in walkdir::WalkDir::new(&search_dir).into_iter().flatten() {
@@ -111,7 +198,7 @@ pub async fn find_executable(search_dir: &Path, executable_name: &str) -> Archiv
                 && path
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name == executable_name)
+                    .is_some_and(&matcher)
             {
                 debug!("递归找到可执行文件: {:?}", path);
                 return Ok(path.to_path_buf());
@@ -128,7 +215,7 @@ pub async fn find_executable(search_dir: &Path, executable_name: &str) -> Archiv
 
         Err(ArchiveError::Extract {
             path: search_dir.to_string_lossy().to_string(),
-            message: format!("未找到可执行文件: {}", executable_name),
+            message: format!("未找到可执行文件: {}", expected_label),
         })
     })
     .await

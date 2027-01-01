@@ -445,6 +445,11 @@ export default {
     use: '使用',
     useAgain: '再利用',
     useSuccess: '適用成功',
+    useSuccessWithKernel: '適用しました。{kernel} カーネルに切り替えました',
+    addAndUseSuccessWithKernel:
+      'サブスクリプションを追加して適用しました。{kernel} カーネルに切り替えました',
+    preferredKernelHint: 'このサブスクリプションは {kernel} カーネルを優先します',
+    kernelFallback: '{preferred} カーネルが利用できないため、{active} の互換設定で実行します',
     useFailed: '適用失敗: ',
     copyLink: 'リンクをコピー',
     linkCopied: 'リンクがクリップボードにコピーされました',
@@ -488,6 +493,7 @@ export default {
     refreshNow: '設定を今すぐ更新',
     refreshSuccess: 'サブスクリプションを更新しました',
     refreshAndApplied: 'サブスクリプションを更新して適用しました',
+    refreshAndAppliedWithKernel: '設定を更新して適用しました。{kernel} カーネルに切り替えました',
     refreshFailed: '更新に失敗しました: ',
     rollback: 'バックアップへロールバック',
     rollbackSuccess: '前回のバックアップへ復元しました',
@@ -507,7 +513,7 @@ export default {
       basics: '基本',
       basicsDesc: '起動、言語、外観など日常的に使う設定',
       kernel: 'カーネル',
-      kernelDesc: 'Sing-Box カーネルの確認、ダウンロード、手動インポート',
+      kernelDesc: 'Sing-Box / Mihomo カーネルの管理と実行カーネルの選択',
       advanced: 'ネットワークと詳細',
       advancedDesc: 'プロキシポート、IPv6、LAN、TUN、設定生成オプション',
       maintenance: 'メンテナンス',
@@ -701,9 +707,20 @@ export default {
 
     // 内核管理
     kernel: {
+      card: {
+        active: '実行中',
+        installed: 'インストール済み',
+        missing: '未インストール',
+      },
+      switchKernelTitle: '実行カーネルを切り替えますか？',
+      switchKernelContent:
+        '{kernel} に切り替えると現在のカーネルを停止して再起動します。接続中の通信は一時的に切断されます。',
+      switchKernelAction: '切り替えて再起動',
+      kernelSwitched: '{kernel} に切り替えました',
+      kernelSwitchFailed: 'カーネルの切り替えに失敗しました',
       title: 'カーネル管理',
       advancedTag: '上級者向け',
-      description: 'Sing-Boxカーネルバージョンとダウンロードを管理',
+      description: 'Sing-Box と Mihomo カーネルのインストール・更新・実行選択を管理',
       embeddedHint:
         '推奨カーネルはアプリに内蔵されています。手動更新は検証やトラブルシュート時のみ利用してください。',
       version: 'カーネルバージョン',
@@ -717,12 +734,14 @@ export default {
       preparingDownload: 'ダウンロード準備中...',
       downloading: 'カーネルをダウンロード中',
       downloadingDescription: 'カーネルファイルをダウンロード中です、お待ちください...',
+      downloadingProgress: 'ダウンロード中... {downloaded} · {speed}',
+      downloadingProgressWithTotal: 'ダウンロード中... {downloaded} / {total} · {speed}',
       manualDownload: '手動ダウンロード',
       manualImportTitle: '手動カーネルインポート',
       manualImportDesc:
         'ウィンドウにファイルをドラッグするか、ローカルファイルを選択してください。実行ファイル（Windows exe / macOS・Linux バイナリ）とアーカイブ（zip/tar.gz/tgz/tar）に対応しています。',
       dropHint: 'カーネルファイルをウィンドウにドラッグ',
-      dropSubHint: 'sing-box 実行ファイルと公式アーカイブに対応',
+      dropSubHint: 'sing-box / Mihomo 実行ファイルと公式アーカイブに対応',
       selectedFile: '選択済みファイル',
       chooseFile: 'ファイルを選択',
       importNow: 'インポートして置き換え',
@@ -731,7 +750,7 @@ export default {
       importFailed: 'カーネルのインポートに失敗しました',
       manualDownloadTitle: '手動ダウンロード説明',
       manualDownloadGuide:
-        '以下の手順に従ってください：\n1. https://github.com/SagerNet/sing-box/releases/latest にアクセス\n2. 対応するシステムバージョンのsing-boxをダウンロード\n3. 解凍した実行ファイルを以下のディレクトリに配置：\nWindows: ユーザーディレクトリ/AppData/Local/sing-box-windows/sing-box/sing-box.exe\nLinux: ユーザーディレクトリ/.local/share/sing-box-windows/sing-box/sing-box\n\n完了後、「インストール確認」ボタンをクリックしてインストールが成功したか確認してください。',
+        'sing-box: https://github.com/SagerNet/sing-box/releases/latest\nmihomo: https://github.com/MetaCubeX/mihomo/releases/latest\n\n実行ファイルの配置先：\nWindows: ユーザーディレクトリ/AppData/Local/sing-box-windows/<sing-box|mihomo>/<sing-box.exe|mihomo.exe>\nLinux/macOS: ユーザーディレクトリ/.local/share/sing-box-windows/<sing-box|mihomo>/<sing-box|mihomo>\n\n完了後、「インストール確認」をクリックして検証してください。',
       installPrompt: '使用前にカーネルをダウンロードしてインストールしてください。',
       downloadFailedMessage: 'カーネルのダウンロードに失敗しました: {error}',
       downloadSuccess: 'カーネルのダウンロードが成功しました',
@@ -742,10 +761,13 @@ export default {
       versionConfirmTitle: '指定バージョンのカーネルをダウンロードしますか？',
       versionConfirmContent:
         '本アプリは sing-box 1.14+ の gRPC API 向けに開発されています。旧バージョンのカーネルを手動で切り替えると、互換性の問題（カーネルに接続できない、動作が異常になるなど）が発生する可能性があります。v{version} をダウンロードしますか？',
+      versionConfirmContentMihomo:
+        'Mihomo は独自のバージョン系列を使用しており、指定バージョンでは設定の互換性が異なる場合があります。v{version} をダウンロードしますか？',
       versionConfirmAction: 'それでもダウンロード',
       installState: {
         running: 'カーネルは起動中',
         installedNotRunning: 'カーネルはインストール済みだが停止中',
+        readyToSwitch: 'インストール済み（切り替え後に有効）',
         missing: 'カーネルが見つかりません',
         missingHint:
           '先にカーネルをダウンロードまたはインポートしてからプロキシを起動してください。',

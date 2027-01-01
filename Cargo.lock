@@ -2451,6 +2451,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kernel-contract"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "ts-rs",
+]
+
+[[package]]
 name = "keyboard-types"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2656,6 +2664,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "mihomo-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "singbox-core",
 ]
 
 [[package]]
@@ -4408,8 +4427,10 @@ dependencies = [
  "flate2",
  "futures",
  "interprocess",
+ "kernel-contract",
  "lazy_static",
  "log",
+ "mihomo-core",
  "nix 0.29.0",
  "rand 0.8.7",
  "reqwest 0.12.28",

@@ -23,6 +23,9 @@ default = []
 [dependencies]
 # 共享核心：模型 / TUN profile / 配置生成（与未来移动端共用）
 singbox-core = { path = "../crates/singbox-core" }
+# 多内核契约（标识 / 能力矩阵 / 文件命名）与 Mihomo YAML 编译核心
+kernel-contract = { path = "../crates/kernel-contract" }
+mihomo-core = { path = "../crates/mihomo-core" }
 # singbox-api 的传输层按平台拆分（见下方 target 段）：
 # 桌面端 = gRPC-Web（TCP 端口），移动端 = 原生 gRPC（unix socket）。
 # 浏览器调试桥：让普通浏览器直连运行中的真实后端（dev-only，release 自动跳过）

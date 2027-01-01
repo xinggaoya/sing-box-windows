@@ -15,13 +15,18 @@ use crate::shared::storage::enhanced_storage_service::{
     db_save_app_config_internal, db_save_subscriptions, get_enhanced_storage,
 };
 use crate::shared::system::gen_paths::default_gen_paths;
-use crate::shared::system::kernel_runtime::auto_manage_kernel;
+use crate::shared::system::kernel_runtime::{auto_manage_kernel, select_kernel};
+use crate::shared::system::mihomo_runtime_config::{
+    remove_native_subscription_config, rollback_native_subscription_config,
+    write_native_subscription_config,
+};
 use crate::shared::system::os_proxy::os_proxy_controller_opt;
 use crate::shared::system::proxy_runtime::write_inbounds_to_config;
 use crate::shared::utils::file_util::backup_existing_config;
 use crate::shared::utils::http_client;
 use base64::{engine::general_purpose, Engine as _};
 use helpers::{resolve_target_config_path, runtime_state_from_config};
+use kernel_contract::KernelKind;
 use reqwest::header::{HeaderMap, USER_AGENT};
 use serde::Serialize;
 use serde_json::Value;
@@ -101,6 +106,52 @@ fn extract_nodes_with_fallbacks(content: &str) -> Result<Vec<Value>, Box<dyn Err
     Ok(nodes)
 }
 
+/// 从订阅响应中提取可直接交给 Mihomo 运行的原生 Clash YAML（兼容 base64 封装）。
+fn extract_native_mihomo_source(content: &str) -> Option<String> {
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if mihomo_core::is_native_subscription_yaml(trimmed) {
+        return Some(trimmed.to_string());
+    }
+    let decoded = try_decode_base64_to_text(trimmed)?;
+    let decoded_trimmed = decoded.trim();
+    mihomo_core::is_native_subscription_yaml(decoded_trimmed).then(|| decoded_trimmed.to_string())
+}
+
+/// 原始配置模式下若默认 UA 返回的是 sing-box JSON，额外用 Clash UA 拉取一次原生 YAML。
+async fn fetch_clash_native_content(url: &str) -> Option<String> {
+    match fetch_subscription_content(url, Some(NODE_IMPORT_COMPAT_USER_AGENT)).await {
+        Ok((text, _)) => {
+            let native = extract_native_mihomo_source(&text);
+            if native.is_none() {
+                info!("Clash UA 响应不是原生 Clash YAML，Mihomo 配置将走兼容编译");
+            }
+            native
+        }
+        Err(error) => {
+            info!("额外拉取 Clash 原生订阅失败（将回退编译）: {}", error);
+            None
+        }
+    }
+}
+
+async fn write_mihomo_native_or_warn(
+    _app_handle: &AppHandle,
+    target_path: &Path,
+    native_source: Option<&str>,
+    singbox_config: &Value,
+    app_config: &AppConfig,
+) {
+    if let Err(error) =
+        write_native_subscription_config(target_path, native_source, singbox_config, app_config)
+            .await
+    {
+        warn!(
+            "写入 Mihomo 原生配置失败（不影响 sing-box 订阅）: {}",
+            error
+        );
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SubscriptionPersistResult {
     pub config_path: String,
@@ -119,6 +170,96 @@ pub struct SubscriptionPersistResult {
     /// 校验被跳过时的原因（仅在 `validated = false` 时有意义）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub validation_skip_reason: Option<String>,
+    /// 订阅源原生格式推荐运行的内核（`sing-box` / `mihomo`）；URI 等通用格式为 null。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_kernel: Option<String>,
+}
+
+/// 激活订阅配置后的内核选择结果。
+#[derive(Debug, Clone, Serialize)]
+pub struct SetActiveConfigResult {
+    pub active_kernel: String,
+    pub kernel_switched: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferred_kernel: Option<String>,
+    /// 首选内核切换失败时给出原因，前端提示已回退兼容配置；移动端等不支持切换的场景不设置。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_fallback: Option<String>,
+}
+
+fn parse_preferred_kernel(raw: Option<&str>) -> Option<KernelKind> {
+    let value = raw?.trim().to_ascii_lowercase().replace('_', "-");
+    match value.as_str() {
+        "sing-box" | "singbox" => Some(KernelKind::SingBox),
+        "mihomo" | "clash-meta" | "clash" => Some(KernelKind::Mihomo),
+        _ => None,
+    }
+}
+
+/// 从订阅内容识别原生配置对应的首选内核。
+///
+/// - 原生 Clash / Mihomo YAML（含 base64 封装）→ Mihomo；
+/// - sing-box JSON（含 base64 封装）→ sing-box；
+/// - URI 节点列表等通用格式 → None（沿用当前活跃内核）。
+pub(crate) fn detect_preferred_kernel(content: &str) -> Option<KernelKind> {
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if extract_native_mihomo_source(trimmed).is_some() {
+        return Some(KernelKind::Mihomo);
+    }
+    if serde_json::from_str::<Value>(trimmed).is_ok() {
+        return Some(KernelKind::SingBox);
+    }
+    if let Some(decoded) = try_decode_base64_to_text(trimmed) {
+        let decoded = decoded.trim_start_matches('\u{feff}').trim();
+        if extract_native_mihomo_source(decoded).is_some() {
+            return Some(KernelKind::Mihomo);
+        }
+        if serde_json::from_str::<Value>(decoded).is_ok() {
+            return Some(KernelKind::SingBox);
+        }
+    }
+    None
+}
+
+async fn preferred_kernel_for_config_path(
+    app_handle: &AppHandle,
+    config_path: &str,
+) -> Option<KernelKind> {
+    let subscriptions = db_get_subscriptions(app_handle.clone()).await.ok()?;
+    let target = config_path.trim();
+    subscriptions
+        .iter()
+        .find(|sub| sub.config_path.as_deref().map(str::trim) == Some(target))
+        .and_then(|sub| parse_preferred_kernel(sub.preferred_kernel.as_deref()))
+}
+
+async fn update_subscription_preferred_kernel(
+    app_handle: &AppHandle,
+    target_path: &Path,
+    preferred_kernel: Option<KernelKind>,
+) -> Result<(), String> {
+    let mut subscriptions = db_get_subscriptions(app_handle.clone())
+        .await
+        .map_err(|e| format!("读取订阅配置失败: {}", e))?;
+    let target_path = target_path.to_string_lossy();
+    let next = preferred_kernel.map(|kind| kind.as_str().to_string());
+    let mut updated = false;
+    for sub in subscriptions.iter_mut() {
+        if sub.config_path.as_deref() == Some(target_path.as_ref()) && sub.preferred_kernel != next
+        {
+            sub.preferred_kernel = next.clone();
+            updated = true;
+        }
+    }
+    if updated {
+        db_save_subscriptions(subscriptions, app_handle.clone())
+            .await
+            .map_err(|e| format!("保存订阅配置失败: {}", e))?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone)]
@@ -404,6 +545,7 @@ async fn update_subscription_userinfo(
     target_path: &Path,
     url: &str,
     userinfo: Option<SubscriptionUserInfo>,
+    preferred_kernel: Option<KernelKind>,
 ) -> Result<(), String> {
     let mut subscriptions = db_get_subscriptions(app_handle.clone())
         .await
@@ -427,6 +569,7 @@ async fn update_subscription_userinfo(
 
         if path_match || url_match {
             sub.last_update = Some(now_ms);
+            sub.preferred_kernel = preferred_kernel.map(|kind| kind.as_str().to_string());
             if let Some(info) = &userinfo {
                 sub.subscription_upload = info.upload;
                 sub.subscription_download = info.download;
@@ -479,7 +622,7 @@ pub async fn download_subscription(
 
     let target_path = resolve_target_config_path(file_name, config_path)?;
     let trimmed_url = url.trim();
-    let (userinfo, validation_outcome) = download_and_process_subscription(
+    let (userinfo, validation_outcome, preferred_kernel) = download_and_process_subscription(
         trimmed_url,
         use_original_config,
         app_handle,
@@ -489,11 +632,24 @@ pub async fn download_subscription(
     .await
     .map_err(|e| format!("{}: {}", messages::ERR_SUBSCRIPTION_FAILED, e))?;
 
+    if let Err(e) = update_subscription_userinfo(
+        app_handle,
+        &target_path,
+        trimmed_url,
+        userinfo.clone(),
+        preferred_kernel,
+    )
+    .await
+    {
+        warn!("同步订阅信息失败: {}", e);
+    }
+
     if apply_runtime {
         if let Err(e) = set_active_config_path(
             app_handle.clone(),
             Some(target_path.to_string_lossy().to_string()),
             Some(use_original_config),
+            Some(true),
         )
         .await
         {
@@ -516,12 +672,6 @@ pub async fn download_subscription(
         auto_manage_kernel(app_handle, true, "subscription-download").await;
     }
 
-    if let Err(e) =
-        update_subscription_userinfo(app_handle, &target_path, trimmed_url, userinfo.clone()).await
-    {
-        warn!("同步订阅信息失败: {}", e);
-    }
-
     let (validated, validation_skip_reason) = summarize_validation(&validation_outcome);
 
     Ok(SubscriptionPersistResult {
@@ -532,6 +682,7 @@ pub async fn download_subscription(
         subscription_expire: userinfo.as_ref().and_then(|info| info.expire),
         validated,
         validation_skip_reason,
+        preferred_kernel: preferred_kernel.map(|kind| kind.as_str().to_string()),
     })
 }
 
@@ -563,7 +714,7 @@ pub async fn add_manual_subscription(
 
     let target_path = resolve_target_config_path(file_name, config_path)?;
 
-    let validation_outcome = process_subscription_content(
+    let (validation_outcome, preferred_kernel) = process_subscription_content(
         content,
         use_original_config,
         app_handle,
@@ -573,11 +724,18 @@ pub async fn add_manual_subscription(
     .await
     .map_err(|e| format!("{}: {}", messages::ERR_PROCESS_SUBSCRIPTION_FAILED, e))?;
 
+    if let Err(e) =
+        update_subscription_preferred_kernel(app_handle, &target_path, preferred_kernel).await
+    {
+        warn!("同步订阅首选内核失败: {}", e);
+    }
+
     if apply_runtime {
         if let Err(e) = set_active_config_path(
             app_handle.clone(),
             Some(target_path.to_string_lossy().to_string()),
             Some(use_original_config),
+            Some(true),
         )
         .await
         {
@@ -609,6 +767,7 @@ pub async fn add_manual_subscription(
         subscription_expire: None,
         validated,
         validation_skip_reason,
+        preferred_kernel: preferred_kernel.map(|kind| kind.as_str().to_string()),
     })
 }
 
@@ -637,13 +796,63 @@ pub async fn set_active_config_path(
     app_handle: AppHandle,
     config_path: Option<String>,
     use_original_config: Option<bool>,
-) -> Result<(), String> {
+    auto_select_kernel: Option<bool>,
+) -> Result<SetActiveConfigResult, String> {
+    let initial_config = db_get_app_config(app_handle.clone())
+        .await
+        .map_err(|e| format!("获取应用配置失败: {}", e))?;
+    let previous = initial_config.active_config_path.clone();
+    let current_kernel = KernelKind::parse(&initial_config.active_kernel);
+
+    let preferred_kernel = if auto_select_kernel.unwrap_or(false) {
+        match config_path.as_deref() {
+            Some(path) if !path.trim().is_empty() => {
+                preferred_kernel_for_config_path(&app_handle, path).await
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let mut active_kernel = current_kernel;
+    let mut kernel_switched = false;
+    let mut kernel_fallback = None;
+    if let Some(target) = preferred_kernel {
+        if target != current_kernel {
+            match select_kernel(&app_handle, target).await {
+                Ok(outcome) => {
+                    active_kernel = outcome.active_kernel;
+                    kernel_switched = outcome.switched;
+                    if kernel_switched {
+                        info!(
+                            "按订阅首选内核自动切换: {} -> {}",
+                            current_kernel.as_str(),
+                            active_kernel.as_str()
+                        );
+                    }
+                }
+                Err(error) => {
+                    warn!(
+                        "订阅首选内核 {} 自动切换失败，保持 {} 兼容运行: {}",
+                        target.as_str(),
+                        current_kernel.as_str(),
+                        error
+                    );
+                    kernel_fallback = Some(error);
+                }
+            }
+        }
+    }
+
+    // select_kernel 可能已把新的 active_kernel 落库，重新读取后再写 active_config_path，
+    // 避免用旧快照覆盖刚保存的内核选择。
     let mut app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
-
-    // 记录 active_config_path 的变更，便于排查“过一段时间配置指针被改写”的问题
-    let previous = app_config.active_config_path.clone();
+    if kernel_switched {
+        active_kernel = KernelKind::parse(&app_config.active_kernel);
+    }
     app_config.active_config_path = config_path;
     info!(
         "设置 active_config_path: {:?} -> {:?}",
@@ -654,16 +863,24 @@ pub async fn set_active_config_path(
         .await
         .map_err(|e| format!("保存配置路径失败: {}", e))?;
 
+    let force_restart =
+        active_config_change_requires_restart(&previous, &app_config.active_config_path)
+            || kernel_switched;
     apply_runtime_config_update(
         &app_handle,
         &app_config,
         use_original_config,
-        active_config_change_requires_restart(&previous, &app_config.active_config_path),
+        force_restart,
         "active-config-path-updated",
     )
     .await;
 
-    Ok(())
+    Ok(SetActiveConfigResult {
+        active_kernel: active_kernel.as_str().to_string(),
+        kernel_switched,
+        preferred_kernel: preferred_kernel.map(|kind| kind.as_str().to_string()),
+        kernel_fallback,
+    })
 }
 
 #[tauri::command]
@@ -678,6 +895,11 @@ pub fn delete_subscription_config(config_path: String) -> Result<(), String> {
     if backup.exists() {
         let _ = std::fs::remove_file(&backup);
     }
+    let injected = path.with_extension("injected");
+    if injected.exists() {
+        let _ = std::fs::remove_file(&injected);
+    }
+    remove_native_subscription_config(&path);
 
     Ok(())
 }
@@ -695,6 +917,7 @@ pub async fn rollback_subscription_config(
     }
 
     std::fs::copy(&backup, &path).map_err(|e| format!("回滚配置失败: {}", e))?;
+    rollback_native_subscription_config(&path);
 
     // 回滚把配置恢复成"上一次订阅写入前"的样子，那份内容里没有自定义规则
     // （.bak 是订阅写盘前的快照）。这里补一次注入，否则规则会静默消失。
@@ -715,13 +938,61 @@ pub async fn get_current_proxy_mode(app_handle: AppHandle) -> Result<String, Str
     mode::get_current_proxy_mode_impl(app_handle).await
 }
 
+async fn write_generated_singbox_config(
+    app_handle: &AppHandle,
+    app_config: &AppConfig,
+    target_path: &Path,
+    extracted_nodes: &[Value],
+) -> Result<(ValidationOutcome, Value), Box<dyn Error>> {
+    let work_dir = crate::shared::utils::app_util::get_work_dir_sync();
+    // 带上平台 profile：移动端不能写 `services: [api]`（见 config_service::platform_profile）
+    let config = config_generator::generate_config_with_nodes(
+        app_config,
+        extracted_nodes,
+        &default_gen_paths(),
+        &crate::shared::system::config_service::platform_profile(),
+    )
+    .map_err(|e| format!("生成配置失败: {}", e))?;
+
+    let dir = target_path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from(&work_dir).join("sing-box"));
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        error!("{}: {}", messages::ERR_CREATE_DIR_FAILED, e);
+    }
+
+    let _backup = backup_existing_config(target_path);
+    let config_str = serde_json::to_string_pretty(&config)?;
+    // 写前让 sing-box 真正校验一次，失败时回退到原配置；通过/降级都做原子 rename。
+    let outcome = config_validator::validate_singbox_config_inline(target_path, &config_str)?;
+    info!(
+        "sing-box 配置已写入 {:?}（校验结果: {:?}）",
+        target_path, outcome
+    );
+    // 记录归属：这份配置由本程序生成，后续补丁按归属精确改写
+    persist_ownership(app_handle, target_path, &config).await;
+    // 订阅是"整份重写"配置：之前注入的自定义规则会被静默抹掉，而数据库里规则仍是启用状态。
+    if let Err(e) = reapply_custom_rules_to(app_handle, target_path).await {
+        warn!("重新注入自定义规则失败（不影响订阅应用）: {}", e);
+    }
+    Ok((outcome, config))
+}
+
 async fn download_and_process_subscription(
     url: &str,
     use_original_config: bool,
     app_handle: &AppHandle,
     app_config: &AppConfig,
     target_path: &Path,
-) -> Result<(Option<SubscriptionUserInfo>, ValidationOutcome), Box<dyn Error>> {
+) -> Result<
+    (
+        Option<SubscriptionUserInfo>,
+        ValidationOutcome,
+        Option<KernelKind>,
+    ),
+    Box<dyn Error>,
+> {
     let work_dir = crate::shared::utils::app_util::get_work_dir_sync();
     let sing_box_dir = Path::new(&work_dir).join("sing-box");
 
@@ -762,11 +1033,53 @@ async fn download_and_process_subscription(
     };
 
     info!("订阅下载成功，内容长度: {} 字节", response_text.len());
+    let mut preferred_kernel = detect_preferred_kernel(&response_text);
+    let native_mihomo = extract_native_mihomo_source(&response_text);
 
     if use_original_config {
         info!("使用原始订阅内容，仅修改必要的端口和地址");
-        let outcome = process_original_config(&response_text, app_config, target_path)?;
-        return Ok((userinfo, outcome));
+        // 部分机场只返回 Clash YAML：Mihomo 直接原生运行，sing-box 侧生成兼容配置。
+        if serde_json::from_str::<Value>(&response_text).is_err() {
+            if let Some(native_yaml) = native_mihomo {
+                let extracted_nodes = extract_nodes_with_fallbacks(&response_text)?;
+                if extracted_nodes.is_empty() {
+                    return Err("无法从原始 Clash 订阅中提取节点".into());
+                }
+                let (outcome, config) = write_generated_singbox_config(
+                    app_handle,
+                    app_config,
+                    target_path,
+                    &extracted_nodes,
+                )
+                .await?;
+                write_mihomo_native_or_warn(
+                    app_handle,
+                    target_path,
+                    Some(&native_yaml),
+                    &config,
+                    app_config,
+                )
+                .await;
+                info!(
+                    "原始订阅为 Clash YAML：已直接保存 Mihomo 原生配置，并为 sing-box 生成兼容配置"
+                );
+                return Ok((userinfo, outcome, preferred_kernel));
+            }
+        }
+        let (outcome, config) = process_original_config(&response_text, app_config, target_path)?;
+        let native_source = match native_mihomo {
+            Some(source) => Some(source),
+            None => fetch_clash_native_content(url).await,
+        };
+        write_mihomo_native_or_warn(
+            app_handle,
+            target_path,
+            native_source.as_deref(),
+            &config,
+            app_config,
+        )
+        .await;
+        return Ok((userinfo, outcome, preferred_kernel));
     }
 
     let mut extracted_nodes = extract_nodes_with_fallbacks(&response_text)?;
@@ -811,6 +1124,9 @@ async fn download_and_process_subscription(
                         }
                     }
                     userinfo = userinfo.or(default_userinfo);
+                    if preferred_kernel.is_none() {
+                        preferred_kernel = detect_preferred_kernel(&default_text);
+                    }
                 }
             }
             Err(e) => info!("默认 UA 拉取失败: {}", e),
@@ -830,57 +1146,20 @@ async fn download_and_process_subscription(
         extracted_nodes.len()
     );
 
-    let dir = target_path
-        .parent()
-        .map(|p| p.to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(&work_dir).join("sing-box"));
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        error!("{}: {}", messages::ERR_CREATE_DIR_FAILED, e);
-    }
-
-    // 不再读取/替换模板文件：直接根据 AppConfig 生成一份通用配置骨架，然后注入订阅节点。
-    // 带上平台 profile：移动端不能写 `services: [api]`（见 config_service::platform_profile）
-    let config = config_generator::generate_config_with_nodes(
-        app_config,
-        &extracted_nodes,
-        &default_gen_paths(),
-        &crate::shared::system::config_service::platform_profile(),
-    )
-    .map_err(|e| format!("生成配置失败: {}", e))?;
-
     info!("正在保存配置到: {:?}", target_path);
-
-    if let Some(parent) = target_path.parent() {
-        if !parent.exists() {
-            info!("创建配置目录: {:?}", parent);
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                let err_msg = format!("创建配置目录失败: {}", e);
-                error!("{}", err_msg);
-                return Err(err_msg.into());
-            }
-        }
-    }
-
-    let _backup = backup_existing_config(target_path);
-
-    let config_str = serde_json::to_string_pretty(&config)?;
-
-    // 写前让 sing-box 真正校验一次，失败时回退到原配置；通过/降级都做原子 rename。
-    let outcome = config_validator::validate_singbox_config_inline(target_path, &config_str)?;
-    info!(
-        "订阅配置已写入 {:?}（校验结果: {:?}）",
-        target_path, outcome
-    );
-    // 记录归属：这份配置由本程序生成，后续补丁按归属精确改写
-    persist_ownership(app_handle, target_path, &config).await;
-    // 订阅是"整份重写"配置：之前注入的自定义规则会被静默抹掉，而数据库里规则仍是启用状态。
-    // 这里立刻补一次注入，保证后续任何一次内核重启读到的配置里都带着规则。
-    // 注入失败只 warn：订阅本身已经写盘成功，不能因为规则注入失败而让订阅失败。
-    if let Err(e) = reapply_custom_rules_to(app_handle, target_path).await {
-        warn!("重新注入自定义规则失败（不影响订阅应用）: {}", e);
-    }
+    let (outcome, config) =
+        write_generated_singbox_config(app_handle, app_config, target_path, &extracted_nodes)
+            .await?;
+    write_mihomo_native_or_warn(
+        app_handle,
+        target_path,
+        native_mihomo.as_deref(),
+        &config,
+        app_config,
+    )
+    .await;
     info!("订阅已更新并应用到模板，配置已保存");
-    Ok((userinfo, outcome))
+    Ok((userinfo, outcome, preferred_kernel))
 }
 
 async fn process_subscription_content(
@@ -889,10 +1168,45 @@ async fn process_subscription_content(
     app_handle: &AppHandle,
     app_config: &AppConfig,
     target_path: &Path,
-) -> Result<ValidationOutcome, Box<dyn Error>> {
+) -> Result<(ValidationOutcome, Option<KernelKind>), Box<dyn Error>> {
+    let preferred_kernel = detect_preferred_kernel(&content);
+    let native_mihomo = extract_native_mihomo_source(&content);
     if use_original_config {
         info!("使用原始配置内容，仅调整端口和地址");
-        return process_original_config(&content, app_config, target_path);
+        if serde_json::from_str::<Value>(&content).is_err() {
+            if let Some(native_yaml) = native_mihomo {
+                let extracted_nodes = extract_nodes_with_fallbacks(&content)?;
+                if extracted_nodes.is_empty() {
+                    return Err("无法从原始 Clash 订阅中提取节点".into());
+                }
+                let (outcome, config) = write_generated_singbox_config(
+                    app_handle,
+                    app_config,
+                    target_path,
+                    &extracted_nodes,
+                )
+                .await?;
+                write_mihomo_native_or_warn(
+                    app_handle,
+                    target_path,
+                    Some(&native_yaml),
+                    &config,
+                    app_config,
+                )
+                .await;
+                return Ok((outcome, preferred_kernel));
+            }
+        }
+        let (outcome, config) = process_original_config(&content, app_config, target_path)?;
+        write_mihomo_native_or_warn(
+            app_handle,
+            target_path,
+            native_mihomo.as_deref(),
+            &config,
+            app_config,
+        )
+        .await;
+        return Ok((outcome, preferred_kernel));
     }
 
     let extracted_nodes = extract_nodes_with_fallbacks(&content)?;
@@ -902,47 +1216,26 @@ async fn process_subscription_content(
         return Err("无法从配置内容提取节点，请检查格式".into());
     }
 
-    // 手动输入的订阅内容（URI/节点列表等）同样走“生成骨架 + 注入节点”的路径。
-    // 带上平台 profile：移动端不能写 `services: [api]`（见 config_service::platform_profile）
-    let config = config_generator::generate_config_with_nodes(
-        app_config,
-        &extracted_nodes,
-        &default_gen_paths(),
-        &crate::shared::system::config_service::platform_profile(),
-    )
-    .map_err(|e| format!("生成配置失败: {}", e))?;
-
     info!("正在保存手动配置到: {:?}", target_path);
-
-    if let Some(parent) = target_path.parent() {
-        if !parent.exists() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-
-    let _backup = backup_existing_config(target_path);
-
-    let config_str = serde_json::to_string_pretty(&config)?;
-    let outcome = config_validator::validate_singbox_config_inline(target_path, &config_str)?;
-    info!(
-        "手动配置已写入 {:?}（校验结果: {:?}）",
-        target_path, outcome
-    );
-    // 记录归属：这份配置由本程序生成，后续补丁按归属精确改写
-    persist_ownership(app_handle, target_path, &config).await;
-    // 同上：手动内容也是整份重写配置，必须补回自定义规则。
-    // 注入失败只 warn，不阻断手动导入。
-    if let Err(e) = reapply_custom_rules_to(app_handle, target_path).await {
-        warn!("重新注入自定义规则失败（不影响手动导入）: {}", e);
-    }
-    Ok(outcome)
+    let (outcome, config) =
+        write_generated_singbox_config(app_handle, app_config, target_path, &extracted_nodes)
+            .await?;
+    write_mihomo_native_or_warn(
+        app_handle,
+        target_path,
+        native_mihomo.as_deref(),
+        &config,
+        app_config,
+    )
+    .await;
+    Ok((outcome, preferred_kernel))
 }
 
 fn process_original_config(
     content: &str,
     app_config: &AppConfig,
     target_path: &Path,
-) -> Result<ValidationOutcome, Box<dyn Error>> {
+) -> Result<(ValidationOutcome, Value), Box<dyn Error>> {
     info!("处理原始订阅配置，仅调整端口");
 
     let mut config: Value = serde_json::from_str(content)?;
@@ -975,7 +1268,7 @@ fn process_original_config(
     );
 
     info!("原始订阅配置（修改端口后）已成功保存");
-    Ok(outcome)
+    Ok((outcome, config))
 }
 
 /// 记录"这份配置由本程序生成"的归属信息。

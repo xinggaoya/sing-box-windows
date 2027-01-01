@@ -73,6 +73,8 @@ async fn app_config_contains_all_migrated_columns() {
         .collect();
 
     for expected in [
+        // 多内核
+        "active_kernel",
         // 1.14 新增
         "kernel_update_track",
         "singbox_dns_optimistic_cache",
@@ -163,6 +165,7 @@ async fn app_config_round_trips_every_field() {
 
     // 每一项都刻意偏离默认值，确保“写错列”不会被默认值掩盖
     let config = AppConfig {
+        active_kernel: "mihomo".to_string(),
         auto_start_kernel: false,
         auto_start_app: true,
         auto_hide_to_tray_on_autostart: false,

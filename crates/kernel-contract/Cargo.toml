@@ -1,0 +1,17 @@
+[package]
+name = "kernel-contract"
+version = "0.1.0"
+description = "多内核适配契约：内核标识、能力矩阵与路径约定（纯逻辑，桌面与移动端共用）"
+license = "MIT"
+repository = "https://github.com/xinggaoya/sing-box-windows"
+publish = false
+edition.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "kernel_contract"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+ts-rs = "11.1"

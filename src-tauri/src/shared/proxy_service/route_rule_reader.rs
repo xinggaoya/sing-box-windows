@@ -225,9 +225,21 @@ fn matcher_values(value: &Value) -> Vec<String> {
 /// 「读不到规则」和「本来就没有规则」在 UI 上必须区分开。
 #[tauri::command]
 pub async fn get_route_rules(app_handle: AppHandle) -> Result<RouteRuleList, String> {
-    let app_config = db_get_app_config(app_handle)
+    let app_config = db_get_app_config(app_handle.clone())
         .await
         .map_err(|e| format!("读取应用配置失败: {}", e))?;
+    let active_kernel = kernel_contract::KernelKind::parse(&app_config.active_kernel);
+
+    if active_kernel == kernel_contract::KernelKind::Mihomo {
+        let compiled = crate::constants::paths::get_kernel_config_path_for(active_kernel);
+        if !compiled.exists() {
+            let _ = crate::shared::system::mihomo_runtime_config::prepare_mihomo_runtime_preview(
+                &app_handle,
+            )
+            .await;
+        }
+        return get_mihomo_route_rules();
+    }
 
     let config_path = match app_config.active_config_path.as_deref() {
         Some(path) if !path.trim().is_empty() => PathBuf::from(path),
@@ -252,6 +264,98 @@ pub async fn get_route_rules(app_handle: AppHandle) -> Result<RouteRuleList, Str
         Some(rules) => Ok(parse_route_rules(rules)),
         None => Err("当前活动配置中没有 route.rules（可能使用了订阅原始配置）".to_string()),
     }
+}
+
+fn get_mihomo_route_rules() -> Result<RouteRuleList, String> {
+    let path =
+        crate::constants::paths::get_kernel_config_path_for(kernel_contract::KernelKind::Mihomo);
+    if !path.exists() {
+        return Err(format!(
+            "Mihomo 编译配置不存在（请先启动 Mihomo 内核）: {}",
+            path.display()
+        ));
+    }
+    let content = fs::read_to_string(&path).map_err(|e| format!("读取 Mihomo 配置失败: {}", e))?;
+    let config = mihomo_core::parse_yaml(&content)?;
+    Ok(parse_mihomo_route_rules(&config))
+}
+
+/// 把 Mihomo 的 `rules: ["DOMAIN-SUFFIX,example.com,DIRECT", ...]` 映射为前端规则模型。
+pub fn parse_mihomo_route_rules(config: &Value) -> RouteRuleList {
+    let Some(items) = config.get("rules").and_then(Value::as_array) else {
+        return RouteRuleList::default();
+    };
+    let mut rules = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let Some(line) = item.as_str() else {
+            continue;
+        };
+        let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+        if parts.is_empty() {
+            continue;
+        }
+        let rule_type = parts[0].to_ascii_uppercase();
+        let (payload, target, options) = if rule_type == "MATCH" {
+            ("", parts.get(1).copied().unwrap_or(""), &parts[2..])
+        } else {
+            (
+                parts.get(1).copied().unwrap_or(""),
+                parts.get(2).copied().unwrap_or(""),
+                if parts.len() > 3 {
+                    &parts[3..]
+                } else {
+                    &parts[0..0]
+                },
+            )
+        };
+        let action = if target.eq_ignore_ascii_case("REJECT") {
+            "reject"
+        } else {
+            "route"
+        };
+        let outbound = match target {
+            "DIRECT" | "direct" => "direct".to_string(),
+            "REJECT" | "REJECT-DROP" => "block".to_string(),
+            other if action == "reject" => other.to_string(),
+            other => other.to_string(),
+        };
+        let (kind, values) = match rule_type.as_str() {
+            "DOMAIN" => ("domain", vec![payload.to_string()]),
+            "DOMAIN-SUFFIX" => ("domain_suffix", vec![payload.to_string()]),
+            "DOMAIN-KEYWORD" => ("domain_keyword", vec![payload.to_string()]),
+            "DOMAIN-REGEX" => ("domain_regex", vec![payload.to_string()]),
+            "IP-CIDR" | "IP-CIDR6" => ("ip_cidr", vec![payload.to_string()]),
+            "SRC-IP-CIDR" | "SRC-IP-CIDR6" => ("source_ip_cidr", vec![payload.to_string()]),
+            "DST-PORT" => ("port", vec![payload.to_string()]),
+            "SRC-PORT" => ("source_port", vec![payload.to_string()]),
+            "GEOSITE" => ("rule_set", vec![format!("geosite-{}", payload)]),
+            "GEOIP" => (
+                "rule_set",
+                vec![format!("geoip-{}", payload.to_ascii_lowercase())],
+            ),
+            "MATCH" => ("match", vec![target.to_string()]),
+            other => (other, vec![payload.to_string()]),
+        };
+        let matcher = RouteMatcher {
+            kind: kind.to_string(),
+            values,
+        };
+        let raw = serde_json::json!({
+            "type": rule_type,
+            "payload": payload,
+            "target": target,
+            "options": options,
+        })
+        .to_string();
+        rules.push(RouteRule {
+            index,
+            action: action.to_string(),
+            outbound,
+            matchers: vec![matcher],
+            raw,
+        });
+    }
+    RouteRuleList { rules }
 }
 
 #[cfg(test)]

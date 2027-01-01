@@ -29,7 +29,7 @@ void backendKeys
 
 describe('APP_CONFIG_FIELDS 声明完整性', () => {
   it('字段数与实际声明一致', () => {
-    expect(APP_CONFIG_FIELD_NAMES).toHaveLength(54)
+    expect(APP_CONFIG_FIELD_NAMES).toHaveLength(55)
   })
 
   it('字段名无重复', () => {

@@ -114,7 +114,7 @@ jobs:
         # 没有内核时该测试会被跳过，转换字段级的回归就守不住。
         # 版本必须钉死：门禁要校验的是用户实际运行的内核版本，
         # 用"最新稳定版"会让门禁在 1.15 上跑，而用户跑的是 1.14.4。
-        run: node scripts/fetch-kernel.mjs --platform linux --arch amd64 --version 1.14.4
+        run: node scripts/fetch-kernel.mjs --platform linux --arch amd64 --version 1.14.4 --kernel sing-box
 
       - name: Rust test
         # 必须带 --workspace：否则 singbox-core 的 171 个测试（含 3 个黄金样本守护）不会执行

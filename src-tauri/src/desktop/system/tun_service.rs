@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use tracing::{info, warn};
 
 pub const SERVICE_LABEL: &str = "cn.moncn.singbox.tun-helper";
-pub const HELPER_PROTOCOL_VERSION: u32 = 1;
+pub const HELPER_PROTOCOL_VERSION: u32 = 2;
 pub const HELPER_VERSION: &str = "0.1.0";
 pub const NOT_READY_MARKER: &str = "TUN_SERVICE_NOT_READY";
 
@@ -83,6 +83,8 @@ struct HelperRequest<'a> {
     config_path: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     work_dir: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kernel: Option<&'a str>,
 }
 
 trait Duplex: Read + Write + Send + Sync {}
@@ -156,11 +158,12 @@ fn one_shot(request: &HelperRequest<'_>) -> Result<HelperReply, String> {
     read_reply(&mut reader)
 }
 
-pub fn ping_helper() -> Result<HelperPing, String> {
+pub fn ping_helper_for(kind: kernel_contract::KernelKind) -> Result<HelperPing, String> {
     let reply = one_shot(&HelperRequest {
         action: "ping",
         config_path: None,
         work_dir: None,
+        kernel: Some(kind.as_str()),
     })?;
     if !reply.ok {
         return Err(reply
@@ -172,6 +175,10 @@ pub fn ping_helper() -> Result<HelperPing, String> {
         version: reply.version.unwrap_or_default(),
         kernel_sha256: reply.kernel_sha256.unwrap_or_default(),
     })
+}
+
+pub fn ping_helper() -> Result<HelperPing, String> {
+    ping_helper_for(crate::shared::system::kernel_selection::cached_kind())
 }
 
 pub fn sha256_file(path: &Path) -> Result<String, String> {
@@ -193,11 +200,12 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 
 /// 服务已安装、运行中，且其 root/admin 副本与当前应用内核一致。
 pub fn helper_ready_for_current_kernel() -> bool {
-    let kernel_path = crate::constants::paths::get_kernel_path();
+    let kind = crate::shared::system::kernel_selection::cached_kind();
+    let kernel_path = crate::constants::paths::get_kernel_path_for(kind);
     let Ok(expected_sha) = sha256_file(&kernel_path) else {
         return false;
     };
-    match ping_helper() {
+    match ping_helper_for(kind) {
         Ok(ping) => {
             ping.protocol == HELPER_PROTOCOL_VERSION
                 && ping.version == HELPER_VERSION
@@ -326,8 +334,37 @@ pub fn build_macos_install_script(
     owner_uid: u32,
     owner_gid: u32,
 ) -> String {
+    build_macos_install_script_with_kernels(
+        helper_source,
+        &[kernel_source.to_path_buf()],
+        owner_uid,
+        owner_gid,
+    )
+}
+
+pub fn build_macos_install_script_with_kernels(
+    helper_source: &Path,
+    kernels: &[PathBuf],
+    owner_uid: u32,
+    owner_gid: u32,
+) -> String {
     let helper_dst = format!("{}/{}", HELPER_DIR_MAC, HELPER_BINARY_NAME_MAC);
-    let kernel_dst = format!("{}/{}", HELPER_DIR_MAC, "sing-box");
+    let kernel_install_lines = kernels
+        .iter()
+        .map(|kernel_source| {
+            let name = kernel_source
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "sing-box".to_string());
+            let kernel_dst = format!("{}/{}", HELPER_DIR_MAC, name);
+            format!(
+                "install -o root -g wheel -m 0755 {} {}",
+                shell_quote(&kernel_source.to_string_lossy()),
+                shell_quote(&kernel_dst)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let plist = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -374,7 +411,7 @@ sleep 0.2
 rm -rf "$helper_dir"
 install -d -o root -g wheel -m 0755 "$helper_dir"
 install -o root -g wheel -m 0755 {helper_src_q} {helper_dst_q}
-install -o root -g wheel -m 0755 {kernel_src_q} {kernel_dst_q}
+{kernel_install_lines}
 cat > "$plist_path" <<'SINGBOX_TUN_HELPER_PLIST'
 {plist}SINGBOX_TUN_HELPER_PLIST
 chown root:wheel "$plist_path"
@@ -396,8 +433,7 @@ launchctl kickstart -k "system/$label" >/dev/null 2>&1 || true
         dir_q = shell_quote(HELPER_DIR_MAC),
         helper_src_q = shell_quote(&helper_source.to_string_lossy()),
         helper_dst_q = shell_quote(&helper_dst),
-        kernel_src_q = shell_quote(&kernel_source.to_string_lossy()),
-        kernel_dst_q = shell_quote(&kernel_dst),
+        kernel_install_lines = kernel_install_lines,
         plist = plist,
     )
 }
@@ -436,8 +472,37 @@ pub fn build_linux_install_script(
     owner_uid: u32,
     owner_gid: u32,
 ) -> String {
+    build_linux_install_script_with_kernels(
+        helper_source,
+        &[kernel_source.to_path_buf()],
+        owner_uid,
+        owner_gid,
+    )
+}
+
+pub fn build_linux_install_script_with_kernels(
+    helper_source: &Path,
+    kernels: &[PathBuf],
+    owner_uid: u32,
+    owner_gid: u32,
+) -> String {
     let helper_dst = format!("{}/singbox-tun-helper", LINUX_HELPER_DIR);
-    let kernel_dst = format!("{}/sing-box", LINUX_HELPER_DIR);
+    let kernel_install_lines = kernels
+        .iter()
+        .map(|kernel_source| {
+            let name = kernel_source
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "sing-box".to_string());
+            let kernel_dst = format!("{}/{}", LINUX_HELPER_DIR, name);
+            format!(
+                "install -o root -g root -m 0755 {} {}",
+                shell_quote(&kernel_source.to_string_lossy()),
+                shell_quote(&kernel_dst)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
     let unit = format!(
         r#"[Unit]
 Description=sing-box TUN helper
@@ -467,7 +532,7 @@ systemctl disable "$label.service" >/dev/null 2>&1 || true
 rm -rf "$helper_dir"
 install -d -o root -g root -m 0755 "$helper_dir"
 install -o root -g root -m 0755 {helper_src_q} {helper_dst_q}
-install -o root -g root -m 0755 {kernel_src_q} {kernel_dst_q}
+{kernel_install_lines}
 cat > "$unit_path" <<'SINGBOX_TUN_HELPER_UNIT'
 {unit}SINGBOX_TUN_HELPER_UNIT
 chown root:root "$unit_path"
@@ -481,8 +546,7 @@ systemctl restart "$label.service"
         dir_q = shell_quote(LINUX_HELPER_DIR),
         helper_src_q = shell_quote(&helper_source.to_string_lossy()),
         helper_dst_q = shell_quote(&helper_dst),
-        kernel_src_q = shell_quote(&kernel_source.to_string_lossy()),
-        kernel_dst_q = shell_quote(&kernel_dst),
+        kernel_install_lines = kernel_install_lines,
         unit = unit,
     )
 }
@@ -514,20 +578,49 @@ pub fn build_windows_install_script(
     install_dir: &Path,
     owner_sid: &str,
 ) -> String {
+    build_windows_install_script_with_kernels(
+        helper_source,
+        &[kernel_source.to_path_buf()],
+        install_dir,
+        owner_sid,
+    )
+}
+
+pub fn build_windows_install_script_with_kernels(
+    helper_source: &Path,
+    kernels: &[PathBuf],
+    install_dir: &Path,
+    owner_sid: &str,
+) -> String {
     let helper_dst = install_dir.join("singbox-tun-helper.exe");
-    let kernel_dst = install_dir.join("sing-box.exe");
     let binary_path = format!(
         "\"{}\" --service --owner-sid {}",
         helper_dst.display(),
         owner_sid
     );
+    let mut kernel_vars = String::new();
+    let mut copy_lines = String::new();
+    for (index, kernel_source) in kernels.iter().enumerate() {
+        let name = kernel_source
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "sing-box.exe".to_string());
+        let dst = install_dir.join(name);
+        kernel_vars.push_str(&format!(
+            "$kernel{index}Dst = {}\n$kernel{index}Src = {}\n",
+            ps_quote(&dst.to_string_lossy()),
+            ps_quote(&kernel_source.to_string_lossy()),
+        ));
+        copy_lines.push_str(&format!(
+            "            Copy-Item -LiteralPath $kernel{index}Src -Destination $kernel{index}Dst -Force\n"
+        ));
+    }
     format!(
         r#"$ErrorActionPreference = 'Stop'
 $serviceName = {service_q}
 $helperDir = {dir_q}
 $helperDst = {helper_dst_q}
-$kernelDst = {kernel_dst_q}
-$binaryPath = {binary_q}
+{kernel_vars}$binaryPath = {binary_q}
 $ownerSid = {owner_sid_q}
 $logPath = Join-Path $helperDir {log_name_q}
 function Fail([string]$message) {{
@@ -551,8 +644,7 @@ try {{
     for ($i = 0; $i -lt 10; $i++) {{
         try {{
             Copy-Item -LiteralPath {helper_src_q} -Destination $helperDst -Force
-            Copy-Item -LiteralPath {kernel_src_q} -Destination $kernelDst -Force
-            $copied = $true
+{copy_lines}            $copied = $true
             break
         }} catch {{
             Start-Sleep -Milliseconds 400
@@ -586,12 +678,12 @@ try {{
         service_q = ps_quote(SERVICE_LABEL),
         dir_q = ps_quote(&install_dir.to_string_lossy()),
         helper_dst_q = ps_quote(&helper_dst.to_string_lossy()),
-        kernel_dst_q = ps_quote(&kernel_dst.to_string_lossy()),
+        kernel_vars = kernel_vars,
+        copy_lines = copy_lines,
         binary_q = ps_quote(&binary_path),
         owner_sid_q = ps_quote(owner_sid),
         log_name_q = ps_quote(WINDOWS_INSTALL_LOG_NAME),
         helper_src_q = ps_quote(&helper_source.to_string_lossy()),
-        kernel_src_q = ps_quote(&kernel_source.to_string_lossy()),
     )
 }
 
@@ -774,8 +866,9 @@ fn run_admin_script(script: &str, action: &str) -> Result<(), String> {
 
 fn wait_until_ready(timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
+    let kind = crate::shared::system::kernel_selection::cached_kind();
     while Instant::now() < deadline {
-        if let Ok(ping) = ping_helper() {
+        if let Ok(ping) = ping_helper_for(kind) {
             if ping.protocol == HELPER_PROTOCOL_VERSION && ping.version == HELPER_VERSION {
                 return true;
             }
@@ -786,32 +879,38 @@ fn wait_until_ready(timeout: Duration) -> bool {
 }
 
 fn install_service_blocking() -> Result<(), String> {
-    let kernel_source = crate::constants::paths::get_kernel_path();
-    if !kernel_source.is_file() {
-        return Err(format!(
-            "内核文件不存在，无法安装 TUN 辅助服务: {}",
-            kernel_source.display()
-        ));
+    let kernels: Vec<PathBuf> = kernel_contract::KernelKind::ALL
+        .into_iter()
+        .map(crate::constants::paths::get_kernel_path_for)
+        .filter(|path| path.is_file())
+        .collect();
+    if kernels.is_empty() {
+        return Err("未检测到任何已安装的内核，无法安装 TUN 辅助服务".to_string());
     }
     let helper_source = helper_binary_source()?;
     #[cfg(target_os = "macos")]
-    let script = build_macos_install_script(
+    let script = build_macos_install_script_with_kernels(
         &helper_source,
-        &kernel_source,
+        &kernels,
         nix::unistd::getuid().as_raw(),
         nix::unistd::getgid().as_raw(),
     );
     #[cfg(target_os = "linux")]
-    let script = build_linux_install_script(
+    let script = build_linux_install_script_with_kernels(
         &helper_source,
-        &kernel_source,
+        &kernels,
         nix::unistd::getuid().as_raw(),
         nix::unistd::getgid().as_raw(),
     );
     #[cfg(windows)]
     let script = {
         let sid = current_user_sid()?;
-        build_windows_install_script(&helper_source, &kernel_source, &windows_install_dir(), &sid)
+        build_windows_install_script_with_kernels(
+            &helper_source,
+            &kernels,
+            &windows_install_dir(),
+            &sid,
+        )
     };
     info!("准备安装/更新 TUN 辅助服务（将弹出一次管理员授权）");
     run_admin_script(&script, "install")?;
@@ -883,7 +982,11 @@ pub struct HelperSession {
 }
 
 impl HelperSession {
-    pub fn start(config_path: &Path, work_dir: &Path) -> Result<Self, String> {
+    pub fn start_for_kernel(
+        kind: kernel_contract::KernelKind,
+        config_path: &Path,
+        work_dir: &Path,
+    ) -> Result<Self, String> {
         let transport = connect_transport()?;
         let mut reader = BufReader::new(transport);
         let config_str = config_path.to_string_lossy().to_string();
@@ -892,6 +995,7 @@ impl HelperSession {
             action: "start",
             config_path: Some(&config_str),
             work_dir: Some(&work_str),
+            kernel: Some(kind.as_str()),
         };
         write_request(&mut reader, &request)?;
         let reply = read_reply(&mut reader)?;
@@ -920,6 +1024,7 @@ impl HelperSession {
             action: "status",
             config_path: None,
             work_dir: None,
+            kernel: None,
         };
         if write_request(&mut self.reader, &request).is_err() {
             return false;
@@ -935,6 +1040,7 @@ impl HelperSession {
             action: "stop",
             config_path: None,
             work_dir: None,
+            kernel: None,
         };
         write_request(&mut self.reader, &request)?;
         let reply = read_reply(&mut self.reader)?;
@@ -966,6 +1072,7 @@ pub async fn cleanup_legacy_kernels() {
             action: "cleanup",
             config_path: None,
             work_dir: None,
+            kernel: None,
         })
     })
     .await;
@@ -985,6 +1092,10 @@ mod tests {
     use super::*;
 
     fn assert_sh_syntax(script: &str, tag: &str) {
+        if !cfg!(unix) {
+            let _ = (script, tag);
+            return;
+        }
         let path = std::env::temp_dir().join(format!(
             "sbw-service-script-{}-{}.sh",
             tag,

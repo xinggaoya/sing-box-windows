@@ -3,6 +3,8 @@ import { APP_EVENTS } from '@/constants/events'
 import { eventService } from '@/services/event-service'
 import type { KernelDownloadPayload } from '@/services/kernel-service'
 import { systemService } from '@/services/system-service'
+import type { KernelKind } from '@/types/generated/KernelKind'
+import { formatBytes, formatSpeed } from '@/utils'
 
 interface MessageApiLike {
   success: (content: string) => void
@@ -11,8 +13,9 @@ interface MessageApiLike {
 
 interface UseKernelDownloadOptions {
   selectedVersion: Ref<string | undefined>
+  kernel: Ref<KernelKind>
   message: MessageApiLike
-  t: (key: string) => string
+  t: (key: string, params?: Record<string, string | number>) => string
   checkKernelInstallation: () => Promise<unknown> | unknown
 }
 
@@ -53,7 +56,23 @@ export const useKernelDownload = (options: UseKernelDownloadOptions) => {
       if (typeof data.progress === 'number') {
         downloadProgress.value = Math.min(100, Math.max(0, data.progress))
       }
-      if (data.message) {
+      const hasTransferStats =
+        data.status === 'downloading' &&
+        typeof data.downloaded_bytes === 'number' &&
+        typeof data.speed_bps === 'number'
+      if (hasTransferStats) {
+        const downloaded = formatBytes(data.downloaded_bytes)
+        const speed = formatSpeed(data.speed_bps ?? 0)
+        const totalBytes = data.total_bytes ?? 0
+        downloadMessage.value =
+          totalBytes > 0
+            ? options.t('setting.kernel.downloadingProgressWithTotal', {
+                downloaded,
+                total: formatBytes(totalBytes),
+                speed,
+              })
+            : options.t('setting.kernel.downloadingProgress', { downloaded, speed })
+      } else if (data.message) {
         downloadMessage.value = data.message
       }
 
@@ -76,7 +95,7 @@ export const useKernelDownload = (options: UseKernelDownloadOptions) => {
     })
 
     try {
-      await systemService.downloadKernel(options.selectedVersion.value)
+      await systemService.downloadKernel(options.selectedVersion.value, options.kernel.value)
 
       // 后端若未推送 completed，也做一次兜底检查。
       if (!downloadCompleted) {
