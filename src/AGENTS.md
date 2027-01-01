@@ -71,7 +71,7 @@ pnpm type-check
 
 - `main.ts` 仅做壳层初始化；真实业务启动在 `boot/useAppBootstrap.ts`。
 - 大文件热点集中在 `views/` 与 `services/kernel-service.ts`，改动前先查现有模式。
-- **API 协议已切换**：内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_route_rules`、`select_outbound`、`url_test`、`network_quality_test`、`close_connection`、`get_clash_mode_status` 等）。**注意：上游 `daemon.StartedService` 没有 `GetRules` / `GetServices` / `NetworkQualityTest`**，调用不存在的方法会被客户端吞成「空结果」，详见 `docs/sing-box-api-migration.md`。
+- **API 协议已切换**：内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_route_rules`、`select_outbound`、`url_test`、`network_quality_test`、`stun_test`、`clear_logs`、`get_default_log_level`、`close_connection`、`get_clash_mode_status` 等）。**注意：上游 `daemon.StartedService` 没有 `GetRules` / `GetServices` / unary `NetworkQualityTest`**，调用不存在的方法会被客户端吞成「空结果」，详见 `docs/sing-box-api-migration.md`。日志流会推送 `log-reset` 事件（首帧基线 / 内核重启 / ClearLogs），`LogStore` 据此清空本地列表并记录 `kernelLogLevel`；连接事件由后端有状态聚合后以完整 `connections-data` 快照推送，前端无需自行处理增量事件。
 - **规则页（只读）+ 自定义规则 CRUD**：`RulesView.vue` 上半部调 `get_route_rules`（读**活动配置文件**的 `route.rules`）展示路由规则（只读），下半部是 `components/rules/CustomRulePanel.vue` 的自定义规则 CRUD（走文件+重启，`services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`）。服务状态（Tailscale/USBIP/OpenConnect/OpenVPN）改为订阅后端 `services-data` 事件。代理提供者管理仍未实现（gRPC API 未暴露），详见 `docs/sing-box-api-migration.md`。
 - **跨语言类型已统一**：`src/types/generated/` 是 ts-rs 生成的**唯一事实来源**（git 跟踪）；前端不得手写后端结构体对应的 interface，漂移由 `src/types/generated/grpc-types.test.ts` 守护。
 - **运行态数据通道**：后端 gRPC 订阅 → Tauri event → `event-service.ts`；前端无独立 websocket-service，事件名必须用 `constants/events.ts` 常量。

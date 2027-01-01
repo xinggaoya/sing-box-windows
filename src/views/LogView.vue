@@ -181,6 +181,7 @@ import { useSortableGroupedList } from '@/composables/useSortableGroupedList'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useI18n } from 'vue-i18n'
 import { formatDateTime, formatDate as formatLocalDate } from '@/utils'
+import { proxyService } from '@/services/proxy-service'
 
 /** 日志排序字段（与 LogStore.sortKey 的持久化类型一致） */
 type LogSortKey = 'seq' | 'type' | 'timestamp'
@@ -253,7 +254,13 @@ const { sorted: sortedLogs, groups: groupedLogs } = useSortableGroupedList<LogEn
   getGroupKey: (log, key) => (key === 'type' ? log.type : formatDate(log.timestamp)),
 })
 
-const clearLogs = () => {
+const clearLogs = async () => {
+  try {
+    // 内核侧清空是尽力而为：内核未运行时仍允许清空本地展示。
+    await proxyService.clearLogs()
+  } catch (error) {
+    console.warn('[LogView] clear_logs failed:', error)
+  }
   logStore.clearLogs()
   message.success(t('log.clearedSuccess'))
 }

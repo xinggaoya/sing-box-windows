@@ -13,8 +13,11 @@ import type { OutboundList } from '@/types/generated/OutboundList'
 import type { RouteRuleList } from '@/types/generated/RouteRuleList'
 import type { ServiceStatusSnapshot } from '@/types/generated/ServiceStatusSnapshot'
 import type { NetworkQualityResult } from '@/types/generated/NetworkQualityResult'
+import type { NetworkQualityTestRequest } from '@/types/generated/NetworkQualityTestRequest'
+import type { StunTestResult } from '@/types/generated/StunTestResult'
 import type { ClashModeStatus } from '@/types/generated/ClashModeStatus'
 import type { DeprecatedWarnings } from '@/types/generated/DeprecatedWarnings'
+import type { LogLevel } from '@/types/generated/LogLevel'
 
 export type { Groups, Group, GroupItem, OutboundList, RouteRuleList, ServiceStatusSnapshot }
 
@@ -167,8 +170,29 @@ export class ProxyService {
   }
 
   /** 网络质量测试（NetworkQualityTest）：RTT / 上下行带宽与延迟 */
-  async networkQualityTest(): Promise<NetworkQualityResult> {
-    return invokeWithAppContext<NetworkQualityResult>('network_quality_test')
+  async networkQualityTest(request?: NetworkQualityTestRequest): Promise<NetworkQualityResult> {
+    return request
+      ? invokeWithAppContext<NetworkQualityResult>('network_quality_test', { request })
+      : invokeWithAppContext<NetworkQualityResult>('network_quality_test')
+  }
+
+  /** STUN / NAT 类型探测（StartSTUNTest） */
+  async stunTest(server?: string, outboundTag?: string): Promise<StunTestResult> {
+    return invokeWithAppContext<StunTestResult>('stun_test', {
+      server,
+      outboundTag,
+      outbound_tag: outboundTag,
+    })
+  }
+
+  /** 清空内核日志缓冲（ClearLogs）；内核会推送 reset 帧同步清空前端列表 */
+  async clearLogs(): Promise<void> {
+    return invokeWithAppContext<void>('clear_logs')
+  }
+
+  /** 获取内核当前默认日志级别（GetDefaultLogLevel） */
+  async getDefaultLogLevel(): Promise<LogLevel> {
+    return invokeWithAppContext<LogLevel>('get_default_log_level')
   }
 
   /** 获取已弃用字段告警（GetDeprecatedWarnings） */

@@ -99,6 +99,19 @@ export class EventService {
   }
 
   /**
+   * 监听日志重置事件（首帧基线 / 内核重启 / ClearLogs）
+   */
+  public async onLogReset(
+    callback: (data: AppEventPayloads[typeof APP_EVENTS.logReset]) => void,
+  ): Promise<() => void> {
+    const unlisten = await listen(APP_EVENTS.logReset, (event) => {
+      callback(event.payload as AppEventPayloads[typeof APP_EVENTS.logReset])
+    })
+    const id = this.registerListener(APP_EVENTS.logReset, unlisten)
+    return () => this.removeEventListenerById(APP_EVENTS.logReset, id)
+  }
+
+  /**
    * 监听连接数据事件
    */
   public async onConnectionsData(

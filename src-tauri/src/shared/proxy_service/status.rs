@@ -4,6 +4,7 @@
 //! 不在本模块自行判断「进程是否在跑」。
 
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
+use crate::singbox_api::NetworkQualityTestRequest;
 use tauri::AppHandle;
 
 use super::grpc_bridge::make_handle_async;
@@ -12,12 +13,31 @@ use super::grpc_bridge::make_handle_async;
 #[tauri::command]
 pub async fn network_quality_test(
     app_handle: AppHandle,
+    request: Option<NetworkQualityTestRequest>,
 ) -> Result<crate::singbox_api::NetworkQualityResult, String> {
     let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
+    let request = request.unwrap_or_default();
     handle
-        .network_quality_test()
+        .network_quality_test_with_options(&request)
         .await
         .map_err(|e| format!("网络质量测试失败: {}", e))
+}
+
+/// STUN / NAT 类型探测（`StartSTUNTest` server-streaming 取最终帧）。
+#[tauri::command]
+pub async fn stun_test(
+    app_handle: AppHandle,
+    server: Option<String>,
+    outbound_tag: Option<String>,
+) -> Result<crate::singbox_api::StunTestResult, String> {
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
+    handle
+        .stun_test(
+            server.as_deref().unwrap_or_default(),
+            outbound_tag.as_deref().unwrap_or_default(),
+        )
+        .await
+        .map_err(|e| format!("STUN 测试失败: {}", e))
 }
 
 /// 获取内核完整状态(sing-box 1.14+ 走 gRPC unary 探测,不用 streaming,
@@ -93,7 +113,7 @@ pub async fn kernel_get_status_enhanced_v2(
     );
 
     // 3) gRPC GetVersion 探测(决定 api_ready 和 kernel_state)
-    let (api_ready, kernel_state_str, error_msg, version) = if process_running {
+    let (api_ready, kernel_state_str, error_msg, version, api_version) = if process_running {
         let handle = match make_handle_async(app_handle.clone()).await {
             Err(e) => {
                 tracing::warn!("status_v2: make_handle_async failed: {}", e);
@@ -109,9 +129,26 @@ pub async fn kernel_get_status_enhanced_v2(
         };
         let probe = tokio::time::timeout(Duration::from_secs(2), handle.get_version()).await;
         match probe {
-            Ok(Ok((v, _api))) => {
-                tracing::info!("[STATUS_V2_BUILD] gRPC GetVersion OK -> {}", v);
-                (true, "running".to_string(), None, Some(v))
+            Ok(Ok((v, api))) => {
+                tracing::info!(
+                    "[STATUS_V2_BUILD] gRPC GetVersion OK -> {} (apiVersion={})",
+                    v,
+                    api
+                );
+                if !crate::singbox_api::is_supported_api_version(api) {
+                    tracing::warn!(
+                        "内核 gRPC API 版本 {} 低于最低支持版本 {}，部分功能不可用",
+                        api,
+                        crate::singbox_api::MIN_API_VERSION
+                    );
+                } else if api > crate::singbox_api::LATEST_VERIFIED_API_VERSION {
+                    tracing::warn!(
+                        "内核 gRPC API 版本 {} 高于已核对版本 {}，可能存在尚未适配的变更",
+                        api,
+                        crate::singbox_api::LATEST_VERIFIED_API_VERSION
+                    );
+                }
+                (true, "running".to_string(), None, Some(v), Some(api))
             }
             Ok(Err(e)) => {
                 tracing::warn!("[STATUS_V2_BUILD] gRPC GetVersion Err: {} (端口通但 gRPC 失败 — sing-box 启动早期?)", e);
@@ -119,6 +156,7 @@ pub async fn kernel_get_status_enhanced_v2(
                     false,
                     "starting".to_string(),
                     Some(format!("gRPC 探测失败: {}", e)),
+                    None,
                     None,
                 )
             }
@@ -131,12 +169,13 @@ pub async fn kernel_get_status_enhanced_v2(
                     "starting".to_string(),
                     Some("gRPC 探测超时(2s)".to_string()),
                     None,
+                    None,
                 )
             }
         }
     } else {
         tracing::warn!("[STATUS_V2_BUILD] TCP 端口都不通 → sing-box 真的没启动");
-        (false, "stopped".to_string(), None, None)
+        (false, "stopped".to_string(), None, None, None)
     };
 
     // 4) 同步 readiness
@@ -161,6 +200,8 @@ pub async fn kernel_get_status_enhanced_v2(
         "api_ready": api_ready,
         "websocket_ready": api_ready,
         "version": version,
+        "api_version": api_version,
+        "api_supported": api_version.map(crate::singbox_api::is_supported_api_version),
         "installed": installation.state.is_installed(),
         "installed_version": installation.version,
         "install_state": installation.state,

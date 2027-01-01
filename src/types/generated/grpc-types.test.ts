@@ -181,9 +181,12 @@ describe('ts-rs 生成类型', () => {
       'ServiceStatus',
       'ServiceStatusSnapshot',
       'NetworkQualityResult',
+      'NetworkQualityTestRequest',
+      'StunTestResult',
       'DeprecatedWarning',
       'DeprecatedWarnings',
       'ClashModeStatus',
+      'ProcessInfo',
     ]) {
       expect(index.includes(`export type { ${name} }`), `index.ts 缺少 ${name} 导出`).toBe(true)
     }

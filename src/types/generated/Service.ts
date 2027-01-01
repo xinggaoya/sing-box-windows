@@ -32,4 +32,8 @@ detail: string,
 /**
  * 设备数（仅 USB/IP 服务有；其余为 None）
  */
-device_count: number | null, };
+device_count: number | null, 
+/**
+ * USB/IP 服务是否以只读模式共享（1.15+ 新增字段，旧内核恒为 false）
+ */
+read_only: boolean, };

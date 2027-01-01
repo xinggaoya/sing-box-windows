@@ -1,5 +1,14 @@
 # 更新日志
 
+## [未发布]
+
+### ✨ 新功能
+
+- **对齐 sing-box gRPC API（稳定版 1.14.13 / API 4，前向核对 1.15-beta / API 7）**：协议层补齐日志管理（`GetDefaultLogLevel`、`ClearLogs`）、`StartSTUNTest`、ClashMode/通知订阅、Tailscale 控制（Ping/出口节点/登出/证书，以及 1.15 的重新认证）、OpenConnect/OpenVPN 认证提交与取消，共覆盖 34/42 个稳定版方法。连接、日志与网络质量消息补齐此前漏解码的字段：`Connection.chainList`/`processInfo`、`Log.defaultLevel`、`NetworkQualityTest` 五个请求参数与四项精度、`USBIPServerStatus.readOnly`。新增 API 版本能力判断，状态接口返回 `api_version`/`api_supported`；仅 1.15 存在的接口（如 `TailscaleReauthenticate`）需先做版本门控。
+- **日志清空与内核日志流同步**：日志页「清空」会调用内核 `ClearLogs` 并清空前端列表；内核推送 `reset=true` 的日志帧（首次订阅 / 内核重启 / 清空日志）时前端会先清空本地列表再接收历史日志，修复重连后历史日志重复叠加的问题；1.15 的默认日志级别也会随事件记录到 `LogStore.kernelLogLevel`。
+- **连接页数据补齐与增量事件修正**：后端改为按 `reset/NEW/UPDATE/CLOSED` 维护活跃连接集合，每帧输出完整快照（修复事件一到其余连接从界面消失、纯流量 UPDATE 帧被丢弃导致速度不刷新）；进程、实际出站链路、源/目的端口、入站名/用户/UID 现在来自协议真实字段（此前进程与端口为空、链路靠字符串猜测）。
+- **网络诊断接口扩展**：`network_quality_test` 可选出站、配置 URL、串行测量、最大时长与 HTTP/3 参数；新增 `stun_test` 命令与前端 `proxyService.stunTest()` 用于 NAT 类型探测（协议 + 命令已就绪，诊断界面暂未新增入口）。
+
 ## [v2.7.0] - 2026-12-31
 
 ### ✨ 新功能

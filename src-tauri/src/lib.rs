@@ -428,7 +428,10 @@ pub fn run() {
             crate::shared::proxy_service::grpc_bridge::get_outbounds,
             crate::shared::proxy_service::grpc_bridge::get_deprecated_warnings,
             crate::shared::proxy_service::grpc_bridge::probe_service_status,
+            crate::shared::proxy_service::grpc_bridge::clear_logs,
+            crate::shared::proxy_service::grpc_bridge::get_default_log_level,
             crate::shared::proxy_service::status::network_quality_test,
+            crate::shared::proxy_service::status::stun_test,
             // Network - Subscription service commands
             crate::shared::subscription::subscription_service::download_subscription,
             crate::shared::subscription::subscription_service::add_manual_subscription,

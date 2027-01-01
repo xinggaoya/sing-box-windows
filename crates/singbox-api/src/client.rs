@@ -25,7 +25,38 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use super::proto::{decode_error_to_string, Decoder};
-use super::types::{ClashModeStatus, ConnectionEvents, Groups, Log, Status};
+use super::types::{
+    ClashMode, ClashModeStatus, ConnectionEvents, Groups, Log, LogLevel, NetworkQualityResult,
+    NetworkQualityTestRequest, NotificationEvent, Status, StunTestResult, TailscaleCertificate,
+    TailscalePingResponse,
+};
+
+/// sing-box 1.14.x（当前稳定版）gRPC API 版本号。
+pub const API_VERSION_1_14: i32 = 4;
+/// sing-box 1.15.x（beta/testing）gRPC API 版本号。
+///
+/// 1.15 新增了 `Log.defaultLevel`、`USBIPServerStatus.readOnly`、
+/// `TailscaleReauthenticate`、NetBird、统一 VPN 状态/认证接口等；
+/// `ApiClientHandle` 已按这些消息的字段号解码，新增字段在旧内核上缺省。
+pub const API_VERSION_1_15: i32 = 7;
+/// 本 crate 覆盖的最低 API 版本（sing-box 1.14+ 才提供 `type: "api"`）。
+pub const MIN_API_VERSION: i32 = API_VERSION_1_14;
+/// 本 crate 已核对并覆盖的最高 API 版本。
+pub const LATEST_VERIFIED_API_VERSION: i32 = API_VERSION_1_15;
+
+/// 内核报告的 API 版本是否在本 crate 支持范围内（只要求不低于 1.14 的 API 4；
+/// 更高的版本通常是向后兼容的新增字段/方法，应当继续可读并记录告警）。
+pub fn is_supported_api_version(api_version: i32) -> bool {
+    api_version >= MIN_API_VERSION
+}
+
+/// 版本能力判断：调用仅在某个 API 版本之后才存在的方法前使用。
+///
+/// 例如 `TailscaleReauthenticate` 只在 API 7（1.15+）中存在；
+/// 直接调用会让旧内核返回 `UNIMPLEMENTED`，UI 应先用版本信息做门控。
+pub fn api_version_at_least(api_version: i32, required: i32) -> bool {
+    api_version >= required
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -165,6 +196,22 @@ impl ApiClientHandle {
         let resp = self.unary("GetDeprecatedWarnings", &[]).await?;
         super::proto::decode_deprecated_warnings(&resp)
             .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
+    }
+
+    /// sing-box 1.14+：读取当前默认日志级别（GetDefaultLogLevel）
+    pub async fn get_default_log_level(&self) -> ApiResult<LogLevel> {
+        let resp = self.unary("GetDefaultLogLevel", &[]).await?;
+        super::proto::decode_default_log_level(&resp)
+            .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
+    }
+
+    /// sing-box 1.14+：清空内核侧日志环形缓冲（ClearLogs）
+    ///
+    /// 成功时内核会向 `SubscribeLog` 推送一条 `reset=true` 的空日志帧，
+    /// 前端应据此清空本地列表，而不是只清自己的缓存。
+    pub async fn clear_logs(&self) -> ApiResult<()> {
+        let _ = self.unary("ClearLogs", &[]).await?;
+        Ok(())
     }
 
     /// GetVersion
@@ -347,45 +394,281 @@ impl ApiClientHandle {
         Ok(ServiceSubscription { rx, _task: task })
     }
 
-    /// 网络质量测试：订阅 `StartNetworkQualityTest` 并取**最终帧**。
+    /// 网络质量测试（默认参数）：订阅 `StartNetworkQualityTest` 并取**最终帧**。
     ///
     /// ⚠️ 上游没有 `NetworkQualityTest` unary 方法，只有 server-streaming 版本。
-    pub async fn network_quality_test(&self) -> ApiResult<super::types::NetworkQualityResult> {
-        const TIMEOUT: Duration = Duration::from_secs(90);
-        let mut stream = self
+    pub async fn network_quality_test(&self) -> ApiResult<NetworkQualityResult> {
+        self.network_quality_test_with_options(&NetworkQualityTestRequest::default())
+            .await
+    }
+
+    /// 网络质量测试（可指定出站、串行测量、超时与 HTTP/3）。
+    ///
+    /// 上游 `NetworkQualityTestRequest` 字段：
+    /// 1 configURL / 2 outboundTag / 3 serial / 4 maxRuntimeSeconds / 5 http3。
+    pub async fn network_quality_test_with_options(
+        &self,
+        request: &NetworkQualityTestRequest,
+    ) -> ApiResult<NetworkQualityResult> {
+        let mut body = Vec::new();
+        if !request.config_url.is_empty() {
+            body.extend_from_slice(&encode_string_field(1, &request.config_url));
+        }
+        if !request.outbound_tag.is_empty() {
+            body.extend_from_slice(&encode_string_field(2, &request.outbound_tag));
+        }
+        if request.serial {
+            body.extend_from_slice(&encode_bool_field(3, true));
+        }
+        if request.max_runtime_seconds != 0 {
+            body.extend_from_slice(&encode_field_tag(4, 0));
+            body.extend_from_slice(&encode_varint_i64(request.max_runtime_seconds as i64));
+        }
+        if request.http3 {
+            body.extend_from_slice(&encode_bool_field(5, true));
+        }
+        self.stream_until_final(
+            "StartNetworkQualityTest",
+            body,
+            Duration::from_secs(90),
+            "network quality test",
+            |buf| {
+                let frame = super::proto::decode_network_quality_frame(buf)?;
+                Ok((frame.is_final, frame.error, frame.result))
+            },
+        )
+        .await
+    }
+
+    /// STUN 测试：探测外网地址、时延与 NAT 类型（`StartSTUNTest`，server-streaming）。
+    ///
+    /// `server` 为空时使用内核默认 STUN 服务器；`outbound_tag` 为空时使用默认出站。
+    pub async fn stun_test(&self, server: &str, outbound_tag: &str) -> ApiResult<StunTestResult> {
+        let mut body = Vec::new();
+        if !server.is_empty() {
+            body.extend_from_slice(&encode_string_field(1, server));
+        }
+        if !outbound_tag.is_empty() {
+            body.extend_from_slice(&encode_string_field(2, outbound_tag));
+        }
+        self.stream_until_final(
+            "StartSTUNTest",
+            body,
+            Duration::from_secs(30),
+            "stun test",
+            |buf| {
+                let frame = super::proto::decode_stun_frame(buf)?;
+                Ok((frame.is_final, frame.error, frame.result))
+            },
+        )
+        .await
+    }
+
+    /// 订阅 Clash 模式变化（`SubscribeClashMode`）。
+    ///
+    /// 上游推送的是 `ClashMode { mode = 3 }`；订阅建立后会立即收到当前模式。
+    pub async fn subscribe_clash_mode(&self) -> ApiResult<ClashModeSubscription> {
+        let stream = self
             .transport
-            .open_stream("StartNetworkQualityTest", Vec::new())
+            .open_stream("SubscribeClashMode", Vec::new())
             .await?;
-        let deadline = tokio::time::Instant::now() + TIMEOUT;
+        let (tx, rx) = mpsc::channel::<ClashMode>(8);
+        let task = tokio::spawn(spawn_clash_mode_loop(stream, tx));
+        Ok(ClashModeSubscription { rx, _task: task })
+    }
+
+    /// 订阅内核通知（`SubscribeNotifications`）。
+    ///
+    /// 上游会推送 oneof send/cancel；这是 1.14 已有的接口，旧实现完全没接。
+    pub async fn subscribe_notifications(&self) -> ApiResult<NotificationSubscription> {
+        let stream = self
+            .transport
+            .open_stream("SubscribeNotifications", Vec::new())
+            .await?;
+        let (tx, rx) = mpsc::channel::<NotificationEvent>(16);
+        let task = tokio::spawn(spawn_notification_loop(stream, tx));
+        Ok(NotificationSubscription { rx, _task: task })
+    }
+
+    /// Tailscale Ping（`StartTailscalePing`，server-streaming）。
+    ///
+    /// `peer_ip` 可以是 Tailscale IP 或 MagicDNS 名称（由内核解析）。
+    pub async fn start_tailscale_ping(
+        &self,
+        endpoint_tag: &str,
+        peer_ip: &str,
+    ) -> ApiResult<TailscalePingSubscription> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, peer_ip));
+        let stream = self
+            .transport
+            .open_stream("StartTailscalePing", body)
+            .await?;
+        let (tx, rx) = mpsc::channel::<TailscalePingResponse>(16);
+        let task = tokio::spawn(spawn_tailscale_ping_loop(stream, tx));
+        Ok(TailscalePingSubscription { rx, _task: task })
+    }
+
+    /// 设置 Tailscale 出口节点（`SetTailscaleExitNode`，`stable_id` 为空表示清除）。
+    pub async fn set_tailscale_exit_node(
+        &self,
+        endpoint_tag: &str,
+        stable_id: &str,
+    ) -> ApiResult<()> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, stable_id));
+        let _ = self.unary("SetTailscaleExitNode", &body).await?;
+        Ok(())
+    }
+
+    /// 登出 Tailscale 端点（`TailscaleLogout`）。
+    pub async fn tailscale_logout(&self, endpoint_tag: &str) -> ApiResult<()> {
+        let body = encode_string_field(1, endpoint_tag);
+        let _ = self.unary("TailscaleLogout", &body).await?;
+        Ok(())
+    }
+
+    /// 重新认证 Tailscale 端点（`TailscaleReauthenticate`，**仅 API 7 / 1.15+**）。
+    ///
+    /// 调用前请先用 [`api_version_at_least`] 检查内核 API 版本。
+    pub async fn tailscale_reauthenticate(&self, endpoint_tag: &str) -> ApiResult<()> {
+        let body = encode_string_field(1, endpoint_tag);
+        let _ = self.unary("TailscaleReauthenticate", &body).await?;
+        Ok(())
+    }
+
+    /// 获取 Tailscale 证书（`GetTailscaleCertificate`）。
+    pub async fn get_tailscale_certificate(
+        &self,
+        endpoint_tag: &str,
+        domain: &str,
+        min_validity_seconds: i64,
+    ) -> ApiResult<TailscaleCertificate> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, domain));
+        body.extend_from_slice(&encode_field_tag(3, 0));
+        body.extend_from_slice(&encode_varint_i64(min_validity_seconds));
+        let resp = self.unary("GetTailscaleCertificate", &body).await?;
+        super::proto::decode_tailscale_certificate(&resp)
+            .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))
+    }
+
+    /// 提交 OpenConnect 表单认证结果（`SubmitOpenConnectAuthResponse`）。
+    ///
+    /// 仅实现表单分支（form=3）；浏览器回调分支需要额外采集 URL/Cookie/Header，
+    /// 当前桌面端尚未提供对应 UI。
+    pub async fn submit_open_connect_auth_form(
+        &self,
+        endpoint_tag: &str,
+        challenge_id: &str,
+        values: &std::collections::BTreeMap<String, String>,
+    ) -> ApiResult<()> {
+        // OpenConnectAuthFormResponse { map<string, string> values = 1; }
+        let mut form = Vec::new();
+        for (key, value) in values {
+            let mut entry = encode_string_field(1, key);
+            entry.extend_from_slice(&encode_string_field(2, value));
+            // map entry 的线上形式：repeated message values=1，每条 entry 内 key=1 / value=2
+            form.extend_from_slice(&encode_field_tag(1, 2));
+            form.extend_from_slice(&encode_varint(entry.len() as u64));
+            form.extend_from_slice(&entry);
+        }
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, challenge_id));
+        body.extend_from_slice(&encode_field_tag(3, 2));
+        body.extend_from_slice(&encode_varint(form.len() as u64));
+        body.extend_from_slice(&form);
+        let _ = self.unary("SubmitOpenConnectAuthResponse", &body).await?;
+        Ok(())
+    }
+
+    /// 取消 OpenConnect 认证挑战（`CancelOpenConnectAuthChallenge`）。
+    pub async fn cancel_open_connect_auth_challenge(
+        &self,
+        endpoint_tag: &str,
+        challenge_id: &str,
+    ) -> ApiResult<()> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, challenge_id));
+        let _ = self.unary("CancelOpenConnectAuthChallenge", &body).await?;
+        Ok(())
+    }
+
+    /// 提交 OpenVPN 认证挑战响应（`SubmitOpenVPNChallengeResponse`）。
+    pub async fn submit_open_vpn_challenge(
+        &self,
+        endpoint_tag: &str,
+        challenge_id: &str,
+        username: &str,
+        password: &str,
+        secret: &str,
+    ) -> ApiResult<()> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, challenge_id));
+        body.extend_from_slice(&encode_string_field(3, username));
+        body.extend_from_slice(&encode_string_field(4, password));
+        body.extend_from_slice(&encode_string_field(5, secret));
+        let _ = self.unary("SubmitOpenVPNChallengeResponse", &body).await?;
+        Ok(())
+    }
+
+    /// 取消 OpenVPN 认证挑战（`CancelOpenVPNChallenge`）。
+    pub async fn cancel_open_vpn_challenge(
+        &self,
+        endpoint_tag: &str,
+        challenge_id: &str,
+    ) -> ApiResult<()> {
+        let mut body = encode_string_field(1, endpoint_tag);
+        body.extend_from_slice(&encode_string_field(2, challenge_id));
+        let _ = self.unary("CancelOpenVPNChallenge", &body).await?;
+        Ok(())
+    }
+
+    /// 订阅一条进度流并取 `is_final=true` 的最终帧。
+    ///
+    /// `decode` 返回 `(is_final, error, result)`；错误帧优先于最终帧处理。
+    async fn stream_until_final<T, F>(
+        &self,
+        method: &str,
+        body: Vec<u8>,
+        timeout: Duration,
+        label: &str,
+        decode: F,
+    ) -> ApiResult<T>
+    where
+        F: Fn(&[u8]) -> Result<(bool, String, T), super::proto::DecodeError>,
+    {
+        let mut stream = self.transport.open_stream(method, body).await?;
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Err(ApiError::Http(
-                    "network quality test timed out (90s)".to_string(),
-                ));
+                return Err(ApiError::Http(format!(
+                    "{label} timed out ({}s)",
+                    timeout.as_secs()
+                )));
             }
             let next = tokio::time::timeout(remaining, GrpcStream::next(&mut stream)).await;
             let frame = match next {
                 Ok(Ok(Some(buf))) => buf,
                 Ok(Ok(None)) => {
-                    return Err(ApiError::Http(
-                        "network quality test stream ended prematurely".to_string(),
-                    ));
+                    return Err(ApiError::Http(format!("{label} stream ended prematurely")));
                 }
                 Ok(Err(e)) => return Err(e),
                 Err(_) => {
-                    return Err(ApiError::Http(
-                        "network quality test timed out (90s)".to_string(),
-                    ));
+                    return Err(ApiError::Http(format!(
+                        "{label} timed out ({}s)",
+                        timeout.as_secs()
+                    )));
                 }
             };
-            let frame = super::proto::decode_network_quality_frame(&frame)
-                .map_err(|e| ApiError::Decode(decode_error_to_string(&e)))?;
-            if !frame.error.is_empty() {
-                return Err(ApiError::Http(frame.error));
+            let (is_final, error, result) =
+                decode(&frame).map_err(|e| ApiError::Decode(decode_error_to_string(&e)))?;
+            if !error.is_empty() {
+                return Err(ApiError::Http(error));
             }
-            if frame.is_final {
-                return Ok(frame.result);
+            if is_final {
+                return Ok(result);
             }
         }
     }
@@ -411,9 +694,9 @@ impl ApiClientHandle {
     /// 这是 sing-box 1.14 替代 experimental.clash_api HTTP /version 的官方方式。
     /// 拿到任一帧即返回 ServiceStatus{status, errorMessage}。
     ///
-    /// ⚠️ `SubscribeServiceStatus` **不保证立即推首帧**（只在状态变化时推），
-    /// 无限等待会让调用方卡到客户端 15s 总超时。这里给首帧单独设上限，
-    /// 超时按 `Idle` 返回并附说明，避免探测接口把整个 UI 拖死。
+    /// 上游 1.14.13 / 1.15 beta 的实现在订阅建立后会立即推送当前状态；
+    /// 这里仍给首帧单独设 3 秒上限，避免旧版本或异常内核只推变化帧时
+    /// 调用方卡到客户端 15s 总超时。超时按 `Idle` 返回并附说明。
     pub async fn probe_service_status(&self) -> ApiResult<super::types::ServiceStatusSnapshot> {
         const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(3);
         let mut sub = self.subscribe_service_status().await?;
@@ -428,9 +711,8 @@ impl ApiClientHandle {
             Ok(Err(e)) => Err(e),
             Err(_) => Ok(super::types::ServiceStatusSnapshot {
                 status: super::types::ServiceStatus::Idle,
-                error_message:
-                    "内核未在 3 秒内推送服务状态（SubscribeServiceStatus 不保证立即推帧）"
-                        .to_string(),
+                error_message: "内核未在 3 秒内推送服务状态（SubscribeServiceStatus 首帧超时）"
+                    .to_string(),
             }),
         }
     }
@@ -686,6 +968,60 @@ fn spawn_connections_loop<S: GrpcStream + Send + 'static>(
     })
 }
 
+fn spawn_clash_mode_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
+    tx: mpsc::Sender<ClashMode>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
+            match super::proto::decode_clash_mode(&buf) {
+                Ok(v) => {
+                    if tx.send(v).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => warn!("ClashMode decode error: {}", e),
+            }
+        }
+    })
+}
+
+fn spawn_notification_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
+    tx: mpsc::Sender<NotificationEvent>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
+            match super::proto::decode_notification_event(&buf) {
+                Ok(v) => {
+                    if tx.send(v).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => warn!("NotificationEvent decode error: {}", e),
+            }
+        }
+    })
+}
+
+fn spawn_tailscale_ping_loop<S: GrpcStream + Send + 'static>(
+    mut stream: S,
+    tx: mpsc::Sender<TailscalePingResponse>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Ok(Some(buf)) = GrpcStream::next(&mut stream).await {
+            match super::proto::decode_tailscale_ping_response(&buf) {
+                Ok(v) => {
+                    if tx.send(v).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => warn!("TailscalePing decode error: {}", e),
+            }
+        }
+    })
+}
+
 // ============ Subscription ============
 
 pub struct StatusSubscription {
@@ -870,6 +1206,75 @@ impl Drop for ConnectionsSubscription {
     }
 }
 
+/// `SubscribeClashMode` 订阅句柄
+pub struct ClashModeSubscription {
+    rx: mpsc::Receiver<ClashMode>,
+    _task: tokio::task::JoinHandle<std::result::Result<(), tokio::task::JoinError>>,
+}
+
+impl ClashModeSubscription {
+    pub async fn next(&mut self) -> ApiResult<Option<ClashMode>> {
+        Ok(self.rx.recv().await)
+    }
+    pub async fn close(mut self) {
+        self.rx.close();
+        self._task.abort();
+        let _ = (&mut self._task).await;
+    }
+}
+
+impl Drop for ClashModeSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+
+/// `SubscribeNotifications` 订阅句柄
+pub struct NotificationSubscription {
+    rx: mpsc::Receiver<NotificationEvent>,
+    _task: tokio::task::JoinHandle<std::result::Result<(), tokio::task::JoinError>>,
+}
+
+impl NotificationSubscription {
+    pub async fn next(&mut self) -> ApiResult<Option<NotificationEvent>> {
+        Ok(self.rx.recv().await)
+    }
+    pub async fn close(mut self) {
+        self.rx.close();
+        self._task.abort();
+        let _ = (&mut self._task).await;
+    }
+}
+
+impl Drop for NotificationSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+
+/// `StartTailscalePing` 订阅句柄
+pub struct TailscalePingSubscription {
+    rx: mpsc::Receiver<TailscalePingResponse>,
+    _task: tokio::task::JoinHandle<std::result::Result<(), tokio::task::JoinError>>,
+}
+
+impl TailscalePingSubscription {
+    pub async fn next(&mut self) -> ApiResult<Option<TailscalePingResponse>> {
+        Ok(self.rx.recv().await)
+    }
+    pub async fn close(mut self) {
+        self.rx.close();
+        self._task.abort();
+        let _ = (&mut self._task).await;
+    }
+}
+
+impl Drop for TailscalePingSubscription {
+    fn drop(&mut self) {
+        self._task.abort();
+    }
+}
+
 // ============ Request body 编码 ============
 
 /// protobuf 字段 tag = (field_number << 3) | wire_type
@@ -889,6 +1294,23 @@ pub fn encode_string(s: &str) -> Vec<u8> {
     let mut out = Vec::with_capacity(s.len() + 8);
     out.extend_from_slice(&encode_varint(s.len() as u64));
     out.extend_from_slice(s.as_bytes());
+    out
+}
+
+/// 编码一个完整的 string 字段：`tag(field, wire=2) + length + utf8 bytes`
+pub fn encode_string_field(field_number: u32, value: &str) -> Vec<u8> {
+    let mut out = encode_field_tag(field_number, 2);
+    out.extend_from_slice(&encode_string(value));
+    out
+}
+
+/// 编码一个完整的 bool 字段（proto3 默认值 false 在线上可省略；true 编码为 1）
+pub fn encode_bool_field(field_number: u32, value: bool) -> Vec<u8> {
+    if !value {
+        return Vec::new();
+    }
+    let mut out = encode_field_tag(field_number, 0);
+    out.extend_from_slice(&encode_varint(1));
     out
 }
 

@@ -88,6 +88,9 @@ pub struct Service {
     pub detail: String,
     /// 设备数（仅 USB/IP 服务有；其余为 None）
     pub device_count: Option<u32>,
+    /// USB/IP 服务是否以只读模式共享（1.15+ 新增字段，旧内核恒为 false）
+    #[serde(default)]
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
@@ -115,6 +118,53 @@ pub struct NetworkQualityResult {
     #[ts(type = "number")]
     pub upload_speed_bps: i64,
     pub upload_latency_ms: i32,
+    /// 以下精度字段为 1.14 起上游 `NetworkQualityTestProgress` 的 10~13 号字段，
+    /// 表示对应测量值的置信度（0~100）。旧版本缺失时按 0 处理。
+    pub download_capacity_accuracy: i32,
+    pub upload_capacity_accuracy: i32,
+    pub download_latency_accuracy: i32,
+    pub upload_latency_accuracy: i32,
+}
+
+/// `StartNetworkQualityTest` 的请求参数。
+///
+/// 上游 1.14 的请求并非空消息：字段 1 configURL / 2 outboundTag / 3 serial /
+/// 4 maxRuntimeSeconds / 5 http3。旧实现固定发送空请求，等于永远使用内核默认
+/// 出站与默认配置，无法指定节点、串行测量、限制时长或启用 HTTP/3。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(
+    export,
+    export_to = "../../../src/types/generated/NetworkQualityTestRequest.ts"
+)]
+#[serde(default, rename_all = "camelCase")]
+#[ts(rename_all = "camelCase")]
+pub struct NetworkQualityTestRequest {
+    /// 测速配置 URL；留空使用上游默认配置
+    pub config_url: String,
+    /// 指定出站 tag；留空使用默认出站
+    pub outbound_tag: String,
+    /// 是否串行测量（默认并行）
+    pub serial: bool,
+    /// 最长运行时间（秒）；0 表示上游默认
+    pub max_runtime_seconds: i32,
+    /// 是否允许 HTTP/3 测量
+    pub http3: bool,
+}
+
+/// `StartSTUNTest` 的最终结果（NAT 类型探测）。
+///
+/// 上游流式返回 `STUNTestProgress`，这里只保留 `isFinal=true` 帧中的结果字段。
+/// `nat_mapping` / `nat_filtering` 是上游 `common/stun` 的枚举值：
+/// 0 未知、2 endpoint-independent、3 address-dependent、4 address-and-port-dependent
+/// （具体取值由内核定义，前端按数字展示或做本地化映射，不在协议层翻译）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../../src/types/generated/StunTestResult.ts")]
+pub struct StunTestResult {
+    pub external_addr: String,
+    pub latency_ms: i32,
+    pub nat_mapping: i32,
+    pub nat_filtering: i32,
+    pub nat_type_supported: bool,
 }
 
 /// 网络质量测试的**一帧**进度（`NetworkQualityTestProgress`）。
@@ -127,6 +177,14 @@ pub struct NetworkQualityFrame {
     /// 是否为最后一帧
     pub is_final: bool,
     /// 内核报告的错误信息
+    pub error: String,
+}
+
+/// `StartSTUNTest` 的一帧进度（`STUNTestProgress`）。
+#[derive(Debug, Clone, Default)]
+pub struct StunTestFrame {
+    pub result: StunTestResult,
+    pub is_final: bool,
     pub error: String,
 }
 
@@ -217,6 +275,61 @@ pub struct LogEntry {
 pub struct Log {
     pub messages: Vec<LogEntry>,
     pub reset: bool,
+    /// 1.15+ 新增：当前默认日志级别（上游用 `optional` 表示是否携带）。
+    /// 1.14 的 `Log` 消息没有该字段，解码结果为 `None`。
+    #[serde(default)]
+    pub default_level: Option<LogLevel>,
+}
+
+/// `SubscribeClashMode` 推送的当前模式（`ClashMode.mode = 3`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClashMode {
+    pub mode: String,
+}
+
+/// 内核通知（`SubscribeNotifications` 的 send 分支）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Notification {
+    pub identifier: String,
+    pub type_name: String,
+    pub type_id: i32,
+    pub title: String,
+    pub subtitle: String,
+    pub body: String,
+    pub open_url: String,
+}
+
+/// 内核通知撤回（`SubscribeNotifications` 的 cancel 分支）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NotificationCancel {
+    pub identifier: String,
+    pub type_id: i32,
+}
+
+/// `SubscribeNotifications` 的事件（oneof send / cancel）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotificationEvent {
+    Send(Notification),
+    Cancel(NotificationCancel),
+}
+
+/// Tailscale Ping 的单次响应（`StartTailscalePing` 流）。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TailscalePingResponse {
+    pub latency_ms: f64,
+    pub is_direct: bool,
+    pub endpoint: String,
+    pub derp_region_id: i32,
+    pub derp_region_code: String,
+    pub error: String,
+    pub peer_relay: String,
+}
+
+/// Tailscale 证书签发结果（`GetTailscaleCertificate`）。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TailscaleCertificate {
+    pub certificate_pem: Vec<u8>,
+    pub private_key_pem: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq, TS)]
@@ -289,6 +402,23 @@ pub struct Connection {
     pub outbound: String,
     #[serde(default)]
     pub outbound_type: String,
+    /// 实际出站链路（上游 1.14 起提供；旧实现只从 outbound/from_outbound 猜测）
+    #[serde(default)]
+    pub chain_list: Vec<String>,
+    /// 进程信息（上游 1.14 起在 Connection 22 号字段提供）
+    #[serde(default)]
+    pub process_info: Option<ProcessInfo>,
+}
+
+/// 连接关联的进程信息（`Connection.processInfo`）。
+#[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "../../../src/types/generated/ProcessInfo.ts")]
+pub struct ProcessInfo {
+    pub process_id: u32,
+    pub user_id: i32,
+    pub user_name: String,
+    pub process_path: String,
+    pub package_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, TS)]

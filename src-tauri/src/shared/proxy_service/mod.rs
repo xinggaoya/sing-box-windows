@@ -10,6 +10,7 @@
 //! **不会**被 glob 再导出传递，因此 `lib.rs` 中的命令注册直接引用子模块路径
 //! （如 `proxy_service::grpc_bridge::get_groups`），而非经本文件转发。
 
+pub mod connection_state;
 pub mod custom_rule_crud;
 pub mod event_relay;
 pub mod grpc_bridge;

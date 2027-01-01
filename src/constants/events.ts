@@ -4,6 +4,7 @@ import type {
   TrafficDataPayload,
   ConnectionsDataPayload,
   LogEventPayload,
+  LogResetPayload,
   MemoryStatsPayload,
   KernelLifecyclePayload,
   KernelOperationEventPayload,
@@ -21,6 +22,7 @@ export const APP_EVENTS = {
   trafficData: 'traffic-data',
   memoryData: 'memory-data',
   logData: 'log-data',
+  logReset: 'log-reset',
   connectionsData: 'connections-data',
   groupsData: 'groups-data',
   servicesData: 'services-data',
@@ -54,6 +56,7 @@ export type AppEventPayloads = {
   [APP_EVENTS.trafficData]: TrafficDataPayload
   [APP_EVENTS.memoryData]: MemoryStatsPayload
   [APP_EVENTS.logData]: LogEventPayload
+  [APP_EVENTS.logReset]: LogResetPayload
   [APP_EVENTS.connectionsData]: ConnectionsDataPayload
   // groups-data 推送:对应后端 gRPC SubscribeGroups 的 Groups 结构
   [APP_EVENTS.groupsData]: { group: GroupsDataProxyGroup[] }

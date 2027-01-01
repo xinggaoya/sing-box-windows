@@ -36,19 +36,23 @@ pub mod transport;
 pub mod types;
 
 pub use client::{
-    encode_field_tag, encode_request_frame, encode_string, encode_varint, encode_varint_i64,
+    api_version_at_least, encode_bool_field, encode_field_tag, encode_request_frame, encode_string,
+    encode_string_field, encode_varint, encode_varint_i64, is_supported_api_version,
     parse_grpc_frames, parse_trailer_headers, read_frame, ApiClientConfig, ApiClientHandle,
-    ApiError, ApiResult, GroupsSubscription, GrpcFrame, GrpcFrames, GrpcTrailers,
-    ServiceStreamKind, ServiceSubscription,
+    ApiError, ApiResult, ClashModeSubscription, GroupsSubscription, GrpcFrame, GrpcFrames,
+    GrpcTrailers, NotificationSubscription, ServiceStreamKind, ServiceSubscription,
+    TailscalePingSubscription, API_VERSION_1_14, API_VERSION_1_15, LATEST_VERIFIED_API_VERSION,
+    MIN_API_VERSION,
 };
 #[cfg(feature = "grpc-web")]
 pub use transport::{grpc_web::HttpStream, GrpcWebTransport};
 pub use transport::{GrpcStream, GrpcTransport};
 pub use types::{
-    ClashModeStatus, Connection, ConnectionEvent, ConnectionEventType, ConnectionEvents,
+    ClashMode, ClashModeStatus, Connection, ConnectionEvent, ConnectionEventType, ConnectionEvents,
     DeprecatedWarning, DeprecatedWarnings, Group, GroupItem, Groups, Log, LogEntry, LogLevel,
-    NetworkQualityResult, OutboundList, Service, ServiceList, ServiceStatus, ServiceStatusSnapshot,
-    Status,
+    NetworkQualityResult, NetworkQualityTestRequest, Notification, NotificationCancel,
+    NotificationEvent, OutboundList, ProcessInfo, Service, ServiceList, ServiceStatus,
+    ServiceStatusSnapshot, Status, StunTestResult, TailscaleCertificate, TailscalePingResponse,
 };
 
 /// 上游 gRPC 服务全名。

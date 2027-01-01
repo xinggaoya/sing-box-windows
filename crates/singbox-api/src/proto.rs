@@ -9,9 +9,10 @@
 //! 参考：<https://protobuf.dev/programming-guides/encoding/>
 
 use super::types::{
-    ClashModeStatus, Connection, ConnectionEvent, ConnectionEventType, ConnectionEvents, Group,
-    GroupItem, Groups, Log, LogEntry, LogLevel, OutboundList, ServiceStatus, ServiceStatusSnapshot,
-    Status,
+    ClashMode, ClashModeStatus, Connection, ConnectionEvent, ConnectionEventType, ConnectionEvents,
+    Group, GroupItem, Groups, Log, LogEntry, LogLevel, Notification, NotificationCancel,
+    NotificationEvent, OutboundList, ProcessInfo, ServiceStatus, ServiceStatusSnapshot, Status,
+    TailscaleCertificate, TailscalePingResponse,
 };
 // 1.14 新增类型（ServiceList / NetworkQualityFrame）在 decoder 内 use，避免循环依赖
 
@@ -118,6 +119,22 @@ impl<'a> Decoder<'a> {
     /// 读取 i64（wire-type-0）
     pub fn read_i64(&mut self) -> Result<i64, DecodeError> {
         Ok(self.read_varint()? as i64)
+    }
+
+    /// 读取 double（wire-type-1，8 字节 little-endian）
+    pub fn read_f64(&mut self) -> Result<f64, DecodeError> {
+        if self.pos + 8 > self.buf.len() {
+            return Err(DecodeError::Underflow(self.pos));
+        }
+        let mut bytes = [0u8; 8];
+        bytes.copy_from_slice(&self.buf[self.pos..self.pos + 8]);
+        self.pos += 8;
+        Ok(f64::from_le_bytes(bytes))
+    }
+
+    /// 读取 bytes 字段（wire-type-2，返回拷贝）
+    pub fn read_bytes_vec(&mut self) -> Result<Vec<u8>, DecodeError> {
+        Ok(self.read_bytes()?.to_vec())
     }
 
     /// 跳过当前字段（按 wire type 处理）。
@@ -266,6 +283,10 @@ pub fn decode_log(buf: &[u8]) -> Result<Log, DecodeError> {
                 log.messages.push(decode_log_message(body)?);
             }
             (2, 0) => log.reset = dec.read_bool()?,
+            (3, 0) => {
+                // 1.15+ 的 optional LogLevel defaultLevel；旧版本不会出现该字段
+                log.default_level = Some(LogLevel::from(dec.read_i32()?));
+            }
             _ => dec.skip_field(wire)?,
         }
     }
@@ -361,10 +382,34 @@ fn decode_connection(buf: &[u8]) -> Result<Connection, DecodeError> {
             (18, 2) => c.rule = dec.read_string()?,
             (19, 2) => c.outbound = dec.read_string()?,
             (20, 2) => c.outbound_type = dec.read_string()?,
+            (21, 2) => c.chain_list.push(dec.read_string()?),
+            (22, 2) => {
+                let body = dec.read_bytes()?;
+                c.process_info = Some(decode_process_info(body)?);
+            }
             _ => dec.skip_field(wire)?,
         }
     }
     Ok(c)
+}
+
+fn decode_process_info(buf: &[u8]) -> Result<ProcessInfo, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut info = ProcessInfo::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 0) => info.process_id = dec.read_varint()? as u32,
+            (2, 0) => info.user_id = dec.read_i32()?,
+            (3, 2) => info.user_name = dec.read_string()?,
+            (4, 2) => info.process_path = dec.read_string()?,
+            (5, 2) => info.package_names.push(dec.read_string()?),
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(info)
 }
 
 pub fn decode_service_status(buf: &[u8]) -> Result<ServiceStatusSnapshot, DecodeError> {
@@ -436,6 +481,7 @@ pub fn decode_service_endpoints(
             let mut name = String::new();
             let mut state = String::new();
             let mut state_text = String::new();
+            let mut error = String::new();
             while !sdec.eof() {
                 let stag = sdec.read_varint()?;
                 let sfield = (stag >> 3) as u32;
@@ -444,6 +490,9 @@ pub fn decode_service_endpoints(
                     (1, 2) => name = sdec.read_string()?,
                     (2, 2) => state = sdec.read_string()?,
                     (3, 2) => state_text = sdec.read_string()?,
+                    // OpenConnect / OpenVPN 的 5 号字段是 error；
+                    // Tailscale 的 5 号字段是 networkName，不能当错误读。
+                    (5, 2) if service_type != "tailscale" => error = sdec.read_string()?,
                     _ => sdec.skip_field(swire)?,
                 }
             }
@@ -452,11 +501,16 @@ pub fn decode_service_endpoints(
                 r#type: service_type.to_string(),
                 running: service_state_is_running(service_type, &state),
                 detail: if state_text.is_empty() {
-                    state
+                    if error.is_empty() {
+                        state
+                    } else {
+                        error
+                    }
                 } else {
                     state_text
                 },
                 device_count: None,
+                read_only: false,
             });
         } else {
             dec.skip_field(wire)?;
@@ -482,6 +536,7 @@ pub fn decode_usbip_servers(buf: &[u8]) -> Result<Vec<super::types::Service>, De
             let mut sdec = Decoder::new(body);
             let mut server_tag = String::new();
             let mut device_count = 0usize;
+            let mut read_only = false;
             while !sdec.eof() {
                 let stag = sdec.read_varint()?;
                 let sfield = (stag >> 3) as u32;
@@ -493,6 +548,8 @@ pub fn decode_usbip_servers(buf: &[u8]) -> Result<Vec<super::types::Service>, De
                         let _ = sdec.read_bytes()?;
                         device_count += 1;
                     }
+                    // 1.15+ 新增：服务器是否以只读模式共享设备
+                    (3, 0) => read_only = sdec.read_bool()?,
                     _ => sdec.skip_field(swire)?,
                 }
             }
@@ -503,6 +560,7 @@ pub fn decode_usbip_servers(buf: &[u8]) -> Result<Vec<super::types::Service>, De
                 // 设备数走结构化字段：后端不拼带语言的句子，文案由前端语言包组装。
                 detail: String::new(),
                 device_count: Some(device_count as u32),
+                read_only,
             });
         } else {
             dec.skip_field(wire)?;
@@ -558,6 +616,10 @@ pub fn decode_network_quality_frame(
             }
             (8, 0) => frame.is_final = dec.read_bool()?,
             (9, 2) => frame.error = dec.read_string()?,
+            (10, 0) => frame.result.download_capacity_accuracy = dec.read_i32()?,
+            (11, 0) => frame.result.upload_capacity_accuracy = dec.read_i32()?,
+            (12, 0) => frame.result.download_latency_accuracy = dec.read_i32()?,
+            (13, 0) => frame.result.upload_latency_accuracy = dec.read_i32()?,
             _ => dec.skip_field(wire)?,
         }
     }
@@ -567,6 +629,169 @@ pub fn decode_network_quality_frame(
     }
     let _ = phase;
     Ok(frame)
+}
+
+/// 1.14 `StartSTUNTest` 的一帧进度解码。
+///
+/// `STUNTestProgress` 字段：phase=1 / externalAddr=2 / latencyMs=3 /
+/// natMapping=4 / natFiltering=5 / isFinal=6 / error=7 / natTypeSupported=8
+pub fn decode_stun_frame(buf: &[u8]) -> Result<super::types::StunTestFrame, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut frame = super::types::StunTestFrame::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 0) => {
+                let _phase = dec.read_i32()?;
+            }
+            (2, 2) => frame.result.external_addr = dec.read_string()?,
+            (3, 0) => frame.result.latency_ms = dec.read_i32()?,
+            (4, 0) => frame.result.nat_mapping = dec.read_i32()?,
+            (5, 0) => frame.result.nat_filtering = dec.read_i32()?,
+            (6, 0) => frame.is_final = dec.read_bool()?,
+            (7, 2) => frame.error = dec.read_string()?,
+            (8, 0) => frame.result.nat_type_supported = dec.read_bool()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(frame)
+}
+
+/// `GetDefaultLogLevel` 解码：`DefaultLogLevel { LogLevel level = 1 }`
+pub fn decode_default_log_level(buf: &[u8]) -> Result<LogLevel, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut level = LogLevel::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 0) => level = LogLevel::from(dec.read_i32()?),
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(level)
+}
+
+/// `SubscribeClashMode` 解码：`ClashMode { string mode = 3 }`
+pub fn decode_clash_mode(buf: &[u8]) -> Result<ClashMode, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut mode = ClashMode::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (3, 2) => mode.mode = dec.read_string()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(mode)
+}
+
+/// `SubscribeNotifications` 事件解码：oneof send=1 / cancel=2
+pub fn decode_notification_event(buf: &[u8]) -> Result<NotificationEvent, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut event = None;
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 2) => {
+                let body = dec.read_bytes()?;
+                event = Some(NotificationEvent::Send(decode_notification(body)?));
+            }
+            (2, 2) => {
+                let body = dec.read_bytes()?;
+                event = Some(NotificationEvent::Cancel(decode_notification_cancel(body)?));
+            }
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    // 空消息（oneof 未设置）视作取消一个空通知，保持类型上可返回
+    Ok(event.unwrap_or_else(|| NotificationEvent::Cancel(NotificationCancel::default())))
+}
+
+fn decode_notification(buf: &[u8]) -> Result<Notification, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut n = Notification::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 2) => n.identifier = dec.read_string()?,
+            (2, 2) => n.type_name = dec.read_string()?,
+            (3, 0) => n.type_id = dec.read_i32()?,
+            (4, 2) => n.title = dec.read_string()?,
+            (5, 2) => n.subtitle = dec.read_string()?,
+            (6, 2) => n.body = dec.read_string()?,
+            (7, 2) => n.open_url = dec.read_string()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(n)
+}
+
+fn decode_notification_cancel(buf: &[u8]) -> Result<NotificationCancel, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut c = NotificationCancel::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 2) => c.identifier = dec.read_string()?,
+            (2, 0) => c.type_id = dec.read_i32()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(c)
+}
+
+/// `StartTailscalePing` 单帧解码。
+///
+/// 字段：latencyMs=1(double) / isDirect=2 / endpoint=3 / derpRegionID=4 /
+/// derpRegionCode=5 / error=6 / peerRelay=7
+pub fn decode_tailscale_ping_response(buf: &[u8]) -> Result<TailscalePingResponse, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut response = TailscalePingResponse::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 1) => response.latency_ms = dec.read_f64()?,
+            (2, 0) => response.is_direct = dec.read_bool()?,
+            (3, 2) => response.endpoint = dec.read_string()?,
+            (4, 0) => response.derp_region_id = dec.read_i32()?,
+            (5, 2) => response.derp_region_code = dec.read_string()?,
+            (6, 2) => response.error = dec.read_string()?,
+            (7, 2) => response.peer_relay = dec.read_string()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(response)
+}
+
+/// `GetTailscaleCertificate` 响应解码（certificatePEM=1 / privateKeyPEM=2）。
+pub fn decode_tailscale_certificate(buf: &[u8]) -> Result<TailscaleCertificate, DecodeError> {
+    let mut dec = Decoder::new(buf);
+    let mut cert = TailscaleCertificate::default();
+    while !dec.eof() {
+        let tag = dec.read_varint()?;
+        let field = (tag >> 3) as u32;
+        let wire = (tag & 0x07) as u8;
+        match (field, wire) {
+            (1, 2) => cert.certificate_pem = dec.read_bytes_vec()?,
+            (2, 2) => cert.private_key_pem = dec.read_bytes_vec()?,
+            _ => dec.skip_field(wire)?,
+        }
+    }
+    Ok(cert)
 }
 
 /// 1.14 GetDeprecatedWarnings 解码
@@ -639,6 +864,7 @@ pub fn decode_error_to_string(e: &DecodeError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::encode_string_field;
 
     #[test]
     fn varint_roundtrip() {
@@ -694,5 +920,152 @@ mod tests {
         let tag2 = dec.read_varint().unwrap();
         assert_eq!((tag2 >> 3, tag2 & 0x07), (1, 0));
         assert_eq!(dec.read_varint().unwrap(), 7);
+    }
+
+    fn nested_field(field: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = crate::client::encode_field_tag(field, 2);
+        out.extend_from_slice(&crate::client::encode_varint(body.len() as u64));
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn varint_field(field: u32, value: i64) -> Vec<u8> {
+        let mut out = crate::client::encode_field_tag(field, 0);
+        out.extend_from_slice(&crate::client::encode_varint_i64(value));
+        out
+    }
+
+    #[test]
+    fn decode_connection_chain_list_and_process_info() {
+        let mut nested = encode_string_field(4, "/usr/bin/curl");
+        nested.extend_from_slice(&varint_field(1, 77));
+        nested.extend_from_slice(&varint_field(2, 1000));
+        nested.extend_from_slice(&crate::client::encode_string_field(3, "alice"));
+        nested.extend_from_slice(&crate::client::encode_string_field(5, "com.example.app"));
+
+        let mut conn = encode_string_field(1, "c1");
+        conn.extend_from_slice(&encode_string_field(7, "1.1.1.1:443"));
+        conn.extend_from_slice(&encode_string_field(21, "proxy"));
+        conn.extend_from_slice(&encode_string_field(21, "auto"));
+        conn.extend_from_slice(&nested_field(22, &nested));
+
+        let decoded = decode_connection(&conn).unwrap();
+        assert_eq!(decoded.chain_list, vec!["proxy", "auto"]);
+        let info = decoded.process_info.expect("processInfo 应被解码");
+        assert_eq!(info.process_id, 77);
+        assert_eq!(info.user_id, 1000);
+        assert_eq!(info.user_name, "alice");
+        assert_eq!(info.process_path, "/usr/bin/curl");
+        assert_eq!(info.package_names, vec!["com.example.app"]);
+    }
+
+    #[test]
+    fn decode_log_default_level_optional() {
+        // 1.14 风格：没有 3 号字段
+        let legacy = decode_log(&[]).unwrap();
+        assert_eq!(legacy.default_level, None);
+        // 1.15 风格：optional LogLevel defaultLevel = 3（WARN=3）
+        let modern = decode_log(&varint_field(3, 3)).unwrap();
+        assert_eq!(modern.default_level, Some(LogLevel::Warn));
+    }
+
+    #[test]
+    fn decode_network_quality_accuracy_fields() {
+        let mut buf = varint_field(2, 12_500_000);
+        buf.extend_from_slice(&varint_field(8, 1)); // isFinal
+        buf.extend_from_slice(&varint_field(10, 91));
+        buf.extend_from_slice(&varint_field(11, 82));
+        buf.extend_from_slice(&varint_field(12, 73));
+        buf.extend_from_slice(&varint_field(13, 64));
+        let frame = decode_network_quality_frame(&buf).unwrap();
+        assert!(frame.is_final);
+        assert_eq!(frame.result.download_speed_bps, 12_500_000);
+        assert_eq!(frame.result.download_capacity_accuracy, 91);
+        assert_eq!(frame.result.upload_capacity_accuracy, 82);
+        assert_eq!(frame.result.download_latency_accuracy, 73);
+        assert_eq!(frame.result.upload_latency_accuracy, 64);
+    }
+
+    #[test]
+    fn decode_stun_final_frame() {
+        let mut buf = encode_string_field(2, "203.0.113.7:51820");
+        buf.extend_from_slice(&varint_field(3, 28));
+        buf.extend_from_slice(&varint_field(4, 2));
+        buf.extend_from_slice(&varint_field(5, 3));
+        buf.extend_from_slice(&varint_field(6, 1));
+        buf.extend_from_slice(&varint_field(8, 1));
+        let frame = decode_stun_frame(&buf).unwrap();
+        assert!(frame.is_final);
+        assert_eq!(frame.result.external_addr, "203.0.113.7:51820");
+        assert_eq!(frame.result.latency_ms, 28);
+        assert_eq!(frame.result.nat_mapping, 2);
+        assert_eq!(frame.result.nat_filtering, 3);
+        assert!(frame.result.nat_type_supported);
+    }
+
+    #[test]
+    fn decode_clash_mode_notification_and_tailscale_ping() {
+        let mode = decode_clash_mode(&encode_string_field(3, "rule")).unwrap();
+        assert_eq!(mode.mode, "rule");
+
+        let mut send = encode_string_field(1, "id-1");
+        send.extend_from_slice(&encode_string_field(2, "upgrade"));
+        send.extend_from_slice(&varint_field(3, 7));
+        send.extend_from_slice(&encode_string_field(4, "title"));
+        send.extend_from_slice(&encode_string_field(7, "https://example.com"));
+        let event = decode_notification_event(&nested_field(1, &send)).unwrap();
+        match event {
+            NotificationEvent::Send(n) => {
+                assert_eq!(n.identifier, "id-1");
+                assert_eq!(n.type_name, "upgrade");
+                assert_eq!(n.type_id, 7);
+                assert_eq!(n.title, "title");
+                assert_eq!(n.open_url, "https://example.com");
+            }
+            other => panic!("应解码为 Send，实际 {other:?}"),
+        }
+
+        let mut cancel = encode_string_field(1, "id-1");
+        cancel.extend_from_slice(&varint_field(2, 7));
+        let event = decode_notification_event(&nested_field(2, &cancel)).unwrap();
+        assert_eq!(
+            event,
+            NotificationEvent::Cancel(NotificationCancel {
+                identifier: "id-1".to_string(),
+                type_id: 7,
+            })
+        );
+
+        let mut ping = vec![(1 << 3) | 1];
+        ping.extend_from_slice(&12.5f64.to_le_bytes());
+        ping.extend_from_slice(&varint_field(2, 1));
+        ping.extend_from_slice(&encode_string_field(3, "1.2.3.4:41641"));
+        ping.extend_from_slice(&varint_field(4, 9));
+        ping.extend_from_slice(&encode_string_field(5, "fra"));
+        let response = decode_tailscale_ping_response(&ping).unwrap();
+        assert!((response.latency_ms - 12.5).abs() < f64::EPSILON);
+        assert!(response.is_direct);
+        assert_eq!(response.endpoint, "1.2.3.4:41641");
+        assert_eq!(response.derp_region_id, 9);
+        assert_eq!(response.derp_region_code, "fra");
+    }
+
+    #[test]
+    fn decode_service_error_and_usb_read_only() {
+        // OpenConnect：state=connected? 这里用 error 作为 detail 兜底
+        let mut endpoint = encode_string_field(1, "oc-1");
+        endpoint.extend_from_slice(&encode_string_field(2, "error"));
+        endpoint.extend_from_slice(&encode_string_field(5, "certificate expired"));
+        let services =
+            decode_service_endpoints(&nested_field(1, &endpoint), "openconnect").unwrap();
+        assert_eq!(services[0].detail, "certificate expired");
+        assert!(!services[0].running);
+
+        let mut server = encode_string_field(1, "usb0");
+        server.extend_from_slice(&nested_field(2, &[]));
+        server.extend_from_slice(&varint_field(3, 1));
+        let services = decode_usbip_servers(&nested_field(1, &server)).unwrap();
+        assert_eq!(services[0].device_count, Some(1));
+        assert!(services[0].read_only);
     }
 }

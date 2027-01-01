@@ -156,6 +156,7 @@ describe('EventService - 专用 on* 方法同样返回精确 unlisten', () => {
     'onTrafficData',
     'onMemoryData',
     'onLogData',
+    'onLogReset',
     'onConnectionsData',
     'onKernelReady',
   ] as const)('%s 可用且退订不误杀', async (method) => {

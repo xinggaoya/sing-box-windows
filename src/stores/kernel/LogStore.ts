@@ -25,6 +25,8 @@ export const useLogStore = defineStore('log', () => {
 
   let seq = 1
   let unlisten: (() => void) | null = null
+  let resetUnlisten: (() => void) | null = null
+  const kernelLogLevel = ref<string | null>(null)
   let messageCallback: ((type: MessageType, content: string) => void) | null = null
 
   const processLogData = (data: LogEventPayload) => {
@@ -49,6 +51,14 @@ export const useLogStore = defineStore('log', () => {
     seq = 1
   }
 
+  /** 内核重建日志基线（首帧 / 重启 / ClearLogs）：清空本地列表并记录默认级别 */
+  const resetLogs = (defaultLevel?: string | null) => {
+    clearLogs()
+    if (defaultLevel !== undefined) {
+      kernelLogLevel.value = defaultLevel
+    }
+  }
+
   const setMessageCallback = (callback: (type: MessageType, content: string) => void) => {
     messageCallback = callback
   }
@@ -59,8 +69,14 @@ export const useLogStore = defineStore('log', () => {
   }
 
   const setupLogListener = async () => {
-    if (unlisten) return true
-    unlisten = await eventService.onLogData((data) => processLogData(data))
+    if (!unlisten) {
+      unlisten = await eventService.onLogData((data) => processLogData(data))
+    }
+    if (!resetUnlisten) {
+      resetUnlisten = await eventService.onLogReset((data) => {
+        resetLogs(data?.defaultLevel)
+      })
+    }
     return true
   }
 
@@ -68,8 +84,10 @@ export const useLogStore = defineStore('log', () => {
     try {
       // 只移除本 store 自己的监听器；旧的全局清理会误杀同事件的其他订阅者。
       unlisten?.()
+      resetUnlisten?.()
     } finally {
       unlisten = null
+      resetUnlisten = null
     }
   }
 
@@ -101,9 +119,11 @@ export const useLogStore = defineStore('log', () => {
     sortKey,
     sortDesc,
     maxLogs,
+    kernelLogLevel,
     filteredLogs,
     addLog,
     clearLogs,
+    resetLogs,
     setMessageCallback,
     showMessage,
     setupLogListener,

@@ -210,6 +210,30 @@ pub async fn get_deprecated_warnings(
         .map_err(|e| format!("获取弃用告警失败: {}", e))
 }
 
+/// 清空内核侧日志缓冲（ClearLogs）。
+///
+/// 内核会通过 `SubscribeLog` 推送 `reset=true` 帧，前端随之清空本地列表。
+#[tauri::command]
+pub async fn clear_logs(app_handle: AppHandle) -> Result<(), String> {
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
+    handle
+        .clear_logs()
+        .await
+        .map_err(|e| format!("清空内核日志失败: {}", e))
+}
+
+/// 获取内核当前默认日志级别（GetDefaultLogLevel）。
+#[tauri::command]
+pub async fn get_default_log_level(
+    app_handle: AppHandle,
+) -> Result<crate::singbox_api::LogLevel, String> {
+    let (handle, _, _request_guard) = make_handle_async(app_handle).await?;
+    handle
+        .get_default_log_level()
+        .await
+        .map_err(|e| format!("获取默认日志级别失败: {}", e))
+}
+
 /// 探测 sing-box 服务运行状态（SubscribeServiceStatus 首帧）
 /// 这是 1.14 替代 `experimental.clash_api` HTTP `/version` 的官方方式，
 /// 返回 { status, errorMessage }，status 取值 idle/starting/started/stopping/fatal。

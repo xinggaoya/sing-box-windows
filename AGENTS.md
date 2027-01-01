@@ -73,7 +73,8 @@
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
 | 路由与托盘空白页     | `src/router/index.ts`, `src/views/BlankView.vue`  | `/blank` 是非标准但关键路径              |
 | 语言切换生效链路     | `src/stores/app/LocaleStore.ts`                    | `currentLocale` 必须同步到 `i18n.global.locale`，否则 store/service 层的 `i18n.global.t` 停在初始语言 |
-| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象 |
+| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7） |
+| 连接事件聚合         | `src-tauri/src/shared/proxy_service/connection_state.rs` | `SubscribeConnections` 增量事件 → 活跃连接快照；映射 `chainList`/`processInfo`/端口/入站字段，带单测 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
 | 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
@@ -140,7 +141,7 @@
 | `config_render`               | Config renderer    | `crates/singbox-core/src/config/config_render.rs`             | 生成/补丁两条路径共用的纯函数         |
 | `config_rules`                | Rule semantics     | `crates/singbox-core/src/config/config_rules.rs`              | 路由/DNS 规则的定义与对齐（含 resolve） |
 | `Ownership`                   | Config ownership   | `crates/singbox-core/src/config/ownership.rs`                 | 本程序创建的 tag 清单，判定配置归属   |
-| `event.rs` 中继               | Event relay        | `src-tauri/src/desktop/kernel_service/event.rs`        | 5 个 gRPC server-streaming → Tauri event |
+| `event_relay.rs` 中继         | Event relay        | `src-tauri/src/shared/proxy_service/event_relay.rs`    | gRPC server-streaming → Tauri event；连接增量事件交给 `connection_state::ConnectionTracker` 聚合 |
 
 ## CONVENTIONS
 
@@ -210,7 +211,7 @@ pnpm tauri build:linux:rpm
 
 ## UNIQUE STYLES
 
-- 前端与后端都使用"事件驱动"：前端 `mitt` + 后端 Tauri event；运行态数据由后端 gRPC 订阅经 `event.rs` 转成 Tauri event 推送。
+- 前端与后端都使用"事件驱动"：前端 `eventService` + 后端 Tauri event；运行态数据由后端 gRPC 订阅经 `event_relay.rs` 转成 Tauri event 推送。
 - 启动链是双阶段：`main.ts` 初始化 + `useAppBootstrap` 实际业务引导。
 - 后端 `lib.rs` setup 后单任务顺序异步：存储初始化 → 启动恢复 → 残留进程清理 → 订阅升级刷新 → 内核自动管理 → 托盘状态刷新 → 后台任务 → 订阅自动更新。
 - Linux CI 固定 Ubuntu 22.04，并强制 glibc <= 2.38 兼容性检查。
@@ -220,7 +221,7 @@ pnpm tauri build:linux:rpm
 - 测试：后端 402 项（`cargo test --manifest-path src-tauri/Cargo.toml --workspace`，含共享核心的用例），前端 240 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
 - ⚠️ **共享核心的测试必须真的跑到**：`src-tauri` 是 workspace 的默认成员，cargo 命令一旦漏了 `--workspace`（或被加了 `--exclude` / `--doc` 等），共享核心的 171 个用例（含 3 个配置黄金样本守护）就一次都不跑，而 CI 仍然是绿的。两道防线：`scripts/ci-workspace.test.mjs` 守 CI **配置**（cargo 命令带 `--workspace`、`pull_request.paths` 覆盖 `crates/**`、不得有 `if:` / `continue-on-error`），`scripts/verify-core-tests.mjs` 守**结果**（独立跑一次 `cargo test -p singbox-core`，断言用例数 ≥ 171、failed = 0、ignored = 0）。改 CI 或 npm scripts 时两个都要同步。
 - **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
-- **内嵌内核版本 1.14.4**（上游 2026-10-24 发布的最新稳定版；仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取。**下载策略是「默认取最新稳定版」而非钉死版本**——钉版本需改 `scripts/fetch-kernel.mjs` 的默认解析或构建参数）。已逐文件 diff 上游 `v1.14.0...v1.14.4`（174 commits）确认：**gRPC API 协议层零变更**（`daemon/*.proto` 与 `service/api/web_bridge.go` 逐字节相同，`APIVersion` 仍为 4），手写 protobuf 与 gRPC-Web 客户端**不需要跟版**；配置 schema 变更均为内部 marshal 细节。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制）而不是只看 changelog。
+- **内核 gRPC API 基线（2027-01-01 核对）**：最新稳定版 **1.14.13**（2026-12-31 发布）的 `APIVersion = 4`，`daemon/started_service.proto` 与 1.14.4 **逐字节相同**；CI 与安卓发布仍固定拉取 1.14.4，应用内下载默认取最新稳定版（仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取）。**1.15.0-beta.8 / testing 已到 `APIVersion = 7`**：新增 `TailscaleReauthenticate`、NetBird、统一 VPN 状态/认证接口，`Log.defaultLevel` 与 `USBIPServerStatus.readOnly` 为新字段；协议层已在 `crates/singbox-api` 做前向兼容解码，并对仅 API 7 存在的方法用 `api_version_at_least(api, API_VERSION_1_15)` 门控。当前客户端覆盖 34/42 个稳定版方法（再加 1 个 API 7 方法共 35 个），未封装的 Taildrop/SSH/USB 设备供给及 1.15 beta 接口清单见 `crates/singbox-api/AGENTS.md`。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制），并 diff `daemon/*.proto` 与 `service/api/web_bridge.go`。
 - **内核下载带进度显示**：`scripts/fetch-kernel.mjs` 的 `downloadFile` 会按块统计字节并回调 `onStart(total)` / `onProgress(delta)`，由 `createProgressReporter` 渲染——TTY 下用 `\r` 原地刷新一行进度条（百分比 / 已下载 / 速度 / ETA），非 TTY（CI）下退化成周期性打印一行；代理源不给 `content-length` 时按未知总量处理。进度逻辑是纯函数（`formatBytes` / `formatDuration` / `formatProgressLine`），改动时须让 `scripts/fetch-kernel.test.mjs` 的断言保持通过；`--no-progress` / `SING_BOX_NO_PROGRESS=1` 可关闭。
 - ⚠️ **路由规则的 IP 匹配必须先 `resolve`**：sing-box 1.11+ 起，`route.rules` 里的 `ip_cidr` / `geoip-*` 规则集只在目标已经是 IP 时才命中，**域名目标不会隐式解析**。没有 `{"action":"resolve"}` 规则时 `geoip-cn` 对域名流量完全不生效 → 不在 `geosite-cn` 里的国内站点（域名清单永远不完整）会一路落到 `final` 走代理。规则顺序集中在 `crates/singbox-core/src/config/config_rules.rs::build_route_rules`，**只改那里**。
 - ⚠️ **`dns.rules` 不写 `geoip-cn`**：IP 规则集在 DNS 阶段无法匹配未解析的域名，且属 sing-box 1.14 起废弃的 "Legacy Address Filter Fields"（1.16 移除，内核打印弃用告警）。IP 判定交给 `route.rules`。
@@ -228,7 +229,7 @@ pnpm tauri build:linux:rpm
 - ⚠️ **`dns.optimistic` 必须带显式陈旧窗口**：裸 `optimistic: true` 隐含**3 天**陈旧窗口，被污染的解析结果会被钉住 3 天（"后台跑久了网络就坏、只能重启内核"）；配置里始终写成 `{"enabled":true,"timeout":"..."}`。
 - ⚠️ **`urltest.interrupt_exist_connections` 保持 `false`**：urltest 改选节点会成批掐断走该分组的长连接（"后台跑久了网络就断"），官方默认同样是 `false`。
 - ⚠️ **`http_clients` 直连客户端不能写 `detour`**：sing-box 1.14+ 对「detour 指向空 direct 出站」直接 `FATAL`（`detour to an empty direct outbound makes no sense`），冷缓存时内核根本起不来。直连要表达成**不写 `detour`**（走系统 dialer）。统一由 `singbox/config_render.rs::build_http_clients` 渲染，生成与补丁两条路径共用。
-- ⚠️ **内核日志的 ANSI 颜色码只能在接收侧剥离**：上游 sing-box 写日志时给带 ID 前缀的行加了 ANSI 转义码（`ESC[38;5;<n>m`），而写入「平台日志」（本项目走 gRPC `SubscribeLog`）的 formatter **没有**禁用颜色（上游把 `DisableColors` 那段代码注释掉了）；且 `log.disable_color` 在 option 里是 `json:"-"`，**不参与配置解析**，无法通过生成配置关闭。统一在 `src-tauri/src/shared/utils/ansi.rs::strip_ansi` 剥离，调用点在 `src-tauri/src/desktop/kernel_service/event.rs::emit_log`（放后端而非前端 store，是为了让列表/复制/导出/搜索拿到同一份干净文本）。
+- ⚠️ **内核日志的 ANSI 颜色码只能在接收侧剥离**：上游 sing-box 写日志时给带 ID 前缀的行加了 ANSI 转义码（`ESC[38;5;<n>m`），而写入「平台日志」（本项目走 gRPC `SubscribeLog`）的 formatter **没有**禁用颜色（上游把 `DisableColors` 那段代码注释掉了）；且 `log.disable_color` 在 option 里是 `json:"-"`，**不参与配置解析**，无法通过生成配置关闭。统一在 `src-tauri/src/shared/utils/ansi.rs::strip_ansi` 剥离，调用点在 `src-tauri/src/shared/proxy_service/event_relay.rs::emit_log`（放后端而非前端 store，是为了让列表/复制/导出/搜索拿到同一份干净文本）。
 - ⚠️ **Windows 上不能用 rename 滚动内核日志**：内核用 Go 打开 `sing-box.log`，Go 在 Windows 上的 `sharemode` 不含 `FILE_SHARE_DELETE`，句柄被持有时重命名必然返回 `ERROR_SHARING_VIOLATION`（WinError 32）→ 滚动静默失效 → 日志无限增长。必须用 **copytruncate**（复制到 `.1` + 原地截断），见 `src-tauri/src/desktop/kernel_service/log_rotation.rs`。
 - ⚠️ **Windows 进程探测不能用「stdout 非空」当判据**：PowerShell 会自动加载用户 profile（oh-my-posh 等主题工具会往 stdout 打印），会把「没找到进程」误判成「找到了」→ 报「检测到非托管内核进程正在运行」（issue #64）。必须加 `-NoProfile` + 命中才打印专用标记 + 整行匹配，见 `src-tauri/src/desktop/platform/windows.rs` 与 `src-tauri/src/desktop/utils/process_util.rs`。
 - i18n：以 `zh-CN` 为基准，`pnpm test:i18n`（`scripts/check-i18n.mjs`）校验 4 个语言包 key 完全对齐；**禁止**在组件里写 `locale.startsWith('zh') ? '中文' : 'English'` 或 `t(key, '中文兜底')`，一律走 locale 语言包。

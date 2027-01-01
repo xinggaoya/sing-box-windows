@@ -53,6 +53,69 @@
 - **结论**：1.14.x 补丁版本**不需要跟版** `singbox_api/`。升级内核前先 diff
   `daemon/*.proto` 与 `service/api/web_bridge.go`——这两处不变即可确认协议兼容。
 
+## 1.14.4 → 1.14.13 与 1.15 beta 复核（2027-01-01）
+
+核对对象：GitHub `SagerNet/sing-box` 最新稳定版 **v1.14.13**（2026-12-31 发布）、
+`testing` 分支 / **v1.15.0-beta.8**（2026-12-31 发布）。
+
+| 版本 | `APIVersion` | `daemon/started_service.proto` | 结论 |
+|---|---|---|---|
+| v1.14.4（项目 CI / 安卓发布固定版本） | 4 | 基线 | — |
+| v1.14.13（最新稳定版） | 4 | 与 v1.14.4 **逐字节相同** | 协议层无需跟版；但项目自身漏封装了大量已有接口 |
+| v1.15.0-beta.8 / testing | **7** | 新增 11 个 rpc，并扩展若干 message | 旧接口仍保留，可前向兼容；新增能力需按 API 版本门控 |
+
+### 1.15 beta 的协议变化
+
+- 新增 unary / server-streaming：`TailscaleReauthenticate`、NetBird 系列
+  （`SubscribeNetBirdStatus` / `StartNetBirdPing` / `SetNetBirdExitNode` /
+  `SetNetBirdNetworks` / `NetBirdLogin` / `NetBirdLogout`）、统一 VPN 接口
+  （`SubscribeVPNStatus` / `SubmitVPNAuthResponse` / `RequestVPNDeviceCode` /
+  `CancelVPNAuthChallenge`）。
+- 新增字段：`Log.defaultLevel`（optional，字段 3）、`USBIPServerStatus.readOnly`（字段 3）。
+- 消息更名：OpenConnect/OpenVPN 的 `OpenConnectAuthForm` / `OpenConnectBrowserRequest` /
+  `OpenConnectAuthResponseSubmission` / `OpenConnectAuthChallengeCancel` 等改为通用
+  `VPNAuthForm` / `VPNBrowserRequest` / `VPNAuthResponseSubmission` / `VPNAuthTarget`。
+  **旧方法名与字段号保持兼容**（1/2/3/4 号字段不变），1.14 写法仍可用。
+
+### 本次补齐的项目遗漏（稳定版 1.14.13 本来就有）
+
+逐方法核对后发现：稳定版 proto 共 **42 个 rpc**，项目迁移文档/代码只覆盖了 **19 个**，
+且部分消息只解码了子集。本次补齐到 **34/42**（另新增 1 个 1.15 beta 方法
+`TailscaleReauthenticate`，客户端合计 35 个）：
+
+- **日志**：`GetDefaultLogLevel`、`ClearLogs`，并解码 `Log.reset` 与 1.15 的 `defaultLevel`。
+  日志 `reset=true` 帧现在转成 Tauri `log-reset` 事件，前端据此清空本地列表（修复重连历史日志重复、
+  清空内核日志不生效）；日志页「清空」按钮同步调用 `ClearLogs`。
+- **连接**：`Connection` 的 `chainList`（字段 21）与 `processInfo`（字段 22）以前被跳过，
+  中继只能用 `outbound/from_outbound` 猜链路、进程列永远为空；现在完整解码并映射到前端。
+  `SubscribeConnections` 是增量事件流（首帧 `reset=true` + NEW/UPDATE/CLOSED），旧中继却把每帧当全量，
+  导致事件一来其他连接消失、纯流量 UPDATE 帧被丢弃；现由
+  `src-tauri/src/shared/proxy_service/connection_state.rs::ConnectionTracker` 聚合维护活跃集合，
+  每帧输出完整快照，并拆分 `ip:port`、映射入站/用户/UID。
+- **网络诊断**：`StartNetworkQualityTest` 请求并非空消息，补齐 `configURL / outboundTag / serial /
+  maxRuntimeSeconds / http3` 五个字段与进度帧 10~13 号精度字段；新增 `StartSTUNTest`
+  （NAT 映射/过滤类型、外网地址、时延）的协议方法、Tauri 命令 `stun_test` 与前端 service。
+- **ClashMode / 通知**：补齐 `SubscribeClashMode` 与 `SubscribeNotifications` 订阅。
+- **服务端点**：补齐 `StartTailscalePing`、`SetTailscaleExitNode`、`TailscaleLogout`、
+  `GetTailscaleCertificate`（以及 API 7 的 `TailscaleReauthenticate`）、
+  `SubmitOpenConnectAuthResponse`（表单分支）/`CancelOpenConnectAuthChallenge`、
+  `SubmitOpenVPNChallengeResponse`/`CancelOpenVPNChallenge`；服务状态解码补充 OpenConnect/OpenVPN
+  的 `error`（字段 5）兜底与 USB/IP 的 `readOnly`。
+- **版本协商**：`singbox-api` 新增 `API_VERSION_1_14 = 4`、`API_VERSION_1_15 = 7`、
+  `MIN_API_VERSION`、`LATEST_VERIFIED_API_VERSION`、`is_supported_api_version`、
+  `api_version_at_least`；`kernel_get_status_enhanced_v2` 返回 `api_version` / `api_supported`
+  并在高于已核对版本时记录告警。
+
+### 仍未封装的接口（有意保留）
+
+- 稳定版 42 个 rpc 中剩 8 个：Taildrop 系列 6 个（`SubscribeTaildropInbox` /
+  `MarkTaildropInboxRead` / `SendTaildropFiles` / `DownloadTaildropFile` /
+  `DeleteTaildropFile` / `CancelTaildropReceiving`）、`StartTailscaleSSHSession`、
+  `ProvideUSBDevices`。其中 `SendTaildropFiles` / `StartTailscaleSSHSession` /
+  `ProvideUSBDevices` 是 bidi/客户端流，当前 `GrpcTransport` 仅支持 unary +
+  server-streaming；Taildrop 其余接口尚无对应 UI。
+- 1.15 beta 新增的 NetBird 与统一 VPN 状态/认证接口（1.15 未稳定，旧四条服务流仍可用）。
+
 ### 1.14.4 带来的配置层语义变化（需跟进）
 
 - **fakeip 的 IPv6 默认段**：`fc00::/18` → `2001:2::/48`（上游 migration 文档明确要求迁移）。

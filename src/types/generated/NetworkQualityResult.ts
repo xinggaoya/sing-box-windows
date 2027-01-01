@@ -11,4 +11,9 @@ export type NetworkQualityResult = { tcp_rtt_ms: number,
 /**
  * 带宽单位 bps；见 `GroupItem::url_test_time` 的 `#[ts(type = "number")]` 说明。
  */
-download_speed_bps: number, download_latency_ms: number, upload_speed_bps: number, upload_latency_ms: number, };
+download_speed_bps: number, download_latency_ms: number, upload_speed_bps: number, upload_latency_ms: number, 
+/**
+ * 以下精度字段为 1.14 起上游 `NetworkQualityTestProgress` 的 10~13 号字段，
+ * 表示对应测量值的置信度（0~100）。旧版本缺失时按 0 处理。
+ */
+download_capacity_accuracy: number, upload_capacity_accuracy: number, download_latency_accuracy: number, upload_latency_accuracy: number, };

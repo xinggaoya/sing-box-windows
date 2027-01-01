@@ -76,6 +76,17 @@ export interface LogEventPayload {
   timestamp: number
 }
 
+/**
+ * `log-reset` 事件载荷。
+ *
+ * 上游在首次订阅日志、内核重启或 ClearLogs 后推送 `reset=true` 的日志帧；
+ * 后端转成该事件，前端清空本地列表再接收同一帧携带的历史日志。
+ * `defaultLevel` 为 1.15+ 的 `Log.defaultLevel`，旧内核为 null。
+ */
+export interface LogResetPayload {
+  defaultLevel?: string | null
+}
+
 export interface KernelHealthPayload {
   healthy: boolean
   issues: string[]

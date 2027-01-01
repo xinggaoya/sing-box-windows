@@ -28,9 +28,8 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tracing::{debug, error, info, warn};
 
-use crate::singbox_api::{
-    ApiClientHandle, ConnectionEvents, Groups, Log, Service, ServiceStreamKind, Status,
-};
+use super::connection_state::{ConnectionTracker, ConnectionsPayload};
+use crate::singbox_api::{ApiClientHandle, Groups, Log, Service, ServiceStreamKind, Status};
 
 /// 全局通知：清理事件中继任务时通过此 Notify 让所有 task 退出
 /// 用 `Arc` 包裹：服务状态中继需要把停止信号 move 进 `'static` 的子 task，
@@ -188,8 +187,8 @@ async fn run_services_relay(app: AppHandle, handle: ApiClientHandle, notify: Arc
     // 子任务会继续持有 gRPC 客户端连接并阻塞内核 API 端口释放。
     let mut children = AbortChildren(Vec::new());
 
-    // 主动补发一帧**空快照**：上游的四条流都不保证立即推首帧（只在状态变化时推），
-    // 若不补发，前端会一直停在「等待内核推送服务状态…」，无法区分
+    // 主动补发一帧**空快照**：上游四条流目前会推首帧，但首帧可能晚于前端监听注册；
+    // 若不在中继启动时先推一次，前端会一直停在「等待内核推送服务状态…」，无法区分
     // 「内核确实没有这类服务」与「还没收到推送」。
     emit_services(&app, &state);
 
@@ -432,38 +431,44 @@ async fn run_connections_relay(app: AppHandle, handle: ApiClientHandle, notify: 
         }
         // 1.14+: interval_nanos=0 表示事件驱动（仅连接变化时推送），避免 1s 轮询的全量快照流量
         match handle.subscribe_connections(0).await {
-            Ok(mut sub) => loop {
-                tokio::select! {
-                    _ = notify.notified() => {
-                        sub.close().await;
-                        return;
-                    }
-                    msg = sub.next() => match msg {
-                        Ok(Some(events)) => {
-                            backoff.reset();
-                            emit_connections(&app, &events)
-                        }
-                        Ok(None) => {
-                            warn!(
-                                "SubscribeConnections 流结束 (累计成功 {}/失败 {}), 退避 {}ms 后重连",
-                                backoff.successes, backoff.consecutive_failures, backoff.current_ms
-                            );
+            Ok(mut sub) => {
+                // 每条流都从一份新的聚合状态开始：首次 reset 帧会给出基线，
+                // 重连后旧状态不能残留（内核可能已经重启）。
+                let mut tracker = ConnectionTracker::new();
+                loop {
+                    tokio::select! {
+                        _ = notify.notified() => {
                             sub.close().await;
-                            backoff.sleep().await;
-                            break;
+                            return;
                         }
-                        Err(e) => {
-                            error!(
-                                "SubscribeConnections 流错误: {}, 退避 {}ms 后重连 (累计成功 {}/失败 {})",
-                                e, backoff.current_ms, backoff.successes, backoff.consecutive_failures
-                            );
-                            sub.close().await;
-                            backoff.sleep().await;
-                            break;
+                        msg = sub.next() => match msg {
+                            Ok(Some(events)) => {
+                                backoff.reset();
+                                let payload = tracker.apply(&events);
+                                emit_connections(&app, &payload)
+                            }
+                            Ok(None) => {
+                                warn!(
+                                    "SubscribeConnections 流结束 (累计成功 {}/失败 {}), 退避 {}ms 后重连",
+                                    backoff.successes, backoff.consecutive_failures, backoff.current_ms
+                                );
+                                sub.close().await;
+                                backoff.sleep().await;
+                                break;
+                            }
+                            Err(e) => {
+                                error!(
+                                    "SubscribeConnections 流错误: {}, 退避 {}ms 后重连 (累计成功 {}/失败 {})",
+                                    e, backoff.current_ms, backoff.successes, backoff.consecutive_failures
+                                );
+                                sub.close().await;
+                                backoff.sleep().await;
+                                break;
+                            }
                         }
                     }
                 }
-            },
+            }
             Err(e) => {
                 error!(
                     "SubscribeConnections 连接失败: {}, 退避 {}ms 后重连 (累计成功 {}/失败 {})",
@@ -525,6 +530,16 @@ fn emit_traffic_and_memory(app: &AppHandle, status: &Status) {
 }
 
 fn emit_log(app: &AppHandle, log: &Log) {
+    if log.reset {
+        // 上游在首次订阅、内核重启、ClearLogs 后会推 reset=true 的帧。
+        // 通知前端先清空本地日志，否则重连时历史日志会重复叠加、清空内核日志也无效果。
+        let payload = serde_json::json!({
+            "defaultLevel": log.default_level.map(|level| format!("{:?}", level).to_lowercase()),
+        });
+        if let Err(e) = app.emit("log-reset", payload) {
+            warn!("emit log-reset failed: {}", e);
+        }
+    }
     for entry in &log.messages {
         // 剥离 ANSI 转义序列（issue #78）：上游内核写日志时带了颜色控制码
         // （`ESC[37m` / `ESC[38;5;<n>m` / `ESC[0m`），原样透传会让 GUI 日志页
@@ -628,114 +643,9 @@ fn emit_groups(app: &AppHandle, groups: &Groups) {
     }
 }
 
-fn emit_connections(app: &AppHandle, events: &ConnectionEvents) {
-    // sing-box 1.14 gRPC SubscribeConnections 返回的是 ConnectionEvent 列表(每次推送可能包含
-    // NEW/UPDATE/CLOSED 三种事件),字段名是 snake_case(inbound_type/uplink_total/from_outbound 等),
-    // 与前端 ConnectionStore 期望的 `connections: ConnectionItem[]` 格式(字段名 chains/download/start
-    // 等)不一致。
-    //
-    // 这里把 ConnectionEvent 列表展开成"当前活跃连接"列表,字段重命名为前端期望的格式,
-    // 然后以 `{connections: [...], uploadTotal, downloadTotal, memory}` emit。
-    // CLOSED 事件通过 `id` 隐式删除(前端在 activeConnections 中找不到就移到 closedConnections)。
-    //
-    // serde 字段名必须与 src/types/events.ts 的 ConnectionsDataPayload /
-    // ConnectionItem / ConnectionMetadata 一致(camelCase,IP 字段为 sourceIP /
-    // destinationIP 大写 IP)。
-    use serde::Serialize;
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Metadata {
-        network: String,
-        #[serde(rename = "type")]
-        ty: String,
-        #[serde(rename = "sourceIP")]
-        source_ip: String,
-        #[serde(rename = "destinationIP")]
-        destination_ip: String,
-        source_port: String,
-        destination_port: String,
-        host: String,
-        dns_mode: String,
-        process: String,
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct ConnItem {
-        id: String,
-        chains: Vec<String>,
-        rule: String,
-        rule_payload: String,
-        start: String,
-        upload: i64,
-        download: i64,
-        metadata: Metadata,
-    }
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Payload {
-        connections: Vec<ConnItem>,
-        upload_total: i64,
-        download_total: i64,
-        memory: u64,
-    }
-
-    let mut active: Vec<ConnItem> = Vec::with_capacity(events.events.len());
-    let mut upload_total: i64 = 0;
-    let mut download_total: i64 = 0;
-    for ev in &events.events {
-        // CLOSED 事件:connection 字段为 None,只通过 id 删除(前端自然处理)
-        if let Some(conn) = &ev.connection {
-            // sing-box 1.14 gRPC Connection.from_outbound 是单个 string(可能逗号分隔多跳),
-            // 这里简单拆成 chains: [outbound, ...from_outbound 拆分]。
-            // 已知限制:from_outbound 字段在 1.14 中是 single string(不是 Vec),
-            // 复杂拆分留给未来按需细化。
-            let mut chains: Vec<String> = Vec::new();
-            if !conn.outbound.is_empty() {
-                chains.push(conn.outbound.clone());
-            }
-            if !conn.from_outbound.is_empty() {
-                // 尝试按逗号拆分(可能格式 "hop1,hop2");如果拆分后只有一个元素就是原字符串
-                for hop in conn.from_outbound.split(',') {
-                    let h = hop.trim();
-                    if !h.is_empty() {
-                        chains.push(h.to_string());
-                    }
-                }
-            }
-            upload_total = upload_total.saturating_add(ev.uplink_delta);
-            download_total = download_total.saturating_add(ev.downlink_delta);
-            let metadata = Metadata {
-                network: conn.network.clone(),
-                ty: conn.inbound_type.clone(),
-                source_ip: conn.source.clone(),
-                destination_ip: conn.destination.clone(),
-                source_port: String::new(),
-                destination_port: String::new(),
-                host: conn.domain.clone(),
-                dns_mode: String::new(),
-                process: String::new(),
-            };
-            active.push(ConnItem {
-                id: conn.id.clone(),
-                chains,
-                rule: conn.rule.clone(),
-                rule_payload: conn.rule.clone(),
-                start: chrono::DateTime::from_timestamp_millis(conn.created_at)
-                    .map(|t| t.to_rfc3339())
-                    .unwrap_or_default(),
-                upload: conn.uplink,
-                download: conn.downlink,
-                metadata,
-            });
-        }
-    }
-
-    let payload = Payload {
-        connections: active,
-        upload_total,
-        download_total,
-        memory: 0,
-    };
+fn emit_connections(app: &AppHandle, payload: &ConnectionsPayload) {
+    // 状态聚合与字段映射在 connection_state::ConnectionTracker（纯逻辑，有单测）；
+    // 这里只负责把完整快照通过 Tauri event 推给前端。
     if let Err(e) = app.emit("connections-data", &payload) {
         warn!("emit connections-data failed: {}", e);
     }
