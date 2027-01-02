@@ -22,7 +22,7 @@ import { resolve } from 'node:path'
  * 优先级更高、且继承行为依赖 feature 开关——两边写法不一致时最终以 `#[ts]` 为准。
  * 这里守的是"**只改一边**"这个真正会出事的情况，因此要求显式声明。
  *
- * @see docs/implementation-plan-2026-10.md 阶段 0
+ * @see crates/singbox-api/AGENTS.md
  */
 
 const ROOT = resolve(process.cwd())

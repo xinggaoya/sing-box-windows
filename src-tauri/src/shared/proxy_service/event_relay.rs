@@ -695,10 +695,18 @@ pub async fn start_mihomo_event_relay(app_handle: AppHandle, api_port: u16) -> R
     });
     let log_abort = log_task.abort_handle();
 
+    let memory_app = app_handle.clone();
+    let memory_notify = Arc::clone(notify);
+    let memory_task = tokio::spawn(async move {
+        run_mihomo_memory_relay(memory_app, api_port, memory_notify).await;
+    });
+    let memory_abort = memory_task.abort_handle();
+
     if let Ok(mut tasks) = tasks_vec().lock() {
         tasks.push(conn_task);
         tasks.push(groups_task);
         tasks.push(log_task);
+        tasks.push(memory_task);
     }
 
     if RELAY_EPOCH.load(Ordering::Relaxed) != epoch_after_cleanup {
@@ -706,10 +714,11 @@ pub async fn start_mihomo_event_relay(app_handle: AppHandle, api_port: u16) -> R
         conn_abort.abort();
         groups_abort.abort();
         log_abort.abort();
+        memory_abort.abort();
         return Ok(());
     }
 
-    info!("Mihomo 事件中继已启动（connections / groups / logs）");
+    info!("Mihomo 事件中继已启动（connections / groups / logs / memory）");
     Ok(())
 }
 
@@ -719,6 +728,7 @@ async fn run_mihomo_connections_relay(app: AppHandle, api_port: u16, notify: Arc
     let client = crate::shared::utils::http_client::get_client();
     let mut previous_up: i64 = 0;
     let mut previous_down: i64 = 0;
+    let mut first_tick = true;
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -736,8 +746,16 @@ async fn run_mihomo_connections_relay(app: AppHandle, api_port: u16, notify: Arc
                     continue;
                 };
                 let payload = super::mihomo_api::connections_from_value(&value);
-                let up_delta = payload.upload_total.saturating_sub(previous_up).max(0);
-                let down_delta = payload.download_total.saturating_sub(previous_down).max(0);
+                // 首帧只建立基线，不把内核启动以来的累计流量当成瞬时速率。
+                let (up_delta, down_delta) = if first_tick {
+                    (0, 0)
+                } else {
+                    (
+                        payload.upload_total.saturating_sub(previous_up).max(0),
+                        payload.download_total.saturating_sub(previous_down).max(0),
+                    )
+                };
+                first_tick = false;
                 previous_up = payload.upload_total;
                 previous_down = payload.download_total;
                 let traffic = serde_json::json!({
@@ -832,6 +850,55 @@ async fn run_mihomo_log_relay(app: AppHandle, api_port: u16, notify: Arc<Notify>
                             });
                             let _ = app.emit("log-data", message);
                         }
+                    }
+                }
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => break,
+                Some(Ok(_)) => {}
+                Some(Err(_)) => break,
+            }
+        }
+        backoff.sleep().await;
+    }
+}
+
+/// Mihomo 内存使用中继：订阅 `WS /memory`，映射为 sing-box 同名的 `memory-data`。
+///
+/// 首页「内存」与连接页都消费 `memory-data`；Mihomo 的 REST 没有内存字段，
+/// 只有这条 WebSocket 流，不订阅的话界面会一直显示 0 B。
+#[cfg(desktop)]
+async fn run_mihomo_memory_relay(app: AppHandle, api_port: u16, notify: Arc<Notify>) {
+    let url = format!("ws://127.0.0.1:{}/memory", api_port);
+    let mut backoff = RelayBackoff::new();
+    loop {
+        if notify.notified().now_or_never().is_some() {
+            break;
+        }
+        let connect = tokio_tungstenite::connect_async(&url);
+        tokio::pin!(connect);
+        let connection = tokio::select! {
+            _ = notify.notified() => break,
+            result = &mut connect => result,
+        };
+        let Ok((mut stream, _)) = connection else {
+            backoff.sleep().await;
+            continue;
+        };
+        backoff.reset();
+        loop {
+            let next = stream.next();
+            tokio::pin!(next);
+            let message = tokio::select! {
+                _ = notify.notified() => return,
+                message = &mut next => message,
+            };
+            match message {
+                Some(Ok(tokio_tungstenite::tungstenite::Message::Text(text))) => {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(text.as_str()) {
+                        let payload = serde_json::json!({
+                            "inuse": value.get("inuse").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                            "oslimit": value.get("oslimit").and_then(serde_json::Value::as_u64).unwrap_or(0),
+                        });
+                        let _ = app.emit("memory-data", payload);
                     }
                 }
                 Some(Ok(tokio_tungstenite::tungstenite::Message::Close(_))) | None => break,

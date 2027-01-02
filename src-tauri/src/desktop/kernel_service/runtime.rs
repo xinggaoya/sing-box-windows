@@ -982,8 +982,26 @@ pub async fn kernel_restart_fast(
 // 退出+停核逻辑不再保留单独 API，前端统一使用快速重启或停止
 
 pub async fn stop_kernel(app_handle: Option<&AppHandle>) -> Result<String, String> {
+    stop_kernel_inner(app_handle, true).await
+}
+
+/// 守护自愈使用的停止：保留守护循环本身。
+///
+/// `stop_kernel` 会调用 `disable_kernel_guard()`，而自愈正运行在守护任务内：
+/// 若在这里关闭守护，`KERNEL_GUARD_HANDLE.abort()` 会取消正在执行的自愈 future，
+/// 后续的重新拉起永远不会发生。因此自愈路径只停内核与事件中继，不动守护状态。
+pub(super) async fn stop_kernel_keep_guard(app_handle: &AppHandle) -> Result<String, String> {
+    stop_kernel_inner(Some(app_handle), false).await
+}
+
+async fn stop_kernel_inner(
+    app_handle: Option<&AppHandle>,
+    disable_guard: bool,
+) -> Result<String, String> {
     KERNEL_STATE.set_state(KernelState::Stopping);
-    disable_kernel_guard().await;
+    if disable_guard {
+        disable_kernel_guard().await;
+    }
     // 先关闸：等待在途 gRPC 请求结束并阻止新连接，再关闭事件中继；
     // 这样所有客户端连接都由应用侧先关闭，内核退出时不会在 API 端口留下 server-side TIME_WAIT。
     let _api_drain_guard = crate::shared::proxy_service::grpc_bridge::begin_api_drain().await;

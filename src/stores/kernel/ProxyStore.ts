@@ -39,6 +39,8 @@ export const useProxyStore = defineStore('proxy', () => {
   // 节点级测速状态:已删除。sing-box 1.14 gRPC 没有"测单节点" RPC(只有 URLTest 测整组),
   // 官方 sing-box-dashboard 也没有"测单节点"按钮。延迟刷新完全靠 SubscribeGroups 推送。
   const groupTestingMap = ref<Record<string, boolean>>({})
+  /** 单节点测速状态（仅 Mihomo 支持，sing-box gRPC 无对应 RPC） */
+  const nodeTestingMap = ref<Record<string, boolean>>({})
   /**
    * "已测过但失败的节点"集合。set 里的节点会被 getLatencyStatus 判定为 'failed'。
    *
@@ -257,6 +259,47 @@ export const useProxyStore = defineStore('proxy', () => {
   }
 
   /**
+   * 单节点延迟测试（Mihomo `/proxies/{name}/delay`）。
+   *
+   * sing-box 1.14 gRPC 没有“测单节点” RPC，只有 URLTest 测整组；前端按
+   * `activeCapabilities.node_delay_test` 决定是否显示按钮。测速成功立即把延迟
+   * 写回本地快照，失败则加入 `testedNodes`，由 `getLatencyStatus` 显示“测速失败”。
+   */
+  const testNodeDelay = async (proxyName: string) => {
+    if (nodeTestingMap.value[proxyName]) return false
+    nodeTestingMap.value = { ...nodeTestingMap.value, [proxyName]: true }
+    try {
+      const delay = await proxyService.proxyDelay(proxyName)
+      const now = Math.floor(Date.now() / 1000)
+      rawGroups.value = {
+        group: rawGroups.value.group.map((group) => ({
+          ...group,
+          items: group.items.map((item) =>
+            item.tag === proxyName
+              ? {
+                  ...item,
+                  urlTestDelay: delay,
+                  urlTestTime: delay > 0 ? now : item.urlTestTime,
+                }
+              : item,
+          ),
+        })),
+      }
+      if (delay > 0) {
+        testedNodes.value = new Set([...testedNodes.value].filter((tag) => tag !== proxyName))
+      } else {
+        testedNodes.value = new Set([...testedNodes.value, proxyName])
+      }
+      return delay > 0
+    } catch {
+      testedNodes.value = new Set([...testedNodes.value, proxyName])
+      return false
+    } finally {
+      nodeTestingMap.value = { ...nodeTestingMap.value, [proxyName]: false }
+    }
+  }
+
+  /**
    * 批量测速所有组（gRPC URLTest）。同 testGroupDelay 的延迟 8s 标 failed 逻辑。
    */
   const testAllGroups = async () => {
@@ -330,6 +373,9 @@ export const useProxyStore = defineStore('proxy', () => {
   const getRecommendedNode = (group: ProxyGroup) => {
     const candidates = getSortedNodesForGroup(group).filter((n) => {
       if (n === 'direct' || n === 'reject' || n === 'DIRECT' || n === 'REJECT') return false
+      // 分组本身（AUTO / PROXY / 自动选择 / 手动切换）不是可落地的节点，
+      // 推荐它会让「自动选优」只是切到另一个组，用户看到的仍是组名。
+      if (isProxyGroup(n)) return false
       return !isRecommendationExcluded(n)
     })
     return candidates.find((n) => getLatency(n) > 0) || candidates[0] || null
@@ -439,6 +485,7 @@ export const useProxyStore = defineStore('proxy', () => {
     batchTesting,
     rawGroups,
     groupTestingMap,
+    nodeTestingMap,
     favorites,
     excludedRecommendations,
     expandedGroups,
@@ -462,6 +509,7 @@ export const useProxyStore = defineStore('proxy', () => {
     fetchProxies,
     changeProxy,
     testGroupDelay,
+    testNodeDelay,
     testAllGroups,
     setupGroupsDataListener,
     cleanupGroupsDataListener,

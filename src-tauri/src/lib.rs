@@ -421,6 +421,8 @@ pub fn run() {
             crate::shared::proxy_service::grpc_bridge::get_groups,
             crate::shared::proxy_service::grpc_bridge::select_outbound,
             crate::shared::proxy_service::grpc_bridge::url_test,
+            #[cfg(desktop)]
+            crate::shared::proxy_service::grpc_bridge::proxy_delay,
             crate::shared::proxy_service::grpc_bridge::close_all_connections,
             crate::shared::proxy_service::grpc_bridge::close_connection,
             crate::shared::proxy_service::grpc_bridge::get_clash_mode_status,

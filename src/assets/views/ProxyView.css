@@ -214,6 +214,17 @@
   justify-content: space-between;
 }
 
+.node-test-btn {
+  flex-shrink: 0;
+  opacity: 0.55;
+  transition: opacity var(--transition-fast);
+}
+
+.node-card:hover .node-test-btn,
+.node-card.active .node-test-btn {
+  opacity: 1;
+}
+
 .node-flag {
   width: 1.2em;
   height: 0.85em;

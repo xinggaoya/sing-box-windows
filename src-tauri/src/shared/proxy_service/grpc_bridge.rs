@@ -106,6 +106,19 @@ pub async fn url_test(app_handle: AppHandle, group: String) -> Result<(), String
         .map_err(|e| format!("触发测速失败: {}", e))
 }
 
+/// 单节点延迟测试（Mihomo `/proxies/{name}/delay`；sing-box gRPC 无对应 RPC）
+#[tauri::command]
+pub async fn proxy_delay(app_handle: AppHandle, proxy: String) -> Result<i32, String> {
+    if mihomo_api::is_active(&app_handle).await {
+        let url = db_get_app_config(app_handle.clone())
+            .await
+            .map(|config| config.singbox_urltest_url)
+            .unwrap_or_else(|_| "http://cp.cloudflare.com/generate_204".to_string());
+        return mihomo_api::proxy_delay(&app_handle, &proxy, &url, 5_000).await;
+    }
+    Err("当前 sing-box 内核不支持单节点延迟测试".to_string())
+}
+
 /// 关闭所有连接
 #[tauri::command]
 pub async fn close_all_connections(app_handle: AppHandle) -> Result<(), String> {

@@ -3,7 +3,7 @@
 //! ## ts-rs 导出
 //!
 //! 本文件的所有跨端类型都经 ts-rs 导出到 `src/types/generated/`，是前后端的**唯一事实来源**。
-//! 前端不得再手写这些结构的 TypeScript 声明（详见 `docs/implementation-plan-2026-10.md` 阶段 0）。
+//! 前端不得再手写这些结构的 TypeScript 声明（详见 `crates/singbox-api/AGENTS.md`）。
 //!
 //! ### ⚠️ serde 与 ts-rs 的 rename：默认会传导，但仍要显式写 `#[ts(...)]`
 //!

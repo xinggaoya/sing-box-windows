@@ -89,6 +89,8 @@ pub struct KernelCapabilities {
     pub tun: bool,
     pub system_proxy: bool,
     pub url_test: bool,
+    /// 单节点延迟测试：Mihomo 提供 `/proxies/{name}/delay`；sing-box 1.14 gRPC 没有对应 RPC。
+    pub node_delay_test: bool,
     pub connections: bool,
     pub logs: bool,
     pub custom_rules: bool,
@@ -120,6 +122,7 @@ pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
             tun: true,
             system_proxy: true,
             url_test: true,
+            node_delay_test: false,
             connections: true,
             logs: true,
             custom_rules: true,
@@ -135,12 +138,13 @@ pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
             tun: true,
             system_proxy: true,
             url_test: true,
+            node_delay_test: true,
             connections: true,
             logs: true,
             custom_rules: true,
             route_rules: true,
             outbounds_overview: true,
-            quality_test: false,
+            quality_test: true,
             stun_test: false,
             service_endpoints: false,
             mobile: false,
@@ -269,7 +273,10 @@ mod tests {
     fn mihomo_advertises_rest_capabilities_without_singbox_only_features() {
         let caps = capabilities_for(KernelKind::Mihomo);
         assert!(caps.tun && caps.url_test && caps.connections && caps.logs);
-        assert!(!caps.quality_test && !caps.stun_test && !caps.service_endpoints);
+        assert!(caps.node_delay_test);
+        // 网络质量测试由代理带宽测量回退提供；STUN / 服务端点仍是 sing-box 独有。
+        assert!(caps.quality_test);
+        assert!(!caps.stun_test && !caps.service_endpoints);
         assert!(caps.embedded_install);
         assert!(!caps.mobile);
     }

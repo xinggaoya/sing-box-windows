@@ -17,7 +17,7 @@ use crate::shared::storage::enhanced_storage_service::{
 use crate::shared::system::gen_paths::default_gen_paths;
 use crate::shared::system::kernel_runtime::{auto_manage_kernel, select_kernel};
 use crate::shared::system::mihomo_runtime_config::{
-    remove_native_subscription_config, rollback_native_subscription_config,
+    mihomo_native_path_for, remove_native_subscription_config, rollback_native_subscription_config,
     write_native_subscription_config,
 };
 use crate::shared::system::os_proxy::os_proxy_controller_opt;
@@ -777,17 +777,33 @@ pub async fn get_current_config(app_handle: AppHandle) -> Result<String, String>
         .await
         .map_err(|e| format!("获取应用配置失败: {}", e))?;
 
-    let config_path = if let Some(path_str) = app_config.active_config_path {
-        std::path::PathBuf::from(path_str)
-    } else {
-        paths::get_config_dir().join("config.json")
-    };
+    let primary_path = app_config
+        .active_config_path
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths::get_config_dir().join("config.json"));
 
-    if !config_path.exists() {
+    // Mihomo 实际运行的是原生 Clash YAML（订阅侧的 *.mihomo.yaml，或旧订阅
+    // 首次切换时编译出的兼容副本）。订阅页的「查看/编辑当前配置」必须展示
+    // 这份文件，否则用户看到并保存的是 sing-box JSON，和内核真正加载的配置无关。
+    if KernelKind::parse(&app_config.active_kernel) == KernelKind::Mihomo {
+        let native_path = mihomo_native_path_for(&primary_path);
+        if native_path.exists() {
+            return std::fs::read_to_string(&native_path)
+                .map_err(|e| format!("{}: {}", messages::ERR_CONFIG_READ_FAILED, e));
+        }
+        let runtime_path = paths::get_kernel_config_path_for(KernelKind::Mihomo);
+        if runtime_path.exists() {
+            return std::fs::read_to_string(&runtime_path)
+                .map_err(|e| format!("{}: {}", messages::ERR_CONFIG_READ_FAILED, e));
+        }
+        return Err("Mihomo 配置不存在（请先启动 Mihomo 内核）".to_string());
+    }
+
+    if !primary_path.exists() {
         return Err(messages::ERR_CONFIG_READ_FAILED.to_string());
     }
 
-    std::fs::read_to_string(config_path)
+    std::fs::read_to_string(primary_path)
         .map_err(|e| format!("{}: {}", messages::ERR_CONFIG_READ_FAILED, e))
 }
 

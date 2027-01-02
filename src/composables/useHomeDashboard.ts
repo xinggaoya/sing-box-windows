@@ -77,7 +77,9 @@ export function useNodeProxyMode() {
   const syncCurrentNodeProxyMode = async () => {
     try {
       const status = await proxyService.getClashModeStatus()
-      const mode = status.currentMode
+      // sing-box 的 GetClashModeStatus 返回 "Rule" / "Global" / "Direct"（首字母大写），
+      // Mihomo 返回小写；这里统一归一化，否则旧内核下首页模式会一直停在默认值。
+      const mode = status.currentMode.toLowerCase()
       if (mode === 'global' || mode === 'rule' || mode === 'direct') {
         currentNodeProxyMode.value = mode
       }

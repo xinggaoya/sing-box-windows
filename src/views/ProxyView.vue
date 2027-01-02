@@ -181,6 +181,17 @@
               <n-tag size="small" round :bordered="false" :type="latencyTagType(node)">
                 {{ formatLatency(node) }}
               </n-tag>
+              <n-button
+                v-if="nodeDelaySupported"
+                text
+                size="tiny"
+                class="node-test-btn"
+                :loading="proxyStore.nodeTestingMap[node]"
+                :title="t('proxy.testNode')"
+                @click.stop="testNodeDelay(node)"
+              >
+                <n-icon><SpeedometerOutline /></n-icon>
+              </n-button>
             </div>
           </div>
         </div>
@@ -225,6 +236,7 @@ import {
 } from '@vicons/ionicons5'
 import { useRouter } from 'vue-router'
 import { useProxyStore, type ProxyGroup } from '@/stores/kernel/ProxyStore'
+import { useKernelStore } from '@/stores/kernel/KernelStore'
 import { getDisplayNodeName, getNodeFlagUrl } from '@/composables/useNodeFlag'
 import { useI18n } from 'vue-i18n'
 import ToolbarBar from '@/components/common/ToolbarBar.vue'
@@ -239,6 +251,7 @@ defineOptions({
 const { t } = useI18n()
 const message = useMessage()
 const proxyStore = useProxyStore()
+const kernelStore = useKernelStore()
 const searchQuery = ref('')
 const favoritesOnly = ref(false)
 
@@ -276,6 +289,9 @@ const filteredGroups = computed(() => {
 const activeGroup = computed(
   () => proxyStore.proxyGroups.find((g) => g.name === proxyStore.selectedGroup) || null,
 )
+
+/** Mihomo 支持单节点测速；sing-box 1.14 gRPC 没有对应 RPC，按能力矩阵隐藏按钮 */
+const nodeDelaySupported = computed(() => kernelStore.activeCapabilities?.node_delay_test ?? false)
 
 const activeGroupNodes = computed(() => {
   if (!activeGroup.value) return []
@@ -334,6 +350,10 @@ const testActiveGroup = async () => {
   } catch {
     message.error(t('proxy.testErrorMessage'))
   }
+}
+
+const testNodeDelay = async (node: string) => {
+  await proxyStore.testNodeDelay(node)
 }
 
 const batchTest = async () => {

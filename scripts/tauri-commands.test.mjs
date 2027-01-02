@@ -56,6 +56,7 @@ test('注册的 Tauri 命令名与基线一致（桌面端）', () => {
       'get_default_log_level',
       'get_kernel_catalog',
       'get_platform_capabilities',
+      'proxy_delay',
       'recover_tun_service',
       'set_active_kernel',
       'stun_test',

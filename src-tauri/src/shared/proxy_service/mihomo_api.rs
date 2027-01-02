@@ -20,6 +20,13 @@ use tauri::AppHandle;
 
 static MIHOMO_STARTED_AT: AtomicI64 = AtomicI64::new(0);
 
+/// Mihomo 自动注入的内置分组，不属于订阅配置，不应出现在代理组列表里。
+const MIHOMO_BUILTIN_GROUPS: &[&str] = &["GLOBAL"];
+
+/// Mihomo 自动注入的内置出站；DIRECT / REJECT 保留给「出站总览」展示。
+const MIHOMO_BUILTIN_OUTBOUNDS: &[&str] =
+    &["GLOBAL", "PASS", "PASS-RULE", "COMPATIBLE", "REJECT-DROP"];
+
 pub fn mark_started_now() {
     let now = chrono::Utc::now().timestamp();
     MIHOMO_STARTED_AT.store(now, Ordering::SeqCst);
@@ -127,6 +134,9 @@ pub fn groups_from_proxies(value: &Value) -> Groups {
     };
     let mut groups = Vec::new();
     for (name, proxy) in map {
+        if MIHOMO_BUILTIN_GROUPS.contains(&name.as_str()) {
+            continue;
+        }
         let Some(members) = proxy.get("all").and_then(Value::as_array) else {
             continue;
         };
@@ -135,7 +145,7 @@ pub fn groups_from_proxies(value: &Value) -> Groups {
             .iter()
             .filter_map(|item| item.as_str())
             .map(|member| {
-                let (delay, time) = map.get(member).map(proxy_delay).unwrap_or((0, 0));
+                let (delay, time) = map.get(member).map(history_delay).unwrap_or((0, 0));
                 GroupItem {
                     tag: member.to_string(),
                     item_type: map
@@ -168,7 +178,7 @@ pub fn groups_from_proxies(value: &Value) -> Groups {
     Groups { group: groups }
 }
 
-fn proxy_delay(entry: &Value) -> (i32, i64) {
+fn history_delay(entry: &Value) -> (i32, i64) {
     let Some(history) = entry.get("history").and_then(Value::as_array) else {
         return (0, 0);
     };
@@ -228,6 +238,34 @@ pub async fn url_test(
     get_json(app_handle, &path).await.map(|_| ())
 }
 
+/// 单节点延迟测试（`GET /proxies/{name}/delay`）。
+///
+/// Mihomo 返回 `{"delay": 123}`；超时/失败时 REST 返回非 2xx，由 `request_json`
+/// 转成 `Err`。sing-box 1.14 gRPC 没有对应 RPC，调用方需要先按能力矩阵判断。
+pub async fn proxy_delay(
+    app_handle: &AppHandle,
+    proxy: &str,
+    url: &str,
+    timeout_ms: u64,
+) -> Result<i32, String> {
+    let path = format!(
+        "/proxies/{}/delay?url={}&timeout={}&expected=200-399",
+        urlencoding::encode(proxy),
+        urlencoding::encode(url),
+        timeout_ms
+    );
+    let value = get_json(app_handle, &path).await?;
+    Ok(delay_from_value(&value))
+}
+
+pub fn delay_from_value(value: &Value) -> i32 {
+    value
+        .get("delay")
+        .and_then(Value::as_i64)
+        .map(|delay| delay.clamp(0, i32::MAX as i64) as i32)
+        .unwrap_or(0)
+}
+
 pub async fn close_all_connections(app_handle: &AppHandle) -> Result<(), String> {
     send_no_body(app_handle, reqwest::Method::DELETE, "/connections").await
 }
@@ -267,13 +305,18 @@ pub async fn set_clash_mode(app_handle: &AppHandle, mode: &str) -> Result<(), St
 
 pub async fn outbounds(app_handle: &AppHandle) -> Result<OutboundList, String> {
     let value = get_json(app_handle, "/proxies").await?;
+    Ok(outbounds_from_proxies(&value))
+}
+
+pub fn outbounds_from_proxies(value: &Value) -> OutboundList {
     let Some(map) = value.get("proxies").and_then(Value::as_object) else {
-        return Ok(OutboundList::default());
+        return OutboundList::default();
     };
     let outbounds = map
         .iter()
+        .filter(|(name, _)| !MIHOMO_BUILTIN_OUTBOUNDS.contains(&name.as_str()))
         .map(|(name, entry)| {
-            let (delay, time) = proxy_delay(entry);
+            let (delay, time) = history_delay(entry);
             GroupItem {
                 tag: name.clone(),
                 item_type: entry
@@ -286,7 +329,7 @@ pub async fn outbounds(app_handle: &AppHandle) -> Result<OutboundList, String> {
             }
         })
         .collect();
-    Ok(OutboundList { outbounds })
+    OutboundList { outbounds }
 }
 
 pub async fn default_log_level(app_handle: &AppHandle) -> Result<LogLevel, String> {
@@ -457,6 +500,56 @@ mod tests {
         let auto = groups.group.iter().find(|g| g.tag == "自动选择").unwrap();
         assert_eq!(auto.group_type, "urltest");
         assert!(!auto.selectable);
+    }
+
+    #[test]
+    fn maps_proxy_delay_value() {
+        assert_eq!(delay_from_value(&json!({ "delay": 123 })), 123);
+        assert_eq!(delay_from_value(&json!({ "delay": 0 })), 0);
+        assert_eq!(delay_from_value(&json!({})), 0);
+    }
+
+    #[test]
+    fn filters_builtin_mihomo_groups_and_outbounds() {
+        let value = json!({
+            "proxies": {
+                "GLOBAL": {
+                    "name": "GLOBAL",
+                    "type": "Selector",
+                    "now": "DIRECT",
+                    "all": ["DIRECT", "REJECT", "节点 A"]
+                },
+                "AUTO": {
+                    "name": "AUTO",
+                    "type": "URLTest",
+                    "now": "节点 A",
+                    "all": ["节点 A"]
+                },
+                "节点 A": { "name": "节点 A", "type": "Hysteria2", "history": [] },
+                "DIRECT": { "name": "DIRECT", "type": "Direct" },
+                "REJECT": { "name": "REJECT", "type": "Reject" },
+                "PASS": { "name": "PASS", "type": "Pass" },
+                "COMPATIBLE": { "name": "COMPATIBLE", "type": "Compatible" }
+            }
+        });
+
+        let groups = groups_from_proxies(&value);
+        assert_eq!(groups.group.len(), 1);
+        assert_eq!(groups.group[0].tag, "AUTO");
+
+        let outbounds = outbounds_from_proxies(&value);
+        let tags: Vec<&str> = outbounds
+            .outbounds
+            .iter()
+            .map(|item| item.tag.as_str())
+            .collect();
+        assert!(tags.contains(&"DIRECT"));
+        assert!(tags.contains(&"REJECT"));
+        assert!(tags.contains(&"AUTO"));
+        assert!(tags.contains(&"节点 A"));
+        assert!(!tags.contains(&"GLOBAL"));
+        assert!(!tags.contains(&"PASS"));
+        assert!(!tags.contains(&"COMPATIBLE"));
     }
 
     #[test]

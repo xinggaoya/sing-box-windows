@@ -1,7 +1,6 @@
 //! 窗口原生外观适配
 //!
-//! 三平台的窗口装饰并不相同，改动前必须先弄清现状（实测结论见
-//! `docs/window-chrome-design.md`）：
+//! 三平台的窗口装饰并不相同，改动前必须先弄清现状：
 //!
 //! - **macOS**：构建期配置为**系统原生 Overlay 标题栏**（`tauri.macos.conf.json`
 //!   里 `decorations: true` + `titleBarStyle: "Overlay"` + `hiddenTitle: true`），

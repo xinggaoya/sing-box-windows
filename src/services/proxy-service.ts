@@ -106,6 +106,11 @@ export class ProxyService {
     }
   }
 
+  /** 单节点延迟测试（Mihomo；sing-box gRPC 无对应 RPC） */
+  async proxyDelay(proxy: string): Promise<number> {
+    return invokeWithAppContext<number>('proxy_delay', { proxy })
+  }
+
   /** 关闭所有连接 */
   async closeAllConnections(): Promise<void> {
     return invokeWithAppContext<void>('close_all_connections')

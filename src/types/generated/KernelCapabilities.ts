@@ -3,4 +3,8 @@
 /**
  * 内核能力矩阵，前端按此显隐与置灰功能。
  */
-export type KernelCapabilities = { tun: boolean, system_proxy: boolean, url_test: boolean, connections: boolean, logs: boolean, custom_rules: boolean, route_rules: boolean, outbounds_overview: boolean, quality_test: boolean, stun_test: boolean, service_endpoints: boolean, mobile: boolean, embedded_install: boolean, };
+export type KernelCapabilities = { tun: boolean, system_proxy: boolean, url_test: boolean, 
+/**
+ * 单节点延迟测试：Mihomo 提供 `/proxies/{name}/delay`；sing-box 1.14 gRPC 没有对应 RPC。
+ */
+node_delay_test: boolean, connections: boolean, logs: boolean, custom_rules: boolean, route_rules: boolean, outbounds_overview: boolean, quality_test: boolean, stun_test: boolean, service_endpoints: boolean, mobile: boolean, embedded_install: boolean, };

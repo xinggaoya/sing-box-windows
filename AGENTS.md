@@ -29,14 +29,12 @@
 │       ├── desktop/         # 桌面专属层（kernel_service/tray/platform/process/system/utils）
 │       ├── mobile/          # 移动端层（commands 跨平台门面 / android 安卓实现 / legacy_migration 旧数据迁移）
 │       ├── constants/       # 应用常量
-│       ├── lib.rs           # 命令注册入口（桌面 89 个 / 移动端 57 个）
+│       ├── lib.rs           # 命令注册入口（桌面 90 个 / 移动端 57 个）
 │       └── main.rs          # 进程入口（逻辑薄）
 │   └── mobile/             # 安卓手写源码的事实来源（Kotlin + AndroidManifest）
 │                          # setup-android-project.mjs 把它注入 gen/android/（gen/ 是 Tauri 生成物，init 会重建）
-├── docs/                # 开发文档（development/i18n/release-playbook/automation/CHANGELOG 等）
-│                       # + gap-analysis-vs-mature-projects（竞品对标与改进批次建议）
-│                       # + implementation-plan-2026-10（存量接线 + 配置双模型收敛实施方案）
-│                       # + tun-privilege-restart-issues（TUN 提权/重启问题清单，12 条待修）
+├── docs/                # 开发文档（development / i18n / release-playbook / automation / CHANGELOG
+│                       # / brand-assets / multi-kernel-architecture / mobile-platform-extension）
 ├── plugins/             # 独立仓库的插件源码占位（gitignore），如浏览器调试桥
 └── .github/workflows/   # ci.yml（质量门禁）+ release.yml / promote-release.yml（两阶段发布）
 ```
@@ -50,9 +48,9 @@
 | 变更类型                        | 必须同步的文档                                                                             |
 | ------------------------------- | ------------------------------------------------------------------------------------------ |
 | 新增/修改 Tauri 命令、事件名、gRPC 接口 | 对应层级 AGENTS.md（根 / `src/` / `src/stores/` / `src-tauri/` / `crates/singbox-core/` / `crates/singbox-api/`）；涉及通信架构时加 `docs/development.md`     |
-| 内核版本 / sing-box API 协议变化 | `docs/sing-box-api-migration.md`、`src/AGENTS.md` 与 `src-tauri/AGENTS.md` 的 NOTES        |
+| 内核版本 / sing-box API 协议变化 | `crates/singbox-api/AGENTS.md`、`src/AGENTS.md` 与 `src-tauri/AGENTS.md` 的 NOTES          |
 | 用户可见功能变化（含 fix）       | `docs/CHANGELOG.md` 的 `[未发布]` 段                                                       |
-| 构建脚本、依赖、npm scripts、CI  | 根 AGENTS.md 与 CLAUDE.md 的 COMMANDS 段；发布相关加 `docs/release-playbook.md`            |
+| 构建脚本、依赖、npm scripts、CI  | 根 AGENTS.md 的 COMMANDS 段；发布相关加 `docs/release-playbook.md`                         |
 | 品牌图形 / Logo / 各平台图标 / 托盘图标 | `docs/brand-assets.md`（构图与平台约定）+ 根 AGENTS.md 的 NOTES                            |
 | 目录结构、模块职责、启动链调整   | 对应层级 AGENTS.md 的 STRUCTURE / CODE MAP / WHERE TO LOOK                                 |
 | 移动端平台新增 / 边界调整        | `docs/mobile-platform-extension.md`（iOS 落点）+ `scripts/mobile-platform-boundaries.test.mjs` |
@@ -75,17 +73,17 @@
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
 | 路由与托盘空白页     | `src/router/index.ts`, `src/views/BlankView.vue`  | `/blank` 是非标准但关键路径              |
 | 语言切换生效链路     | `src/stores/app/LocaleStore.ts`                    | `currentLocale` 必须同步到 `i18n.global.locale`，否则 store/service 层的 `i18n.global.t` 停在初始语言 |
-| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7） |
+| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7）；方法覆盖与协议约束见 `crates/singbox-api/AGENTS.md` |
 | 连接事件聚合         | `src-tauri/src/shared/proxy_service/connection_state.rs` | `SubscribeConnections` 增量事件 → 活跃连接快照；映射 `chainList`/`processInfo`/端口/入站字段，带单测 |
 | 多内核契约 / 能力矩阵 | `crates/kernel-contract/`                        | `KernelKind`、`KernelCapabilities`、目录/安装态类型；新增内核先改这里 |
 | Mihomo 原生配置       | `crates/mihomo-core/`                            | `native.rs` 原生 Clash YAML 运行时叠加；`compile_config` 仅作旧订阅/非 Clash 源回退 |
 | 活跃内核选择 / 切换   | `src-tauri/src/desktop/kernel_service/switch.rs` + `src-tauri/src/shared/system/kernel_selection.rs` | `active_kernel` 落库 + 进程内缓存；停旧→启新，失败回滚 |
-| Mihomo REST 适配与中继 | `src-tauri/src/shared/proxy_service/mihomo_api.rs` + `event_relay.rs` | Clash API → 既有模型；连接/流量/分组轮询 + 日志 WS |
+| Mihomo REST 适配与中继 | `src-tauri/src/shared/proxy_service/mihomo_api.rs` + `event_relay.rs` | Clash API → 既有模型；连接/流量/分组轮询 + 日志/内存 WS |
 | 双内核 TUN 辅助服务   | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | 协议 v2：helper 目录同时携带 sing-box / mihomo 副本，按 `kernel` 选择参数；启动期只做无提权静默恢复（`recover_tun_service`），安装/更新只在开启 TUN 时触发 |
 | 多内核实施方案        | `docs/multi-kernel-architecture.md`              | 架构、能力矩阵、映射、切换回滚与扩展指南 |
 | 共享核心（纯逻辑）    | `crates/singbox-core/`                           | 模型 / 配置生成 / 订阅解析；桌面与移动端共用 |
 | gRPC 传输层抽象       | `crates/singbox-api/src/transport/`              | `GrpcTransport` / `GrpcStream`；移动端接原生 gRPC 的接入点 |
-| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 88 个命令；setup 同步+异步初始化链       |
+| 后端入口与命令注册   | `src-tauri/src/lib.rs`                            | 90 个命令；setup 同步+异步初始化链       |
 | 内核生命周期         | `src-tauri/src/desktop/kernel_service/`          | orchestrator/runtime/guard/state/event/archive（外置进程，桌面专属） |
 | 内核存活判定         | `src-tauri/src/shared/system/kernel_health.rs`   | 唯一判定入口：端口 > 托管句柄 > 平台扫描（两端共用） |
 | 内核安装态判定       | `src-tauri/src/shared/system/kernel_installation.rs` | 文件层事实（已安装/文件丢失疑似被隔离/未安装/不可读）；与运行态 `version` 分开，勿混用 |
@@ -126,13 +124,10 @@
 | 应用内更新           | `src-tauri/src/shared/system/update_service.rs`       | 自研 GitHub Release 下载；Windows/Android 拉起安装器，macOS 下载并自动挂载 DMG 由用户拖拽 |
 | 托盘                 | `src-tauri/src/desktop/tray/`                         | 启动偏好、状态刷新、动作分发             |
 | 发布流水线           | `.github/workflows/release.yml` + `promote-release.yml` | 两阶段发布，glibc 兼容检查         |
-| 竞品对标与改进清单   | `docs/gap-analysis-vs-mature-projects.md`          | 对标 Clash Verge Rev / v2rayN / FlClash 的差距与 5 批次建议 |
-| 实施方案（存量接线 + 双模型收敛） | `docs/implementation-plan-2026-10.md`      | 阶段 0 类型基线 / 阶段 1 前端接线 / 阶段 2 配置双模型收敛（7 步） |
 | 浏览器调试桥         | 外部插件 `xinggaoya/tauri-plugin-web-dev-bridge` | 让普通浏览器直连**运行中**的真实后端（真实数据，非 mock）；Rust 侧 git 依赖 + 前端 npm git 依赖，详见 `docs/development.md` |
 | 浏览器自动化测试     | `docs/automation.md`                              | AI/脚本驱动浏览器做端到端调试与回归；基于浏览器调试桥，含 agent-browser 命令清单与常见坑 |
-| TUN 提权/重启问题清单 | `docs/tun-privilege-restart-issues.md`             | 12 条问题的定位与修复状态；TUN 相关改动先看这里 |
 | 三端 TUN 特权服务 | `src-tauri/src/desktop/system/tun_service.rs` + `crates/singbox-tun-helper/` | GUI 不提权/不保存密码；首次开启经一次系统授权安装特权服务；连接即租约，断开即停特权内核；Windows 服务配置 SCM 失败恢复，启动期只做无提权静默恢复、不弹授权窗（`recover_tun_service`） |
-| 窗口装饰 / 平台原生外观 | `src-tauri/src/desktop/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` + `src/composables/useWindowShape.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows 保留原生 frame；Linux 透明窗口 + 页面 CSS `clip-path` 圆角（`tauri.linux.conf.json` + `src/assets/main.css`）；设计与实测见 `docs/window-chrome-design.md` |
+| 窗口装饰 / 平台原生外观 | `src-tauri/src/desktop/system/window_chrome.rs` + `src/composables/useWindowChrome.ts` + `src/composables/useWindowShape.ts` | macOS 切原生 Overlay 标题栏（红绿灯 + 原生圆角/阴影）；Windows 保留原生 frame；Linux 透明窗口 + 页面 CSS `clip-path` 圆角（`tauri.linux.conf.json` + `src/assets/main.css`） |
 
 ## CODE MAP
 
@@ -246,7 +241,7 @@ pnpm tauri build:linux:rpm
 - 事件：统一走 `eventService`，并使用 `on*()` 返回的 unlisten 做**精确**退订；「清空某事件全部监听器」是显式的 `removeAllListenersForEvent()`。已移除 `mitt` 事件总线（事件链从 4 跳缩到 2 跳）。
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
-- **双内核运行模型**：同一时刻只运行一个活跃内核（`AppConfig.active_kernel`），桌面端支持 sing-box 与 Mihomo，移动端仍固定 sing-box。两个内核安装目录、配置、版本探测完全隔离；订阅同时保存原生产物：sing-box JSON（`active_config_path`）与 Mihomo YAML（同目录 `*.mihomo.yaml`）；Clash/Mihomo 订阅直接落盘为原生 YAML，启动时由 `mihomo_runtime_config` 仅叠加端口/TUN/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`，不改写订阅 `proxies/proxy-groups/rules`。只有旧订阅或非 Clash 订阅源才回退到 `mihomo-core::compile_config` 生成一次。订阅通过 `Subscription.preferred_kernel` 记录首选内核（Clash YAML → `mihomo`，sing-box JSON → `sing-box`，URI/通用格式为空），添加/使用/刷新/回滚时 `set_active_config_path(autoSelectKernel: true)` 会通过 `KernelRuntime::select_kernel` 自动切换（失败回退当前内核兼容配置），启动恢复不传该标志以免覆盖手动选择。Mihomo 控制走 Clash REST API（`external-controller`），事件中继轮询 `/connections` 与 `/proxies` 并通过 WS 订阅 `/logs`。首次启动需下载地理库（`geox-url` 指向 gh-proxy 镜像），稳定窗口会放宽；修改内核路径/名/启动参数时必须同步 `kernel-contract`、`constants::paths`、`ProcessManager`、下载/导入与 TUN helper。
+- **双内核运行模型**：同一时刻只运行一个活跃内核（`AppConfig.active_kernel`），桌面端支持 sing-box 与 Mihomo，移动端仍固定 sing-box。两个内核安装目录、配置、版本探测完全隔离；订阅同时保存原生产物：sing-box JSON（`active_config_path`）与 Mihomo YAML（同目录 `*.mihomo.yaml`）；Clash/Mihomo 订阅直接落盘为原生 YAML，启动时由 `mihomo_runtime_config` 仅叠加端口/TUN/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`，不改写订阅 `proxies/proxy-groups/rules`。只有旧订阅或非 Clash 订阅源才回退到 `mihomo-core::compile_config` 生成一次。订阅通过 `Subscription.preferred_kernel` 记录首选内核（Clash YAML → `mihomo`，sing-box JSON → `sing-box`，URI/通用格式为空），添加/使用/刷新/回滚时 `set_active_config_path(autoSelectKernel: true)` 会通过 `KernelRuntime::select_kernel` 自动切换（失败回退当前内核兼容配置），启动恢复不传该标志以免覆盖手动选择。Mihomo 控制走 Clash REST API（`external-controller`），事件中继轮询 `/connections` 与 `/proxies` 并通过 WS 订阅 `/logs` 与 `/memory`（映射为 `memory-data`）。守护自愈按活跃内核分派：Mihomo 的 L1/L2 走 Clash REST（关闭全部连接、切到首个 url-test 组），L3 先真正停掉旧内核（保留守护循环）再重新拉起；`get_current_config` 在 Mihomo 下返回原生 Clash YAML。原生订阅会叠加应用显式开启的广告拦截/应用分组规则，DNS 只补缺省项（显式 `dns.enable: false` 保留），TUN 叠加映射 `inet4/6-address` 与 `tun_dns_mode`；`proxy_delay` 提供 Mihomo 单节点测速，网络质量测试在 Mihomo 下走本地 mixed 入口的下载/上传测量。首次启动需下载地理库（`geox-url` 指向 gh-proxy 镜像），稳定窗口会放宽；修改内核路径/名/启动参数时必须同步 `kernel-contract`、`constants::paths`、`ProcessManager`、下载/导入与 TUN helper。
 - **安卓 CI 构建有四条硬约束**：Go 1.27.0 / NDK 28.0.13004108 / 只建 `android/arm64` / sing-box 版本固定 `v1.14.4`。改 `release.yml` 的 `build-android` 前先读 `docs/release-playbook.md` 的「安卓构建的硬约束」，那里同时记了三个会静默吞掉成功的脚本陷阱（legacy AAR 退出码、`set -e` 下的管道退出码、`RETURN` trap 的 unbound variable）。
 - 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/shared/system/update_service.rs` 自研（GitHub Releases API；Windows / Android / macOS 支持应用内下载，macOS 为下载后自动挂载 DMG、由用户拖入「应用程序」的半自动安装）。
 - `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
@@ -265,4 +260,4 @@ pnpm tauri build:linux:rpm
 - ⚠️ **移动端的 TUN inbound 是平台事实，不是用户选项**：移动端没有系统代理，VPN 的唯一流量入口就是配置里的 `tun`。少了它，libbox 不会回调 `PlatformInterface.openTun`，`VpnService` 不会 `establish()`——界面显示「已连接」、内核也在跑，但流量完全不经过代理。由 `PlatformProfile::requires_tun()` → `ConfigIntent::with_platform()` 强制打开，并且 `apply_port_settings_only_with_intent` 会给**外来订阅配置**补一条（`ensure_tun_inbound`）；启动清洗（`config_service::normalize_mobile_config`）也会给历史配置补上。改配置生成时不要把它当成用户设置再「尊重」一次。
 - ⚠️ **Android 上 `Window::is_visible()` 恒为 false**：tao 的 Android 实现直接返回 false（只有一行 "ignored on Android" 的告警）。启动链里任何「窗口不可见 → 做点什么」的逻辑（本项目的「最小化到托盘 → `/blank`」）在移动端必须跳过，否则 App 启动即进入没有导航的空白页。
 - ⚠️ **Tauri 安卓插件命令在 Android 主线程上执行**：`PluginHandle.invoke` 是反射直调，整条链路不切线程。插件里任何阻塞等待（`future.get` / 同步 IO / 等 native 调用）都会卡住 UI（ANR 阈值 5 秒）。长时间操作一律用「提交到后台队列 + 完成时回主线程 resolve」。
-- ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 的原生标题栏在**建窗期**由 `src-tauri/tauri.macos.conf.json` 决定（`decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`）——**不要**在运行时用 `set_decorations(true)` 去切：tao 的 `set_style_mask_async` 走 GCD 主队列延迟生效，而随后的 `set_title_bar_style(Overlay)` 读的是当时的旧 mask，最终会丢掉 `FullSizeContentView`、窗口退化成普通标题栏。后端只**探测**不切换（`src-tauri/src/desktop/system/window_chrome.rs`，按 `is_decorated()` 判定，配置缺失时回退自绘按钮）。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 由 `src-tauri/tauri.linux.conf.json` 在建窗期打开 `transparent: true`，页面 `src/assets/main.css` 用 `html.os-linux body` 的 `clip-path` 画圆角，`useWindowShape.ts` 在最大化/全屏时去掉裁剪——不要再依赖 Wayland 合成器（X11/不同桌面环境表现不一致），也不要用不透明窗口做 CSS 圆角（四角会露出窗口底色）。⚠️ `tauri-plugin-window-state` 必须用 `persisted_window_state_flags()` 排除 `StateFlags::DECORATIONS` 注册（`src-tauri/src/lib.rs`）：该插件默认连 `decorated` 一起保存/恢复，旧版本遗留的 `decorated: false` 会在启动时 `set_decorations(false)`，把 macOS 原生 Overlay 标题栏重置回无边框（红绿灯/圆角/阴影全部消失）。三份窗口配置靠 `scripts/tauri-window-config.test.mjs` 守护不漂移。详见 `docs/window-chrome-design.md`。
+- ⚠️ **窗口装饰三平台不一样，别用同一套假设改**：macOS 的原生标题栏在**建窗期**由 `src-tauri/tauri.macos.conf.json` 决定（`decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`）——**不要**在运行时用 `set_decorations(true)` 去切：tao 的 `set_style_mask_async` 走 GCD 主队列延迟生效，而随后的 `set_title_bar_style(Overlay)` 读的是当时的旧 mask，最终会丢掉 `FullSizeContentView`、窗口退化成普通标题栏。后端只**探测**不切换（`src-tauri/src/desktop/system/window_chrome.rs`，按 `is_decorated()` 判定，配置缺失时回退自绘按钮）。Windows 侧 tao 即使无边框也保留 `WS_CAPTION`，Win11 因此自动给出原生圆角与 DWM 阴影（实测：圆角 ~8px、四周 8px 非客户区、客户区顶边只内缩 1px → 内容顶到窗口最上沿），**不要动**。Linux 由 `src-tauri/tauri.linux.conf.json` 在建窗期打开 `transparent: true`，页面 `src/assets/main.css` 用 `html.os-linux body` 的 `clip-path` 画圆角，`useWindowShape.ts` 在最大化/全屏时去掉裁剪——不要再依赖 Wayland 合成器（X11/不同桌面环境表现不一致），也不要用不透明窗口做 CSS 圆角（四角会露出窗口底色）。⚠️ `tauri-plugin-window-state` 必须用 `persisted_window_state_flags()` 排除 `StateFlags::DECORATIONS` 注册（`src-tauri/src/lib.rs`）：该插件默认连 `decorated` 一起保存/恢复，旧版本遗留的 `decorated: false` 会在启动时 `set_decorations(false)`，把 macOS 原生 Overlay 标题栏重置回无边框（红绿灯/圆角/阴影全部消失）。三份窗口配置靠 `scripts/tauri-window-config.test.mjs` 守护不漂移。

@@ -11,9 +11,15 @@
 - **日志清空与内核日志流同步**：日志页「清空」会调用内核 `ClearLogs` 并清空前端列表；内核推送 `reset=true` 的日志帧（首次订阅 / 内核重启 / 清空日志）时前端会先清空本地列表再接收历史日志，修复重连后历史日志重复叠加的问题；1.15 的默认日志级别也会随事件记录到 `LogStore.kernelLogLevel`。
 - **连接页数据补齐与增量事件修正**：后端改为按 `reset/NEW/UPDATE/CLOSED` 维护活跃连接集合，每帧输出完整快照（修复事件一到其余连接从界面消失、纯流量 UPDATE 帧被丢弃导致速度不刷新）；进程、实际出站链路、源/目的端口、入站名/用户/UID 现在来自协议真实字段（此前进程与端口为空、链路靠字符串猜测）。
 - **网络诊断接口扩展**：`network_quality_test` 可选出站、配置 URL、串行测量、最大时长与 HTTP/3 参数；新增 `stun_test` 命令与前端 `proxyService.stunTest()` 用于 NAT 类型探测（协议 + 命令已就绪，诊断界面暂未新增入口）。
+- **Mihomo 原生订阅设置叠加**：原生 Clash 订阅的 `proxies` / `proxy-groups` / `rules` 保持不变，同时把应用里显式开启的广告拦截、应用分组（Telegram / YouTube / Netflix / OpenAI / Google）作为附加规则插入；DNS 只补缺省项，不覆盖订阅已有的 nameserver / fallback / fake-ip，订阅显式 `dns.enable: false` 时保留关闭。
+- **Mihomo TUN 参数映射**：运行时叠加现在写入 `inet4-address` / `inet6-address`、按 `tun_dns_mode` 映射 `dns-hijack`（hijack 劫持 53，native/disabled 不劫持），并保留显式 `route-exclude-address`，TUN 行为与 sing-box 配置对齐。
+- **Mihomo 单节点延迟测试与带宽测试**：新增 `proxy_delay` 命令与代理页节点卡片测速按钮（仅 Mihomo 显示，sing-box gRPC 无对应 RPC）；Mihomo 的网络质量测试改为通过本地 mixed 入口循环下载 Google 静态图片、向 Google 204 端点上传，诊断页不再隐藏该区域。
 
 ### 🐛 修复
 
+- **Mihomo 隧道假死后无法自愈、持续断网**：守护检测到「代理链路失败」时，L1 关闭连接仍用 sing-box gRPC 客户端去连 Mihomo 的 REST 端口（返回 404），L3 自愈调用启动命令又因「内核已在运行」直接返回成功，实际没有重启；进程活着但 Hysteria2 隧道假死时会一直断网。现在 L1/L2 按活跃内核分派（Mihomo 走 Clash REST 关闭全部连接、切到首个 url-test 组），L3 先真正停掉旧内核（保留守护循环）再重新拉起，进程被杀或隧道假死都能恢复。
+- **Mihomo 代理组/出站列表混入内置项、订阅旧端口残留**：`get_groups` 不再返回 Mihomo 内置的 `GLOBAL`，`get_outbounds` 过滤 `GLOBAL` / `PASS` / `PASS-RULE` / `COMPATIBLE` / `REJECT-DROP`；运行时叠加会清掉订阅自带的 `port` / `socks-port` / `redir-port` / `tproxy-port`，只保留应用 mixed 端口，避免 Mihomo 同时监听订阅端口与应用端口。
+- **Mihomo 首页内存恒为 0、订阅页配置预览不对**：新增 `/memory` WebSocket 中继并复用 `memory-data` 事件；Mihomo 活跃时 `get_current_config` 返回实际运行的原生 Clash YAML（`*.mihomo.yaml`），预览/编辑与内核加载的配置一致。
 - **Windows 启动时反复弹出管理员授权（UAC）弹窗**：TUN 辅助服务本身以 SYSTEM 运行，本不应再要求用户提权；但启动引导中的 `maybe_update_tun_service` 一旦发现服务未响应就自动走提权安装，服务被意外终止（例如被系统或安全软件结束后，系统日志报 SCM 7034）或 helper/内核副本过期时，每次启动都会弹一次授权，取消后下次启动继续弹。现移除启动阶段的自动提权更新，改为只做无提权的静默恢复（`recover_tun_service`：仅尝试启动已注册到 SCM 但停止的服务，服务未注册或副本过期时不做任何操作，安装/更新统一留给用户开启 TUN 时的显式授权）；`ensure_installed` 在提权前同样先尝试无提权启动已注册服务，活跃内核不存在时直接报错。Windows 安装脚本为服务配置 SCM 失败恢复（`restart` × 3）并给当前用户 SID 授予 `SERVICE_START` 权限，服务被终止后可自动拉起或由应用免提权启动；「服务是否已安装」的判定从检查安装目录改为查询 SCM 注册状态，避免残留目录导致反复判定未就绪。
 - **应用内下载内核慢、卡在失效镜像上**：此前下载列表把 `v6.gh-proxy.com` 放第一位，且单源没有响应/停滞超时，只能等 HTTP 客户端 300 秒总超时后切换；日志中已出现连续等待 300 秒失败、或单个镜像耗时近 3 分钟的情况。现改用可用的镜像顺序（`gh-proxy.com` 优先，清理失效的 fastgit 源），并为每个源增加 12 秒响应超时、15 秒数据流空闲超时、前 12 秒平均速度低于约 32 KB/s 时切换下一源；下载总超时放宽至 1 小时且分块写入带缓冲，进度事件按 150ms 节流。
 - **内核下载进度显示原始字节数**：进度事件新增 `downloaded_bytes` / `total_bytes` / `speed_bps`，前端以 KB/MB/GB 与实时速度显示（如 `下载中... 2.05 MB / 23.68 MB · 180.00 KB/s`），并支持四语言文案；后端消息同步改为人类可读单位作为兜底。
@@ -311,7 +317,7 @@
   - 网络质量测试改用内核真实存在的方法，此前被静默吞成「全 0 的网速」
   - 服务状态探测不再卡死：改为 3 秒首帧上限
   - 移除两个必然失败的 Tauri 命令及其前后端类型
-  - 新增 `docs/rules-page-fix-design.md` 记录设计决策
+  - 相关协议约束已收敛到 `crates/singbox-api/AGENTS.md`
 - **修复自定义规则在订阅更新后被静默丢弃**：自定义规则只写入一次，而订阅更新会整份重写配置文件且不重新注入——
   用户每 12 小时（订阅自动更新间隔）就会悄悄失去全部自定义规则，而界面仍显示「已启用」。
   - 现在**所有写活动配置的出口**（订阅下载/切换/手动内容、设置补丁、端口变更）在写盘后都会自动重注入自定义规则
@@ -348,7 +354,6 @@
 ### 🛠️ 开发体验
 
 - **开发态接入 CrabNebula DevTools 调试面板**：可视化查看日志流、命令与事件的 payload 与耗时；release 构建不含该插件，产物零影响
-- **沉淀调试工具指南与接入模板**：`docs/devtools.md` 与 `docs/templates/tauri-devtools/` 可直接复制到后续 Tauri 项目复用
 - **修复 `pnpm format:check` 在干净 checkout 上失败（CI 当时是红的）**：格式器的行尾策略改为与 git 检出行为对齐
 - **修复 `grpc_smoke` 实机联调脚本卡在最后一步退不出来**：长驻流读取补超时兜底
 
