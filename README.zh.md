@@ -4,7 +4,7 @@
   <h1>Sing-Box Windows</h1>
 
   <p>
-    <strong>基于 Tauri 2 + Vue 3 构建的 sing-box 跨平台图形客户端，支持 Windows、Linux 和 macOS</strong>
+    <strong>基于 Tauri 2 + Vue 3 构建的 sing-box 跨平台图形客户端，支持 Windows、Linux、macOS 与 Android</strong>
   </p>
 
   <p>
@@ -24,7 +24,7 @@
     <a href="https://github.com/xinggaoya/sing-box-windows/releases">
       <img src="https://img.shields.io/github/v/release/xinggaoya/sing-box-windows?style=for-the-badge&logo=github" alt="GitHub release">
     </a>
-    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-blue?style=for-the-badge&logo=tauri" alt="Platform">
+    <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-blue?style=for-the-badge&logo=tauri" alt="Platform">
     <img src="https://img.shields.io/badge/stack-Tauri%202%20%2B%20Vue%203-purple?style=for-the-badge" alt="Stack">
     <img src="https://img.shields.io/badge/license-MIT-green?style=for-the-badge" alt="License">
   </p>
@@ -34,17 +34,18 @@
 
 ## 项目介绍
 
-Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端，目标是把订阅导入、代理模式切换、运行状态查看和桌面集成整合成一套更顺手的跨平台体验。
+Sing-Box Windows 是一个围绕 sing-box 内核构建的现代跨平台客户端（桌面端 + Android），目标是把订阅导入、代理模式切换、运行状态查看和桌面/移动端集成整合成一套更顺手的跨平台体验。
 
-> Android 用户也可以查看 [sing-box-windows-android](https://github.com/xinggaoya/sing-box-windows-android)。
+> Android 端已作为 Tauri 移动目标并入本仓库统一维护：使用进程内 libbox（sing-box）实现 VPN 模式，与桌面端共用 Vue 前端、共享核心与构建流水线。
 
 ## 功能特性
 
 - **订阅导入**：支持 sing-box JSON、Clash/Mihomo YAML、URI 列表三类输入（含 `tuic://`、`anytls://`）。
-- **双内核**：sing-box 与 Mihomo 独立安装、配置与切换；Clash/Mihomo 订阅以原生 YAML 运行，旧订阅自动生成兼容副本。
-- **代理模式**：支持系统代理、TUN 模式、手动模式切换。
+- **双内核（桌面端）**：sing-box 与 Mihomo 独立安装、配置与切换；Clash/Mihomo 订阅以原生 YAML 运行，旧订阅自动生成兼容副本。
+- **代理模式**：桌面端支持系统代理、TUN 模式、手动模式；Android 通过 VPN（TUN）接管流量。
+- **移动端（Android）**：进程内 libbox（sing-box）VPN、底部 Tab 导航、订阅/节点/连接/日志、APK 应用内更新；与桌面端共用共享核心。
 - **运行态可视化**：实时查看流量、活跃连接、规则、日志与内存，支持整组测速（Mihomo 另支持单节点测速）与网络质量测试。
-- **内核管理**：支持内嵌双内核、版本下载、手动导入与启动自愈。
+- **内核管理**：桌面端支持内嵌双内核、版本下载、手动导入与启动自愈；移动端使用内嵌 libbox。
 - **桌面集成**：支持托盘、开机启动、开机隐藏到托盘、轻量模式（关闭时销毁主窗口）、更新检查、窗口状态记忆。
 - **可靠性能力**：提供备份恢复、订阅回滚、更新通道、内核自愈重启，以及结构化启动诊断与可操作的失败排查提示。
 - **设置导航**：设置页按使用场景分组为 Tab 导航（基础偏好、内核管理、网络与高级配置、维护备份、关于信息）。
@@ -55,25 +56,26 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端�
 - **前端**：Vue 3 + TypeScript + Pinia + Vue Router + Vue I18n + Naive UI。
 - **桥接层**：通过 Tauri `invoke` 执行命令，通过 Tauri event 推送运行时事件。
 - **后端**：Rust + Tauri 2，按 `shared`（两端共用）、`desktop`（桌面专属）、`mobile`（移动端）、`constants` 分层。
+- **移动端（Android）**：Tauri 移动目标 + Kotlin 插件（`VpnService` / `libbox.aar`），Rust 与 Kotlin 通过 Tauri 插件桥接；与桌面端共用 `crates/singbox-core`、`crates/singbox-api`。
 - **存储**：基于 SQLite 的本地持久化，保存应用设置、订阅、语言、主题、更新偏好等数据。
-- **构建链路**：`scripts/tauri-wrapper.mjs` 会在 `tauri dev/build` 前注入目标平台对应的内核资源。
+- **构建链路**：`scripts/tauri-wrapper.mjs` 会在 `tauri dev/build` 前注入目标平台对应的内核资源；Android 工程初始化与 libbox 构建由 `scripts/setup-android-project.mjs`、`scripts/build-android-libbox.sh` 负责。
 
 ## 支持的订阅格式
 
 | 格式 | 输入方式 | 说明 |
 | --- | --- | --- |
 | sing-box JSON | 原始 JSON 配置 | 解析顶层 `outbounds` |
-| Clash / Mihomo YAML | YAML 订阅 | 原生 YAML 直接运行；仅旧订阅/非 Clash 源回退转换 |
+| Clash / Mihomo YAML | YAML 订阅 | 桌面端原生 YAML 直接运行；移动端固定 sing-box，使用生成的兼容配置 |
 | URI 列表 | `vmess://`、`vless://`、`trojan://`、`ss://`、`hysteria2://`、`tuic://`、`anytls://` | 支持单条或多条节点 |
 
 当前支持的节点类型包括 `vless`、`vmess`、`trojan`、`shadowsocks`、`shadowsocksr`、`socks`、`http`、`hysteria2`、`tuic`、`anytls`。
 
 ## 快速开始
 
-1. 从 [GitHub Releases](https://github.com/xinggaoya/sing-box-windows/releases) 下载最新安装包。
+1. 从 [GitHub Releases](https://github.com/xinggaoya/sing-box-windows/releases) 下载桌面端安装包或 Android APK。
 2. 在 **订阅** 页面导入订阅内容。
-3. 在 **代理** 页面选择节点；在 **设置 → 内核** 选择 sing-box 或 Mihomo。
-4. 回到 **首页** 启动内核，并在相关页面检查流量或连接状态。
+3. 在 **代理** 页面选择节点；桌面端在 **设置 → 内核** 选择 sing-box 或 Mihomo。
+4. 在 **首页** 启动内核（Android 为连接 VPN），并在相关页面检查流量或连接状态。
 
 ## 界面截图
 
@@ -103,6 +105,12 @@ cd src-tauri && cargo clippy && cargo test
 
 # 构建发布产物
 pnpm tauri build
+
+# Android（Tauri 移动目标；前置环境与签名见 docs/development.md、docs/release-playbook.md）
+pnpm android:setup     # 初始化 / 重建 Android 工程（可重复执行）
+pnpm android:libbox    # 构建 libbox.aar（Linux/macOS 宿主）
+pnpm android:dev       # 连接真机调试
+pnpm android:build     # 构建 APK / AAB
 ```
 
 ## 本地数据目录
@@ -112,6 +120,7 @@ pnpm tauri build
 - **Windows**：`%LOCALAPPDATA%\sing-box-windows\`
 - **Linux**：`~/.local/share/sing-box-windows/`
 - **macOS**：`~/Library/Application Support/sing-box-windows/`
+- **Android**：应用私有目录 `/data/user/0/cn.moncn.sing_box_windows/`（由系统管理，随应用卸载清理）
 
 目录中通常包含 SQLite 数据库、生成后的配置文件、日志、备份文件以及已下载的内核元数据。
 
@@ -119,6 +128,8 @@ pnpm tauri build
 
 - [English README](README.md)
 - [开发文档](docs/development.md)
+- [多内核架构](docs/multi-kernel-architecture.md)
+- [移动端平台扩展](docs/mobile-platform-extension.md)
 - [发布部署手册](docs/release-playbook.md)
 - [多语言文档](docs/i18n.md)
 - [更新日志](docs/CHANGELOG.md)
