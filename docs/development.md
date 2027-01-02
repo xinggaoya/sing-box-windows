@@ -2,7 +2,7 @@
 
 ## 项目概览
 
-Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeScript，后端使用 Rust + Tauri 2，围绕 sing-box 内核提供订阅管理、代理模式切换、运行状态查看、托盘控制、备份恢复与应用更新等能力。
+Sing-Box Windows 是一个跨平台（桌面端 + Android）多内核客户端，前端使用 Vue 3 + TypeScript，后端使用 Rust + Tauri 2。桌面端支持 sing-box / Mihomo 双内核，可通过设置切换并独立安装/切换内核配置；移动端固定使用进程内 libbox（sing-box）。项目提供订阅管理、代理模式切换、运行状态查看、托盘控制、备份恢复与应用更新等能力。
 
 这份文档聚焦“当前仓库真实实现”，优先说明：
 
@@ -22,6 +22,10 @@ Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeSc
 - 后端入口与命令注册：`src-tauri/src/lib.rs`
 - 订阅下载/解析/自动更新：`src-tauri/src/shared/subscription/`（解析在 `crates/singbox-core/src/subscription/`）
 - 内核生命周期：`src-tauri/src/desktop/kernel_service/`
+- 多内核契约与能力矩阵：`crates/kernel-contract/`
+- Mihomo 原生配置：`crates/mihomo-core/`
+- 多内核实施方案：`docs/multi-kernel-architecture.md`
+- 移动端平台扩展：`docs/mobile-platform-extension.md`
 - 本地存储：`src-tauri/src/shared/storage/`
 - 后端托盘能力：`src-tauri/src/desktop/tray/`
 - 内核拉取与打包包装：`scripts/fetch-kernel.mjs`、`scripts/tauri-wrapper.mjs`
@@ -101,7 +105,7 @@ Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeSc
   - `storage/`：SQLite 初始化与迁移（WAL + busy_timeout + `user_version` 版本记录；
     增量列用显式查列的 `ensure_columns`，不再静默吞错）、应用配置与主题/语言/窗口/更新设置持久化、
     应用配置内存快照（`AppConfig` 写时更新、读时命中）、与配置文件同步
-  - `proxy_service/`：gRPC 桥接、自定义规则 CRUD、运行时路由规则读取、平台策略
+  - `proxy_service/`：gRPC / Clash REST 桥接、自定义规则 CRUD、运行时路由规则读取、平台策略
   - `system/`：后台任务、备份恢复、配置门面、rule-set 缓存、启动恢复
   - `utils/`：ansi 剥离、文件工具、HTTP 客户端、配置工具、日志工具
   - `config_validator.rs`
@@ -113,8 +117,10 @@ Sing-Box Windows 是一个跨平台桌面客户端，前端使用 Vue 3 + TypeSc
   - `tray/`：后端主导的托盘菜单与窗口控制
   - `platform/`、`process/`、`utils/`
 - `constants/` —— 应用常量
+- `crates/kernel-contract/` —— 多内核契约：内核标识 / 能力矩阵 / 目录与安装态类型
+- `crates/mihomo-core/` —— Mihomo 原生 Clash YAML 叠加与兼容回退编译
 - `crates/singbox-core/` —— 纯逻辑共享核心（模型 / 配置生成 / 订阅解析）
-- `crates/singbox-api/` —— gRPC 协议层 + 可替换传输层
+- `crates/singbox-api/` —— sing-box gRPC 协议层 + 可替换传输层
 
 ### 关键页面
 
@@ -310,7 +316,7 @@ Mihomo 原生订阅还会叠加应用里显式开启的广告拦截、应用分�
 ## 浏览器调试桥
 
 调试前端时，除了在桌面窗口里点，还可以**用普通浏览器打开 vite dev server**，
-并拿到**真实的后端数据**（真实数据库、真实内核 gRPC 查询、真实事件流）。
+并拿到**真实的后端数据**（真实数据库、真实内核查询（gRPC / Clash REST）、真实事件流）。
 
 > 能力由外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge) 提供，
 > 本仓库以 git 依赖引入（Rust 侧 `Cargo.toml`、前端侧 `package.json`），

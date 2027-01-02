@@ -4,7 +4,7 @@
   <h1>Sing-Box Windows</h1>
 
   <p>
-    <strong>A cross-platform sing-box GUI client for Windows, Linux, macOS, and Android built with Tauri 2 + Vue 3</strong>
+    <strong>A multi-kernel (sing-box / Mihomo) cross-platform GUI client for Windows, Linux, macOS, and Android built with Tauri 2 + Vue 3</strong>
   </p>
 
   <p>
@@ -34,14 +34,14 @@
 
 ## Overview
 
-Sing-Box Windows is a modern cross-platform client (desktop + Android) built around the sing-box core. It provides a cleaner workflow for importing subscriptions, switching proxy modes, inspecting runtime state, and managing desktop/mobile integration across Windows, Linux, macOS, and Android.
+Sing-Box Windows is a modern multi-kernel cross-platform client (desktop supports sing-box / Mihomo; mobile stays on sing-box). It provides a cleaner workflow for importing subscriptions, switching proxy modes, inspecting runtime state, and managing desktop/mobile integration across Windows, Linux, macOS, and Android.
 
-> Android is maintained in this repository as a Tauri mobile target: it runs an in-process libbox (sing-box) VPN and shares the Vue frontend, core crates, and build pipeline with the desktop app.
+> Desktop uses a multi-kernel architecture: `kernel-contract` unifies kernel identity and capability matrices; sing-box uses generated config plus the official gRPC API, while Mihomo runs native Clash YAML through the Clash REST/WS API. Subscriptions detect their native format and auto-select the preferred kernel, with rollback on failure. Android is maintained in this repository as a Tauri mobile target, running an in-process libbox VPN and sharing the Vue frontend, core crates, and build pipeline with desktop.
 
 ## Features
 
 - **Subscription import**: Supports sing-box JSON, Clash/Mihomo YAML, and URI list input (including `tuic://` and `anytls://`).
-- **Dual kernels (desktop)**: Install, configure, and switch between sing-box and Mihomo; Clash/Mihomo subscriptions run as native YAML, while legacy subscriptions get a generated compatible copy.
+- **Multi-kernel architecture (desktop)**: `kernel-contract` unifies kernel identity, capabilities, and installation state; sing-box uses generated config plus the official gRPC API, while Mihomo runs native Clash YAML with Clash REST/WS. The two kernels install, configure, and switch independently, with only one active kernel at a time; subscriptions auto-select the preferred kernel by format and roll back on failure.
 - **Proxy modes**: Desktop supports system proxy, TUN, and manual modes; Android routes traffic through a VPN (TUN).
 - **Mobile (Android)**: In-process libbox (sing-box) VPN, bottom-tab navigation, subscriptions/nodes/connections/logs, and in-app APK updates; shares the core crates with desktop.
 - **Runtime visibility**: Monitor traffic, active connections, rules, logs, and memory in real time, with group latency tests (plus per-node tests on Mihomo) and network quality tests.
@@ -56,6 +56,7 @@ Sing-Box Windows is a modern cross-platform client (desktop + Android) built aro
 - **Frontend**: Vue 3 + TypeScript + Pinia + Vue Router + Vue I18n + Naive UI.
 - **Bridge layer**: Tauri `invoke` commands for request/response, Tauri events for runtime updates.
 - **Backend**: Rust + Tauri 2, with modules split into `shared` (shared by desktop and mobile), `desktop`, `mobile`, and `constants`.
+- **Multi-kernel**: `crates/kernel-contract` defines the kernel contract and capabilities, `crates/singbox-core` generates sing-box configs, and `crates/mihomo-core` overlays/compiles native Mihomo YAML; `shared/proxy_service` dispatches to gRPC or Clash REST based on the active kernel.
 - **Mobile (Android)**: Tauri mobile target + Kotlin plugin (`VpnService` / `libbox.aar`); Rust and Kotlin communicate through Tauri plugins, and both platforms share `crates/singbox-core` and `crates/singbox-api`.
 - **Storage**: SQLite-backed local persistence for app settings, subscriptions, locale, theme, and update preferences.
 - **Build pipeline**: `scripts/tauri-wrapper.mjs` injects target-specific kernel resources before `tauri dev/build`; Android project setup and libbox builds are handled by `scripts/setup-android-project.mjs` and `scripts/build-android-libbox.sh`.
@@ -68,7 +69,7 @@ Sing-Box Windows is a modern cross-platform client (desktop + Android) built aro
 | Clash / Mihomo YAML | YAML subscription | Native YAML on desktop; mobile stays on sing-box with a generated compatible config |
 | URI list | `vmess://`, `vless://`, `trojan://`, `ss://`, `hysteria2://`, `tuic://`, `anytls://` | Supports one or multiple nodes |
 
-Supported node types currently include `vless`, `vmess`, `trojan`, `shadowsocks`, `shadowsocksr`, `socks`, `http`, `hysteria2`, `tuic`, and `anytls`.
+Node types supported by the sing-box config generator currently include `vless`, `vmess`, `trojan`, `shadowsocks`, `shadowsocksr`, `socks`, `http`, `hysteria2`, `tuic`, and `anytls`; Mihomo native subscriptions preserve their own nodes and protocols, while fallback compilation supports VMess / VLESS / Trojan / Shadowsocks / Hysteria / Hysteria2 / TUIC / AnyTLS / SOCKS / HTTP / WireGuard / Snell.
 
 ## Quick Start
 
@@ -145,6 +146,7 @@ Issues and pull requests are welcome.
 ## Acknowledgments
 
 - [Sing-Box](https://github.com/SagerNet/sing-box)
+- [Mihomo](https://github.com/MetaCubeX/mihomo)
 - [Tauri](https://tauri.app/)
 - [Vue.js](https://vuejs.org/)
 - [Naive UI](https://www.naiveui.com/)

@@ -6,9 +6,9 @@
 
 ## OVERVIEW
 
-跨平台 Sing-Box 图形客户端（Windows x64/ARM64、Linux、macOS）。
+跨平台多内核图形客户端（Windows x64/ARM64、Linux、macOS、Android）；桌面端支持 sing-box / Mihomo 双内核，移动端固定 sing-box（进程内 libbox）。
 前端为 Vue 3 + TypeScript，后端为 Tauri 2 + Rust；前后端通过 Tauri command + event 双通道通信。
-内核交互使用 sing-box 1.14+ 官方 gRPC API（`type: "api"`，gRPC-Web 帧），Clash API（`experimental.clash_api`）兼容层已彻底移除。
+桌面端内核交互按活跃内核分派：sing-box 使用 1.14+ 官方 gRPC API（`type: "api"`，gRPC-Web 帧），Mihomo 使用 Clash REST/WS（`external-controller`）；sing-box 的 `experimental.clash_api` 兼容层已彻底移除。
 
 ## STRUCTURE
 
@@ -16,7 +16,7 @@
 ./
 ├── crates/              # Cargo workspace 成员（与桌面/移动端共用的共享核心 + 平台辅助进程）
 │   ├── kernel-contract/ # 多内核契约：KernelKind / 能力矩阵 / 目录与安装态类型（ts-rs 导出）
-│   ├── mihomo-core/     # Mihomo 配置编译：sing-box JSON → YAML（节点/分组/规则/DNS/TUN）
+│   ├── mihomo-core/     # Mihomo 原生配置：Clash YAML 运行时叠加 + sing-box JSON → YAML 兼容回退编译
 │   ├── singbox-core/    # 纯逻辑：模型 / TUN profile / 配置生成 / 订阅解析（禁 tauri、sqlx）
 │   ├── singbox-api/     # gRPC 协议层：daemon 协议编解码 + 可替换传输层（GrpcTransport trait）
 │   └── singbox-macos-helper/ # macOS TUN 的 root LaunchDaemon helper（Unix socket 租约）
@@ -73,7 +73,7 @@
 | store 初始化守卫     | `src/utils/store-init.ts`                             | `flushWatchers()` 取代 setTimeout 赌调度 |
 | 路由与托盘空白页     | `src/router/index.ts`, `src/views/BlankView.vue`  | `/blank` 是非标准但关键路径              |
 | 语言切换生效链路     | `src/stores/app/LocaleStore.ts`                    | `currentLocale` 必须同步到 `i18n.global.locale`，否则 store/service 层的 `i18n.global.t` 停在初始语言 |
-| gRPC API 客户端      | `crates/singbox-api/`                            | 替代 experimental.clash_api；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7）；方法覆盖与协议约束见 `crates/singbox-api/AGENTS.md` |
+| sing-box gRPC API 客户端 | `crates/singbox-api/`                            | 替代 sing-box `experimental.clash_api`；含传输层抽象与 API 版本能力判断（v1.14.13/API 4 → v1.15-beta/API 7）；方法覆盖与协议约束见 `crates/singbox-api/AGENTS.md` |
 | 连接事件聚合         | `src-tauri/src/shared/proxy_service/connection_state.rs` | `SubscribeConnections` 增量事件 → 活跃连接快照；映射 `chainList`/`processInfo`/端口/入站字段，带单测 |
 | 多内核契约 / 能力矩阵 | `crates/kernel-contract/`                        | `KernelKind`、`KernelCapabilities`、目录/安装态类型；新增内核先改这里 |
 | Mihomo 原生配置       | `crates/mihomo-core/`                            | `native.rs` 原生 Clash YAML 运行时叠加；`compile_config` 仅作旧订阅/非 Clash 源回退 |
@@ -136,7 +136,7 @@
 | `useAppBootstrap`             | Frontend bootstrap | `src/boot/useAppBootstrap.ts`                           | 统一串联 store 初始化与后端事件桥接 |
 | `run()`                       | Backend entry      | `src-tauri/src/lib.rs`                                  | 插件注册、异步初始化链、命令暴露    |
 | `kernel_start_enhanced` 等    | Tauri commands     | `src-tauri/src/desktop/kernel_service/*`               | 内核启停与健康检查                  |
-| `get_groups`/`get_route_rules` 等 | Tauri commands  | `src-tauri/src/shared/proxy_service/`               | gRPC 代理查询/选择/测速/自定义规则  |
+| `get_groups`/`get_route_rules` 等 | Tauri commands  | `src-tauri/src/shared/proxy_service/`               | 内核控制 API 分发（gRPC / Clash REST）：查询/选择/测速/自定义规则  |
 | `download_subscription` 等    | Tauri commands     | `src-tauri/src/shared/subscription/subscription_service.rs`     | 订阅下载、切换、回滚                |
 | `EnhancedStorageService`      | Storage service    | `src-tauri/src/shared/storage/enhanced_storage_service.rs` | 应用配置与结构化数据持久化          |
 | `config_generator`            | Config builder     | `crates/singbox-core/src/config/config_generator.rs`         | 规则/outbounds/DNS 组装与 1.14 注入 |
@@ -144,7 +144,7 @@
 | `config_render`               | Config renderer    | `crates/singbox-core/src/config/config_render.rs`             | 生成/补丁两条路径共用的纯函数         |
 | `config_rules`                | Rule semantics     | `crates/singbox-core/src/config/config_rules.rs`              | 路由/DNS 规则的定义与对齐（含 resolve） |
 | `Ownership`                   | Config ownership   | `crates/singbox-core/src/config/ownership.rs`                 | 本程序创建的 tag 清单，判定配置归属   |
-| `event_relay.rs` 中继         | Event relay        | `src-tauri/src/shared/proxy_service/event_relay.rs`    | gRPC server-streaming → Tauri event；连接增量事件交给 `connection_state::ConnectionTracker` 聚合 |
+| `event_relay.rs` 中继         | Event relay        | `src-tauri/src/shared/proxy_service/event_relay.rs`    | sing-box gRPC server-streaming / Mihomo REST 轮询 + WS → Tauri event；连接增量事件交给 `connection_state::ConnectionTracker` 聚合 |
 
 ## CONVENTIONS
 
@@ -214,7 +214,7 @@ pnpm tauri build:linux:rpm
 
 ## UNIQUE STYLES
 
-- 前端与后端都使用"事件驱动"：前端 `eventService` + 后端 Tauri event；运行态数据由后端 gRPC 订阅经 `event_relay.rs` 转成 Tauri event 推送。
+- 前端与后端都使用"事件驱动"：前端 `eventService` + 后端 Tauri event；运行态数据按活跃内核由 gRPC 订阅或 Clash REST/WS 经 `event_relay.rs` 转成 Tauri event 推送。
 - 启动链是双阶段：`main.ts` 初始化 + `useAppBootstrap` 实际业务引导。
 - 后端 `lib.rs` setup 后单任务顺序异步：存储初始化 → 启动恢复 → 残留进程清理 → 订阅升级刷新 → 内核自动管理 → 托盘状态刷新 → 后台任务 → 订阅自动更新。
 - Linux CI 固定 Ubuntu 22.04，并强制 glibc <= 2.38 兼容性检查。
@@ -241,12 +241,12 @@ pnpm tauri build:linux:rpm
 - 事件：统一走 `eventService`，并使用 `on*()` 返回的 unlisten 做**精确**退订；「清空某事件全部监听器」是显式的 `removeAllListenersForEvent()`。已移除 `mitt` 事件总线（事件链从 4 跳缩到 2 跳）。
 - 发布为两阶段：tag 触发 `release.yml` 产 Pre-release（多平台矩阵，含 windows-arm64），再手动触发 `promote-release.yml` 转正式；Release Notes 取自 `docs/CHANGELOG.md`。
 - ⚠️ **发布流水线钉死了 runner 镜像版本，macOS 侧用 `macos-15`（arm64）/ `macos-15-intel`（x64）**：**不要**改成 `macos-latest` —— 钉版是为避开 latest 镜像的 DMG 打包回归。但反过来也**不能沿用已退役的标签**：`macos-14` 系列（含 `-large` / `-xlarge`）已于 2026-11-02 从 GitHub Actions 下架，用它会让 macOS 那一腿在**分配 runner 时瞬间取消**（无 runner、0 个 step），预发布因缺产物而无法发布。退役名单与排查步骤见 `docs/release-playbook.md`。
-- **双内核运行模型**：同一时刻只运行一个活跃内核（`AppConfig.active_kernel`），桌面端支持 sing-box 与 Mihomo，移动端仍固定 sing-box。两个内核安装目录、配置、版本探测完全隔离；订阅同时保存原生产物：sing-box JSON（`active_config_path`）与 Mihomo YAML（同目录 `*.mihomo.yaml`）；Clash/Mihomo 订阅直接落盘为原生 YAML，启动时由 `mihomo_runtime_config` 仅叠加端口/TUN/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`，不改写订阅 `proxies/proxy-groups/rules`。只有旧订阅或非 Clash 订阅源才回退到 `mihomo-core::compile_config` 生成一次。订阅通过 `Subscription.preferred_kernel` 记录首选内核（Clash YAML → `mihomo`，sing-box JSON → `sing-box`，URI/通用格式为空），添加/使用/刷新/回滚时 `set_active_config_path(autoSelectKernel: true)` 会通过 `KernelRuntime::select_kernel` 自动切换（失败回退当前内核兼容配置），启动恢复不传该标志以免覆盖手动选择。Mihomo 控制走 Clash REST API（`external-controller`），事件中继轮询 `/connections` 与 `/proxies` 并通过 WS 订阅 `/logs` 与 `/memory`（映射为 `memory-data`）。守护自愈按活跃内核分派：Mihomo 的 L1/L2 走 Clash REST（关闭全部连接、切到首个 url-test 组），L3 先真正停掉旧内核（保留守护循环）再重新拉起；`get_current_config` 在 Mihomo 下返回原生 Clash YAML。原生订阅会叠加应用显式开启的广告拦截/应用分组规则，DNS 只补缺省项（显式 `dns.enable: false` 保留），TUN 叠加映射 `inet4/6-address` 与 `tun_dns_mode`；`proxy_delay` 提供 Mihomo 单节点测速，网络质量测试在 Mihomo 下走本地 mixed 入口的下载/上传测量。首次启动需下载地理库（`geox-url` 指向 gh-proxy 镜像），稳定窗口会放宽；修改内核路径/名/启动参数时必须同步 `kernel-contract`、`constants::paths`、`ProcessManager`、下载/导入与 TUN helper。
+- **多内核运行模型（当前为 sing-box / Mihomo 双内核）**：同一时刻只运行一个活跃内核（`AppConfig.active_kernel`），桌面端支持 sing-box 与 Mihomo，移动端仍固定 sing-box。两个内核安装目录、配置、版本探测完全隔离；订阅同时保存原生产物：sing-box JSON（`active_config_path`）与 Mihomo YAML（同目录 `*.mihomo.yaml`）；Clash/Mihomo 订阅直接落盘为原生 YAML，启动时由 `mihomo_runtime_config` 仅叠加端口/TUN/自定义规则等运行时设置到 `<work>/mihomo/config.yaml`，不改写订阅 `proxies/proxy-groups/rules`。只有旧订阅或非 Clash 订阅源才回退到 `mihomo-core::compile_config` 生成一次。订阅通过 `Subscription.preferred_kernel` 记录首选内核（Clash YAML → `mihomo`，sing-box JSON → `sing-box`，URI/通用格式为空），添加/使用/刷新/回滚时 `set_active_config_path(autoSelectKernel: true)` 会通过 `KernelRuntime::select_kernel` 自动切换（失败回退当前内核兼容配置），启动恢复不传该标志以免覆盖手动选择。Mihomo 控制走 Clash REST API（`external-controller`），事件中继轮询 `/connections` 与 `/proxies` 并通过 WS 订阅 `/logs` 与 `/memory`（映射为 `memory-data`）。守护自愈按活跃内核分派：Mihomo 的 L1/L2 走 Clash REST（关闭全部连接、切到首个 url-test 组），L3 先真正停掉旧内核（保留守护循环）再重新拉起；`get_current_config` 在 Mihomo 下返回原生 Clash YAML。原生订阅会叠加应用显式开启的广告拦截/应用分组规则，DNS 只补缺省项（显式 `dns.enable: false` 保留），TUN 叠加映射 `inet4/6-address` 与 `tun_dns_mode`；`proxy_delay` 提供 Mihomo 单节点测速，网络质量测试在 Mihomo 下走本地 mixed 入口的下载/上传测量。首次启动需下载地理库（`geox-url` 指向 gh-proxy 镜像），稳定窗口会放宽；修改内核路径/名/启动参数时必须同步 `kernel-contract`、`constants::paths`、`ProcessManager`、下载/导入与 TUN helper。
 - **安卓 CI 构建有四条硬约束**：Go 1.27.0 / NDK 28.0.13004108 / 只建 `android/arm64` / sing-box 版本固定 `v1.14.4`。改 `release.yml` 的 `build-android` 前先读 `docs/release-playbook.md` 的「安卓构建的硬约束」，那里同时记了三个会静默吞掉成功的脚本陷阱（legacy AAR 退出码、`set -e` 下的管道退出码、`RETURN` trap 的 unbound variable）。
 - 应用更新不走 tauri-plugin-updater，由 `src-tauri/src/shared/system/update_service.rs` 自研（GitHub Releases API；Windows / Android / macOS 支持应用内下载，macOS 为下载后自动挂载 DMG、由用户拖入「应用程序」的半自动安装）。
-- `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：后端 gRPC 订阅 → Tauri event → 前端 `event-service`。
+- `tauri-plugin-websocket` 仍在 Rust 侧注册但属遗留；运行态数据链路为：按活跃内核由 gRPC 订阅或 Clash REST/WS 经后端转成 Tauri event。
 - 分层 AGENTS 已在 `src/`、`src/stores/`、`src-tauri/`、`crates/singbox-core/`、`crates/singbox-api/` 细化；改到哪层就核对哪层的文档。
-- **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核 gRPC 查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
+- **浏览器直连真实后端（调试与自动化测试的主入口）**：本项目集成外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)，让普通浏览器能驱动**运行中**的应用并拿到**真实**数据（真实数据库 / 真实内核查询 / 真实事件流），而不是任何形式的前端 mock。机制是桥在应用进程内合成一条真正的 Tauri IPC 消息（携带 `invoke_key`）投递给应用自身的命令处理器。**用法见 `docs/development.md` 的「浏览器调试桥」**；**AI/脚本化端到端测试见 `docs/automation.md`**。release 构建自动跳过，桌面端行为完全不变。
 - ⚠️ **重建主窗口只能在事件循环所在线程，且不能从 Win32 同步消息回调里直接建窗**：`WebviewWindowBuilder::build()` 在其他线程会挂起；若调用方再 `join()` 等它，主线程就永久卡死（窗口不出现、托盘几秒钟后也不再响应）。在 single-instance 的 `WM_COPYDATA` 等跨进程 `SendMessage` 处理栈内直接创建 WebView2 同样会卡死在嵌套消息泵上。用 `desktop/tray/service/window.rs` 的 `mark_main_thread()` 记录的主线程 id 判断：在主线程直接建，其他线程用 `run_on_main_thread` 调度；single-instance 回调这类 Win32 同步消息入口必须先调用 `defer_show_main_window()` 投递回事件循环，待回调返回后再建窗。
 - ⚠️ **应用内更新的安装方式三端不同**：检查更新与加速下载（`gh-proxy` 优先、失败回退直连）在 `shared/system/update_service.rs` 共用；Windows 拉起 exe/msi，Android 只把 APK 通过 `FileProvider` 暴露成 `content://` 再拉起系统安装器（不能静默自装，且需要 `REQUEST_INSTALL_PACKAGES` 权限与 `file_paths.xml` 里的 `<files-path>`）；macOS 只匹配 DMG 资产（不匹配 `.app.tar.gz`），下载完成后 `open` 挂载镜像并打开 Finder，由用户拖入「应用程序」完成替换（半自动、无需应用内提权），安装阶段提示走 i18n 键 `setting.update.installStartedMacos`。
 - ⚠️ **移动端安全区的前提是 `viewport-fit=cover`**：`index.html` 的 viewport 必须带它，否则 edge-to-edge 下 `env(safe-area-inset-*)` 恒为 0 —— 顶栏压进状态栏、底部 Tab 被手势条盖住。顶栏高度写成 `calc(56px + env(safe-area-inset-top))`，底部 Tab 写成 `calc(56px + env(safe-area-inset-bottom))`；因为全局是 `box-sizing: border-box`，**不能**只加 `padding-bottom` 而不把高度补上（否则 padding 会吃掉内容区）。视口高度用 `100dvh`，不要用 `100vh`。

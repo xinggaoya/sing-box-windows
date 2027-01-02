@@ -5,7 +5,7 @@
 
 > 底座是外部插件 [tauri-plugin-web-dev-bridge](https://github.com/xinggaoya/tauri-plugin-web-dev-bridge)：
 > 它在应用进程内架起本地 HTTP 桥，把浏览器的请求还原成**真正的** Tauri IPC 消息，
-> 投递给应用**自身**的命令处理器。因此浏览器里看到的就是真实数据库、真实内核 gRPC 查询与真实事件流，
+> 投递给应用**自身**的命令处理器。因此浏览器里看到的就是真实数据库、真实内核查询（sing-box gRPC / Mihomo Clash REST）与真实事件流，
 > **不是**任何形式的前端 mock。
 
 ---

@@ -4,7 +4,7 @@
   <h1>Sing-Box Windows</h1>
 
   <p>
-    <strong>基于 Tauri 2 + Vue 3 构建的 sing-box 跨平台图形客户端，支持 Windows、Linux、macOS 与 Android</strong>
+    <strong>基于 Tauri 2 + Vue 3 的多内核（sing-box / Mihomo）跨平台图形客户端，支持 Windows、Linux、macOS 与 Android</strong>
   </p>
 
   <p>
@@ -34,14 +34,14 @@
 
 ## 项目介绍
 
-Sing-Box Windows 是一个围绕 sing-box 内核构建的现代跨平台客户端（桌面端 + Android），目标是把订阅导入、代理模式切换、运行状态查看和桌面/移动端集成整合成一套更顺手的跨平台体验。
+Sing-Box Windows 是一个多内核（桌面端支持 sing-box / Mihomo，移动端固定 sing-box）的现代跨平台客户端，目标是把订阅导入、代理模式切换、运行状态查看和桌面/移动端集成整合成一套更顺手的跨平台体验。
 
-> Android 端已作为 Tauri 移动目标并入本仓库统一维护：使用进程内 libbox（sing-box）实现 VPN 模式，与桌面端共用 Vue 前端、共享核心与构建流水线。
+> 桌面端采用多内核架构：`kernel-contract` 统一内核标识与能力矩阵，sing-box 走配置生成 + 官方 gRPC，Mihomo 直接运行原生 Clash YAML 并通过 Clash REST/WS 交互；订阅可识别格式并自动选择首选内核，切换失败自动回滚。Android 端已作为 Tauri 移动目标并入本仓库，使用进程内 libbox 实现 VPN 模式，与桌面端共用 Vue 前端、共享核心与构建流水线。
 
 ## 功能特性
 
 - **订阅导入**：支持 sing-box JSON、Clash/Mihomo YAML、URI 列表三类输入（含 `tuic://`、`anytls://`）。
-- **双内核（桌面端）**：sing-box 与 Mihomo 独立安装、配置与切换；Clash/Mihomo 订阅以原生 YAML 运行，旧订阅自动生成兼容副本。
+- **多内核架构（桌面端）**：通过 `kernel-contract` 统一内核标识、能力矩阵与安装态；sing-box 使用配置生成 + 官方 gRPC API，Mihomo 直接运行原生 Clash YAML + Clash REST/WS。两个内核独立安装、配置与切换，同一时刻只运行一个活跃内核；订阅按格式自动选择首选内核，切换失败自动回滚。
 - **代理模式**：桌面端支持系统代理、TUN 模式、手动模式；Android 通过 VPN（TUN）接管流量。
 - **移动端（Android）**：进程内 libbox（sing-box）VPN、底部 Tab 导航、订阅/节点/连接/日志、APK 应用内更新；与桌面端共用共享核心。
 - **运行态可视化**：实时查看流量、活跃连接、规则、日志与内存，支持整组测速（Mihomo 另支持单节点测速）与网络质量测试。
@@ -56,6 +56,7 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代跨平台客户�
 - **前端**：Vue 3 + TypeScript + Pinia + Vue Router + Vue I18n + Naive UI。
 - **桥接层**：通过 Tauri `invoke` 执行命令，通过 Tauri event 推送运行时事件。
 - **后端**：Rust + Tauri 2，按 `shared`（两端共用）、`desktop`（桌面专属）、`mobile`（移动端）、`constants` 分层。
+- **多内核**：`crates/kernel-contract` 定义内核契约与能力矩阵，`crates/singbox-core` 生成 sing-box 配置，`crates/mihomo-core` 叠加/编译 Mihomo 原生 YAML；`shared/proxy_service` 按活跃内核分派到 gRPC 或 Clash REST。
 - **移动端（Android）**：Tauri 移动目标 + Kotlin 插件（`VpnService` / `libbox.aar`），Rust 与 Kotlin 通过 Tauri 插件桥接；与桌面端共用 `crates/singbox-core`、`crates/singbox-api`。
 - **存储**：基于 SQLite 的本地持久化，保存应用设置、订阅、语言、主题、更新偏好等数据。
 - **构建链路**：`scripts/tauri-wrapper.mjs` 会在 `tauri dev/build` 前注入目标平台对应的内核资源；Android 工程初始化与 libbox 构建由 `scripts/setup-android-project.mjs`、`scripts/build-android-libbox.sh` 负责。
@@ -68,7 +69,7 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代跨平台客户�
 | Clash / Mihomo YAML | YAML 订阅 | 桌面端原生 YAML 直接运行；移动端固定 sing-box，使用生成的兼容配置 |
 | URI 列表 | `vmess://`、`vless://`、`trojan://`、`ss://`、`hysteria2://`、`tuic://`、`anytls://` | 支持单条或多条节点 |
 
-当前支持的节点类型包括 `vless`、`vmess`、`trojan`、`shadowsocks`、`shadowsocksr`、`socks`、`http`、`hysteria2`、`tuic`、`anytls`。
+当前 sing-box 配置生成路径支持的节点类型包括 `vless`、`vmess`、`trojan`、`shadowsocks`、`shadowsocksr`、`socks`、`http`、`hysteria2`、`tuic`、`anytls`；Mihomo 原生订阅直接保留订阅自带节点与协议，兼容回退编译支持 VMess / VLESS / Trojan / Shadowsocks / Hysteria / Hysteria2 / TUIC / AnyTLS / SOCKS / HTTP / WireGuard / Snell。
 
 ## 快速开始
 
@@ -145,6 +146,7 @@ pnpm android:build     # 构建 APK / AAB
 ## 致谢
 
 - [Sing-Box](https://github.com/SagerNet/sing-box)
+- [Mihomo](https://github.com/MetaCubeX/mihomo)
 - [Tauri](https://tauri.app/)
 - [Vue.js](https://vuejs.org/)
 - [Naive UI](https://www.naiveui.com/)

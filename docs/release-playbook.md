@@ -8,7 +8,7 @@
 
 1. 推送 `vX.Y.Z` tag
 2. GitHub Actions 自动触发 `.github/workflows/release.yml`
-3. CI 构建 Windows / Linux / macOS 产物
+3. CI 构建 Windows / Linux / macOS / Android 产物
 4. 自动创建对应 tag 的 GitHub Pre-release
 5. 验证通过后，手动触发 `.github/workflows/promote-release.yml`
 6. 将同一 tag 转为正式版 Release
@@ -18,6 +18,7 @@
 - 触发条件是 `push.tags: v*`
 - Release Notes 不是 GitHub 自动生成，而是从 `docs/CHANGELOG.md` 读取
 - 预发布和正式发布共用同一个 tag
+- 桌面端安装包同时内嵌 sing-box 与 Mihomo 双内核资源（`pnpm kernel:fetch` 拉取）；Android 端固定使用 libbox（sing-box 1.14.4）
 
 ## 发布前提
 
