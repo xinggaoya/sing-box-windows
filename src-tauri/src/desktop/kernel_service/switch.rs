@@ -28,15 +28,6 @@ struct PreparedKernelSwitch {
     installed_version: Option<String>,
 }
 
-fn parse_strict_kernel(raw: &str) -> Result<KernelKind, String> {
-    let normalized = raw.trim().to_ascii_lowercase().replace('_', "-");
-    match normalized.as_str() {
-        "sing-box" | "singbox" => Ok(KernelKind::SingBox),
-        "mihomo" | "clash-meta" | "clash" => Ok(KernelKind::Mihomo),
-        _ => Err(format!("不支持的内核标识: {}", raw)),
-    }
-}
-
 async fn start_and_check(app_handle: &AppHandle) -> bool {
     match orchestrated_start_kernel(app_handle.clone(), ProxyOverrides::default()).await {
         Ok(value) => value
@@ -144,7 +135,7 @@ pub async fn set_active_kernel(
     app_handle: AppHandle,
     kernel: String,
 ) -> Result<serde_json::Value, String> {
-    let target = parse_strict_kernel(&kernel)?;
+    let target = KernelKind::parse_strict(&kernel)?;
     let prepared = prepare_kernel_switch(&app_handle, target).await?;
 
     if !prepared.changed {
@@ -213,16 +204,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn strict_parser_accepts_known_aliases_and_rejects_unknown() {
+    fn set_active_kernel_uses_shared_strict_parser() {
         assert_eq!(
-            parse_strict_kernel("sing-box").unwrap(),
+            KernelKind::parse_strict("sing-box").unwrap(),
             KernelKind::SingBox
         );
-        assert_eq!(parse_strict_kernel("mihomo").unwrap(), KernelKind::Mihomo);
         assert_eq!(
-            parse_strict_kernel("Clash-Meta").unwrap(),
+            KernelKind::parse_strict("mihomo").unwrap(),
             KernelKind::Mihomo
         );
-        assert!(parse_strict_kernel("unknown-kernel").is_err());
+        assert_eq!(
+            KernelKind::parse_strict("Clash-Meta").unwrap(),
+            KernelKind::Mihomo
+        );
+        assert!(KernelKind::parse_strict("unknown-kernel").is_err());
     }
 }

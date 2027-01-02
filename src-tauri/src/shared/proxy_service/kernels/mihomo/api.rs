@@ -1,7 +1,8 @@
-//! Mihomo（Clash.Meta）外部控制器 REST API 适配。
+//! Mihomo（Clash.Meta）外部控制器 REST API 客户端与模型映射。
 //!
-//! 把前端已有的 sing-box 数据模型（Groups / OutboundList / ClashModeStatus /
+//! 把前端统一的 sing-box 数据模型（Groups / OutboundList / ClashModeStatus /
 //! ConnectionsPayload 等）映射为 Mihomo REST 响应，保证命令层与前端无需分支。
+//! 适配器入口见 [`super::MihomoAdapter`]（通过 `super::adapter()` 获取）。
 
 use crate::shared::proxy_service::connection_state::{
     ConnectionItem, ConnectionMetadata, ConnectionsPayload,
@@ -362,11 +363,6 @@ pub async fn service_status(app_handle: &AppHandle) -> Result<ServiceStatusSnaps
     })
 }
 
-pub async fn connections_snapshot(app_handle: &AppHandle) -> Result<ConnectionsPayload, String> {
-    let value = get_json(app_handle, "/connections").await?;
-    Ok(connections_from_value(&value))
-}
-
 pub fn connections_from_value(value: &Value) -> ConnectionsPayload {
     let connections = value
         .get("connections")
@@ -439,17 +435,6 @@ fn connection_item(value: &Value) -> Option<ConnectionItem> {
                 .map(|value| value as i32),
         },
     })
-}
-
-/// 当前活跃内核是否为 Mihomo。
-pub async fn is_active(app_handle: &AppHandle) -> bool {
-    db_get_app_config(app_handle.clone())
-        .await
-        .map(|config| {
-            kernel_contract::KernelKind::parse(&config.active_kernel)
-                == kernel_contract::KernelKind::Mihomo
-        })
-        .unwrap_or(false)
 }
 
 fn metadata_string(metadata: &Value, key: &str) -> Option<String> {

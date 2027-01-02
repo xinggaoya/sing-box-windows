@@ -696,8 +696,8 @@ export default {
       versionConfirmTitle: '确认下载指定版本内核？',
       versionConfirmContent:
         '本应用基于 sing-box 1.14+ 的 gRPC API 开发，自行下载切换旧版内核可能出现兼容性问题（如无法连接内核、功能异常等）。仍要下载 v{version} 吗？',
-      versionConfirmContentMihomo:
-        'Mihomo 内核使用独立版本线，指定版本可能与当前配置编译能力存在差异。仍要下载 v{version} 吗？',
+      versionConfirmContentOther:
+        '非 sing-box 内核使用独立版本线，指定版本可能与当前配置编译能力存在差异。仍要下载 v{version} 吗？',
       versionConfirmAction: '仍要下载',
       installState: {
         running: '内核运行中',

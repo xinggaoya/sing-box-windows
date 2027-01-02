@@ -19,11 +19,8 @@
 //! - 活动配置文件路径：`app_config.active_config_path`（`storage::state_model::AppConfig`）
 //! - 读取方式参考 `custom_rule_crud::inject_into_active_config_inner`（同一份活动配置）
 
-use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs;
-use std::path::PathBuf;
 use tauri::AppHandle;
 use ts_rs::TS;
 
@@ -219,65 +216,17 @@ fn matcher_values(value: &Value) -> Vec<String> {
 /// 获取当前活动配置文件里的路由规则。
 ///
 /// 数据源是**活动配置文件**（内核加载的就是这份文件），而不是 sing-box 官方 gRPC API
-/// ——后者在 1.14.4 根本没有 `GetRules`。
+/// ——后者在 1.14.4 根本没有 `GetRules`。具体读取方式按活跃内核委托给适配器
+/// （sing-box 读 JSON 的 `route.rules`，Mihomo 读编译后的 Clash YAML）。
 ///
 /// 失败一律以 `Err` 返回，绝不伪装成空列表——
 /// 「读不到规则」和「本来就没有规则」在 UI 上必须区分开。
 #[tauri::command]
 pub async fn get_route_rules(app_handle: AppHandle) -> Result<RouteRuleList, String> {
-    let app_config = db_get_app_config(app_handle.clone())
+    super::adapter::active_adapter(&app_handle)
+        .await?
+        .route_rules(&app_handle)
         .await
-        .map_err(|e| format!("读取应用配置失败: {}", e))?;
-    let active_kernel = kernel_contract::KernelKind::parse(&app_config.active_kernel);
-
-    if active_kernel == kernel_contract::KernelKind::Mihomo {
-        let compiled = crate::constants::paths::get_kernel_config_path_for(active_kernel);
-        if !compiled.exists() {
-            let _ = crate::shared::system::mihomo_runtime_config::prepare_mihomo_runtime_preview(
-                &app_handle,
-            )
-            .await;
-        }
-        return get_mihomo_route_rules();
-    }
-
-    let config_path = match app_config.active_config_path.as_deref() {
-        Some(path) if !path.trim().is_empty() => PathBuf::from(path),
-        _ => return Err("未找到活动配置文件路径".to_string()),
-    };
-    if !config_path.exists() {
-        return Err(format!("活动配置文件不存在: {}", config_path.display()));
-    }
-
-    let content =
-        fs::read_to_string(&config_path).map_err(|e| format!("读取活动配置失败: {}", e))?;
-    let config: Value =
-        serde_json::from_str(&content).map_err(|e| format!("解析活动配置失败: {}", e))?;
-
-    // route.rules 缺失或不是数组 → 明确报错，而不是回一个空列表。
-    // 常见原因：活动配置是订阅的原始配置（未经本程序渲染），或内核根本没启用路由模块。
-    let rules = config
-        .get("route")
-        .and_then(|route| route.get("rules"))
-        .filter(|rules| rules.is_array());
-    match rules {
-        Some(rules) => Ok(parse_route_rules(rules)),
-        None => Err("当前活动配置中没有 route.rules（可能使用了订阅原始配置）".to_string()),
-    }
-}
-
-fn get_mihomo_route_rules() -> Result<RouteRuleList, String> {
-    let path =
-        crate::constants::paths::get_kernel_config_path_for(kernel_contract::KernelKind::Mihomo);
-    if !path.exists() {
-        return Err(format!(
-            "Mihomo 编译配置不存在（请先启动 Mihomo 内核）: {}",
-            path.display()
-        ));
-    }
-    let content = fs::read_to_string(&path).map_err(|e| format!("读取 Mihomo 配置失败: {}", e))?;
-    let config = mihomo_core::parse_yaml(&content)?;
-    Ok(parse_mihomo_route_rules(&config))
 }
 
 /// 把 Mihomo 的 `rules: ["DOMAIN-SUFFIX,example.com,DIRECT", ...]` 映射为前端规则模型。

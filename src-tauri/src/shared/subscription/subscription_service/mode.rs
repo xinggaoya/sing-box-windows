@@ -1,7 +1,7 @@
+use crate::shared::proxy_service::adapter::active_adapter;
 use crate::shared::storage::enhanced_storage_service::{
     db_get_app_config, db_save_app_config_internal,
 };
-use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
 use tauri::AppHandle;
 use tracing::{info, warn};
 
@@ -113,49 +113,17 @@ pub async fn apply_persisted_clash_mode(app_handle: &AppHandle) {
     }
 }
 
-async fn make_grpc_handle(app_handle: &AppHandle) -> Result<ApiClientHandle, String> {
-    let app_config = db_get_app_config(app_handle.clone())
-        .await
-        .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let config = ApiClientConfig::localhost(crate::shared::system::proxy_runtime::active_api_port(
-        app_config.api_port,
-    ));
-
-    // 桌面端 = gRPC-Web（TCP 端口）；移动端 = 原生 gRPC（unix socket）。
-    #[cfg(desktop)]
-    {
-        ApiClientHandle::new(config).map_err(|e| e.to_string())
-    }
-    #[cfg(not(desktop))]
-    {
-        // 移动端：进程内 libbox 的命令通道（unix socket）+ 原生 gRPC。
-        // 按平台分派在 `mobile::commands` 里完成。
-        let transport = crate::mobile::commands::native_transport(app_handle).await?;
-        ApiClientHandle::with_transport(config, transport).map_err(|e| e.to_string())
-    }
-}
-
 async fn set_clash_mode_via_grpc(app_handle: &AppHandle, mode: &str) -> Result<(), String> {
-    if crate::shared::proxy_service::mihomo_api::is_active(app_handle).await {
-        return crate::shared::proxy_service::mihomo_api::set_clash_mode(app_handle, mode).await;
-    }
-    let handle = make_grpc_handle(app_handle).await?;
-    handle
-        .set_clash_mode(mode)
+    active_adapter(app_handle)
+        .await?
+        .set_clash_mode(app_handle, mode)
         .await
-        .map_err(|e| format!("gRPC SetClashMode 失败: {}", e))
 }
 
 async fn get_clash_mode_via_grpc(app_handle: &AppHandle) -> Result<String, String> {
-    if crate::shared::proxy_service::mihomo_api::is_active(app_handle).await {
-        return crate::shared::proxy_service::mihomo_api::clash_mode_status(app_handle)
-            .await
-            .map(|status| status.current_mode);
-    }
-    let handle = make_grpc_handle(app_handle).await?;
-    handle
-        .get_clash_mode_status()
+    active_adapter(app_handle)
+        .await?
+        .clash_mode_status(app_handle)
         .await
-        .map(|s| s.current_mode)
-        .map_err(|e| format!("gRPC GetClashModeStatus 失败: {}", e))
+        .map(|status| status.current_mode)
 }

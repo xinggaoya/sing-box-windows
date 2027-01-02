@@ -23,7 +23,8 @@ pub enum KernelKind {
 }
 
 impl KernelKind {
-    pub const ALL: [KernelKind; 2] = [KernelKind::SingBox, KernelKind::Mihomo];
+    /// 全部受支持的内核（新增内核时追加到这里，其余按内核分派的 `match` 会由编译器强制补全）。
+    pub const ALL: &'static [KernelKind] = &[KernelKind::SingBox, KernelKind::Mihomo];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -32,12 +33,35 @@ impl KernelKind {
         }
     }
 
-    /// 宽松解析：空值/未知值回落默认内核，引导文案不会因为脏数据启动失败。
-    pub fn parse(raw: &str) -> Self {
-        match raw.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-            "mihomo" | "clash-meta" | "clash" => Self::Mihomo,
-            _ => Self::SingBox,
+    /// 严格解析：识别内核标识与历史别名，未知值返回错误（供切换内核等用户输入入口使用）。
+    pub fn parse_strict(raw: &str) -> Result<Self, String> {
+        let normalized = raw.trim().to_ascii_lowercase().replace('_', "-");
+        match normalized.as_str() {
+            "sing-box" | "singbox" => Ok(Self::SingBox),
+            "mihomo" | "clash-meta" | "clash" => Ok(Self::Mihomo),
+            _ => Err(format!("不支持的内核标识: {}", raw)),
         }
+    }
+
+    /// 宽松解析：空值/未知值回落默认内核，引导文案不会因为脏数据启动失败。
+    ///
+    /// 只在「读持久化/外部输入、必须继续启动」的边界使用；需要区分未知值的地方
+    /// 用 [`Self::parse_strict`]。
+    pub fn parse(raw: &str) -> Self {
+        Self::parse_strict(raw).unwrap_or_default()
+    }
+
+    /// 在 [`KernelKind::ALL`] 中的位置（进程内缓存编码用）。
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|kind| *kind == self)
+            .expect("KernelKind::ALL 必须覆盖所有内核变体")
+    }
+
+    /// 由 [`KernelKind::ALL`] 的位置还原内核，越界回落默认内核。
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
     }
 
     pub fn display_name(self) -> &'static str {
@@ -77,6 +101,97 @@ impl KernelKind {
             Self::Mihomo => "MetaCubeX/mihomo",
         }
     }
+
+    /// 读取二进制版本号时传入的子命令参数。
+    pub fn version_args(self) -> &'static [&'static str] {
+        match self {
+            Self::SingBox => &["version"],
+            Self::Mihomo => &["-v"],
+        }
+    }
+
+    /// 内嵌资源中版本文件名（随包资源的版本声明）。
+    pub fn embedded_version_file_name(self) -> &'static str {
+        match self {
+            Self::SingBox => "version.txt",
+            Self::Mihomo => "mihomo-version.txt",
+        }
+    }
+
+    /// 获取不到最新版本时的默认下载版本。
+    pub fn default_version(self) -> &'static str {
+        match self {
+            Self::SingBox => "1.14.4",
+            Self::Mihomo => "1.19.36",
+        }
+    }
+
+    /// 启动内核时的工作目录/配置文件参数。
+    pub fn launch_args(self, work_dir: &str, config_path: &str) -> Vec<String> {
+        match self {
+            Self::SingBox => vec![
+                "run".to_string(),
+                "-D".to_string(),
+                work_dir.to_string(),
+                "-c".to_string(),
+                config_path.to_string(),
+            ],
+            Self::Mihomo => vec![
+                "-d".to_string(),
+                work_dir.to_string(),
+                "-f".to_string(),
+                config_path.to_string(),
+            ],
+        }
+    }
+
+    /// 上游 Release 资产的文件名（`platform` 取 `windows` / `darwin` / `linux`）。
+    pub fn release_asset_name(self, version: &str, platform: &str, arch: &str) -> Option<String> {
+        let version = version.trim().trim_start_matches('v');
+        match self {
+            Self::SingBox => match platform {
+                "windows" => Some(format!("sing-box-{}-windows-{}.zip", version, arch)),
+                "darwin" => Some(format!("sing-box-{}-darwin-{}.tar.gz", version, arch)),
+                "linux" => Some(format!("sing-box-{}-linux-{}.tar.gz", version, arch)),
+                _ => None,
+            },
+            Self::Mihomo => match platform {
+                "windows" => Some(format!("mihomo-windows-{}-v{}.zip", arch, version)),
+                "darwin" => Some(format!("mihomo-darwin-{}-v{}.gz", arch, version)),
+                "linux" => Some(format!("mihomo-linux-{}-v{}.gz", arch, version)),
+                _ => None,
+            },
+        }
+    }
+
+    /// 发布包解压出的文件名是否可识别为该内核的可执行文件。
+    ///
+    /// Mihomo 的 Windows 发布包内文件名是 `mihomo-windows-<arch>.exe`，与安装目标名
+    /// `mihomo.exe` 不一致；Unix 发布包为 `mihomo-<os>-<arch>`。
+    pub fn matches_release_executable(self, file_name: &str, windows: bool) -> bool {
+        if file_name == self.executable_name(windows) {
+            return true;
+        }
+        match self {
+            Self::SingBox => false,
+            Self::Mihomo => {
+                let lower = file_name.to_ascii_lowercase();
+                if windows {
+                    lower.starts_with("mihomo") && lower.ends_with(".exe")
+                } else {
+                    lower.starts_with("mihomo-") && !lower.contains('.')
+                }
+            }
+        }
+    }
+
+    /// 手动导入校验时用于识别「是不是该内核二进制」的名称/输出了特征词。
+    pub fn identity_markers(self) -> &'static [&'static str] {
+        match self {
+            Self::SingBox => &["sing-box"],
+            Self::Mihomo => &["mihomo", "clash"],
+        }
+    }
 }
 
 /// 内核能力矩阵，前端按此显隐与置灰功能。
@@ -95,6 +210,8 @@ pub struct KernelCapabilities {
     pub logs: bool,
     pub custom_rules: bool,
     pub route_rules: bool,
+    /// 是否使用本程序的配置生成 / 高级参数编辑（sing-box 的 DNS、FakeDNS、TLS 等设置区）。
+    pub config_profile_editor: bool,
     pub outbounds_overview: bool,
     pub quality_test: bool,
     pub stun_test: bool,
@@ -127,6 +244,7 @@ pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
             logs: true,
             custom_rules: true,
             route_rules: true,
+            config_profile_editor: true,
             outbounds_overview: true,
             quality_test: true,
             stun_test: true,
@@ -143,6 +261,7 @@ pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
             logs: true,
             custom_rules: true,
             route_rules: true,
+            config_profile_editor: false,
             outbounds_overview: true,
             quality_test: true,
             stun_test: false,
@@ -155,7 +274,8 @@ pub fn capabilities_for(kind: KernelKind) -> KernelCapabilities {
 
 pub fn descriptors() -> Vec<KernelDescriptor> {
     KernelKind::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .map(|kind| {
             let (vendor, description) = match kind {
                 KernelKind::SingBox => (
@@ -261,10 +381,75 @@ mod tests {
     }
 
     #[test]
+    fn strict_parse_accepts_known_aliases_and_rejects_unknown() {
+        assert_eq!(
+            KernelKind::parse_strict("sing-box").unwrap(),
+            KernelKind::SingBox
+        );
+        assert_eq!(
+            KernelKind::parse_strict("singbox").unwrap(),
+            KernelKind::SingBox
+        );
+        assert_eq!(
+            KernelKind::parse_strict("mihomo").unwrap(),
+            KernelKind::Mihomo
+        );
+        assert_eq!(
+            KernelKind::parse_strict("Clash-Meta").unwrap(),
+            KernelKind::Mihomo
+        );
+        assert!(KernelKind::parse_strict("unknown-kernel").is_err());
+    }
+
+    #[test]
+    fn index_roundtrips_every_kernel() {
+        for (index, kind) in KernelKind::ALL.iter().copied().enumerate() {
+            assert_eq!(kind.index(), index);
+            assert_eq!(KernelKind::from_index(index), kind);
+        }
+        assert_eq!(KernelKind::from_index(usize::MAX), KernelKind::default());
+    }
+
+    #[test]
+    fn release_assets_and_launch_args_are_kernel_specific() {
+        assert_eq!(
+            KernelKind::SingBox
+                .release_asset_name("1.14.4", "windows", "amd64")
+                .as_deref(),
+            Some("sing-box-1.14.4-windows-amd64.zip")
+        );
+        assert_eq!(
+            KernelKind::Mihomo
+                .release_asset_name("v1.19.36", "darwin", "arm64")
+                .as_deref(),
+            Some("mihomo-darwin-arm64-v1.19.36.gz")
+        );
+        assert_eq!(
+            KernelKind::SingBox.release_asset_name("1.0.0", "android", "arm64"),
+            None
+        );
+        assert_eq!(
+            KernelKind::Mihomo.launch_args("C:/work/mihomo", "C:/c.yaml"),
+            vec!["-d", "C:/work/mihomo", "-f", "C:/c.yaml"]
+        );
+        assert_eq!(
+            KernelKind::SingBox.launch_args("C:/work/sing-box", "C:/c.json"),
+            vec!["run", "-D", "C:/work/sing-box", "-c", "C:/c.json"]
+        );
+        assert!(KernelKind::Mihomo.matches_release_executable("mihomo-windows-amd64.exe", true));
+        assert!(!KernelKind::SingBox.matches_release_executable("mihomo-windows-amd64.exe", true));
+        assert_eq!(KernelKind::Mihomo.version_args(), &["-v"]);
+        assert_eq!(
+            KernelKind::SingBox.embedded_version_file_name(),
+            "version.txt"
+        );
+    }
+
+    #[test]
     fn descriptors_cover_every_supported_kernel() {
         let all = descriptors();
         assert_eq!(all.len(), KernelKind::ALL.len());
-        for kind in KernelKind::ALL {
+        for &kind in KernelKind::ALL {
             assert_eq!(descriptor_for(kind).id, kind);
         }
     }
@@ -279,6 +464,9 @@ mod tests {
         assert!(!caps.stun_test && !caps.service_endpoints);
         assert!(caps.embedded_install);
         assert!(!caps.mobile);
+        // 配置生成/高级参数编辑是 sing-box 专属能力。
+        assert!(!caps.config_profile_editor);
+        assert!(capabilities_for(KernelKind::SingBox).config_profile_editor);
     }
 
     #[test]

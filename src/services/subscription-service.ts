@@ -1,5 +1,6 @@
 import { invokeWithAppContext } from './invoke-client'
 import type { KernelKind } from '@/types/generated/KernelKind'
+import { isKernelKind } from '@/utils/kernel'
 
 export interface SubscriptionPersistOptions {
   fileName?: string
@@ -40,10 +41,8 @@ interface BackendSetActiveConfigResult {
   kernel_fallback?: string | null
 }
 
-const mapKernelKind = (value?: string | null): KernelKind | undefined => {
-  if (value === 'mihomo' || value === 'sing-box') return value
-  return undefined
-}
+const mapKernelKind = (value?: string | null): KernelKind | undefined =>
+  isKernelKind(value) ? value : undefined
 
 export interface SubscriptionPersistResult {
   configPath: string

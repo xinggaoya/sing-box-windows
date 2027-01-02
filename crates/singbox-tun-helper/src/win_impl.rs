@@ -6,6 +6,7 @@
 //!
 //! 协议与 Unix 版一致：JSON lines，start 所在连接即租约。
 
+use kernel_contract::KernelKind;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
@@ -73,16 +74,8 @@ fn log_line(message: &str) {
     }
 }
 
-fn normalize_kernel_kind(raw: Option<&str>) -> &'static str {
-    match raw
-        .unwrap_or("sing-box")
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "mihomo" | "clash-meta" | "clash" => "mihomo",
-        _ => "sing-box",
-    }
+fn normalize_kernel_kind(raw: Option<&str>) -> KernelKind {
+    KernelKind::parse(raw.unwrap_or_default())
 }
 
 #[derive(Debug, Clone)]
@@ -92,15 +85,15 @@ pub struct HelperOptions {
 }
 
 impl HelperOptions {
-    fn kernel_path_for(&self, kind: &str) -> PathBuf {
-        if kind == "mihomo" {
-            self.kernel
-                .parent()
-                .map(|dir| dir.join("mihomo.exe"))
-                .unwrap_or_else(|| PathBuf::from("mihomo.exe"))
-        } else {
-            self.kernel.clone()
+    fn kernel_path_for(&self, kind: KernelKind) -> PathBuf {
+        if kind == KernelKind::SingBox {
+            return self.kernel.clone();
         }
+        let executable = kind.executable_name(cfg!(target_os = "windows"));
+        self.kernel
+            .parent()
+            .map(|dir| dir.join(executable))
+            .unwrap_or_else(|| PathBuf::from(executable))
     }
 }
 
@@ -484,20 +477,27 @@ struct SharedState {
 
 impl SharedState {
     fn new(options: HelperOptions) -> Result<Arc<Self>, String> {
-        let singbox = options.kernel.clone();
-        let mihomo = options.kernel_path_for("mihomo");
-        if !singbox.is_file() && !mihomo.is_file() {
-            return Err(format!(
-                "内核副本不存在: {} / {}",
-                singbox.display(),
-                mihomo.display()
-            ));
+        let existing: Vec<PathBuf> = KernelKind::ALL
+            .iter()
+            .map(|kind| options.kernel_path_for(*kind))
+            .filter(|path| path.is_file())
+            .collect();
+        if existing.is_empty() {
+            let expected: Vec<String> = KernelKind::ALL
+                .iter()
+                .map(|kind| options.kernel_path_for(*kind).display().to_string())
+                .collect();
+            return Err(format!("内核副本不存在: {}", expected.join(" / ")));
         }
-        match sha256_file(&singbox) {
-            Ok(_) => {}
-            Err(_) => {
-                sha256_file(&mihomo)?;
+        let mut readable = false;
+        for path in &existing {
+            if sha256_file(path).is_ok() {
+                readable = true;
+                break;
             }
+        }
+        if !readable {
+            return Err("无法读取任何内核副本".to_string());
         }
         let pid_file = options
             .kernel
@@ -512,10 +512,14 @@ impl SharedState {
         }))
     }
 
-    fn kernel_sha256_for(&self, kind: &str) -> Result<String, String> {
+    fn kernel_sha256_for(&self, kind: KernelKind) -> Result<String, String> {
         let path = self.options.kernel_path_for(kind);
         if !path.is_file() {
-            return Err(format!("{} 内核副本不存在: {}", kind, path.display()));
+            return Err(format!(
+                "{} 内核副本不存在: {}",
+                kind.as_str(),
+                path.display()
+            ));
         }
         sha256_file(&path)
     }
@@ -573,7 +577,8 @@ impl SharedState {
 
     fn kill_stale_kernels(&self) -> usize {
         let mut killed = 0usize;
-        for name in ["sing-box.exe", "mihomo.exe"] {
+        for kind in KernelKind::ALL {
+            let name = kind.executable_name(true);
             let output = Command::new("taskkill")
                 .args(["/F", "/IM", name])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -615,14 +620,16 @@ impl SharedState {
         config: &Path,
         work_dir: &Path,
         token: u64,
-        kind: &str,
+        kind: KernelKind,
     ) -> Result<PathBuf, String> {
         let parent = self
             .options
             .kernel
             .parent()
             .ok_or_else(|| "内核路径没有父目录".to_string())?;
-        if kind == "mihomo" {
+        // YAML 内核（Mihomo）不做 JSON 清洗，直接以临时副本传入；
+        // JSON 内核（sing-box）才把日志/缓存输出改写到用户工作目录。
+        if !kind.config_file_name().ends_with(".json") {
             let original = fs::read(config)
                 .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
             let copy_path = parent.join(format!("tun-config-{}.yaml", token));
@@ -688,7 +695,7 @@ impl SharedState {
         if !kernel_path.is_file() {
             return Err(format!(
                 "{} 内核副本不存在: {}",
-                kind,
+                kind.as_str(),
                 kernel_path.display()
             ));
         }
@@ -722,17 +729,10 @@ impl SharedState {
                 ));
             }
         };
+        let work_dir_str = work_dir.to_string_lossy();
+        let config_copy_str = config_copy.to_string_lossy();
         let mut command = Command::new(&kernel_path);
-        if kind == "mihomo" {
-            command.arg("-d").arg(&work_dir).arg("-f").arg(&config_copy);
-        } else {
-            command
-                .arg("run")
-                .arg("-D")
-                .arg(&work_dir)
-                .arg("-c")
-                .arg(&config_copy);
-        }
+        command.args(kind.launch_args(&work_dir_str, &config_copy_str));
         command
             .current_dir(&work_dir)
             .creation_flags(CREATE_NO_WINDOW)

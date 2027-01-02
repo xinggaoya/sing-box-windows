@@ -707,8 +707,8 @@ export default {
       versionConfirmTitle: 'Download a specific kernel version?',
       versionConfirmContent:
         'This app is built on the sing-box 1.14+ gRPC API. Manually downloading or switching kernel versions may cause compatibility issues (e.g., failure to connect to the kernel or abnormal behavior). Download v{version} anyway?',
-      versionConfirmContentMihomo:
-        'Mihomo uses its own version line; a specific version may differ in config compatibility. Download v{version} anyway?',
+      versionConfirmContentOther:
+        'Non sing-box kernels use their own version lines; a specific version may differ in config compatibility. Download v{version} anyway?',
       versionConfirmAction: 'Download Anyway',
       installState: {
         running: 'Kernel running',

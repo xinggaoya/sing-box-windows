@@ -2,6 +2,10 @@
 
 ## [未发布]
 
+### ♻️ 重构
+
+- **内核接入改为适配器架构，方便后续接入新内核**：`shared/proxy_service` 新增 `KernelAdapter` 契约与 `kernels/{singbox,mihomo}` 两套实现；Tauri 命令（`commands.rs`）、内核状态探测、路由规则读取、代理模式切换、配置校验、启动/停止编排与守护自愈（L1 关连接 / L2 切自动选择）全部委托给活跃内核适配器，替换此前散落的 `if is_active ... else 默认 sing-box` 分派（未知内核不再静默走错）。事件中继拆分为公共运行时（`event_relay.rs`）与各内核实现（`kernels/*/relay.rs`）。内核静态元数据（版本参数、内嵌版本文件、默认版本、启动参数、发布资产命名、可执行文件识别、导入特征词、解析别名）收敛到 `crates/kernel-contract`，桌面下载/归档/导入/嵌入/进程管理与 TUN helper 统一从契约派生。能力矩阵新增 `config_profile_editor`，设置页「高级」里的 sing-box 专属配置区（DNS / FakeDNS / TLS 等）在 Mihomo 等不支持的内核下自动隐藏；内核显示名与版本前缀清理集中到 `src/utils/kernel.ts`（优先读取内核目录），前端移除硬编码的 `'mihomo'` 分支。
+
 ### ✨ 新功能
 
 - **双内核支持（sing-box / Mihomo）**：新增内核对契约 `crates/kernel-contract` 与 Mihomo 配置编译核心 `crates/mihomo-core`，桌面端可在设置 → 内核中分别安装/导入两个内核，并指定当前运行内核。两者使用独立目录与原生配置：每个订阅同时保存 sing-box JSON 与 Mihomo 原生 YAML（Clash 订阅直接落盘为 `*.mihomo.yaml`，启动时仅叠加端口/TUN/自定义规则等运行时设置，不再把 Clash 配置转成 sing-box 再转回）；仅旧订阅或非 Clash 订阅源才回退到编译生成。切换时先停旧内核再启动新内核、失败自动回滚；代理组/节点/测速/模式/连接/日志/规则等命令按活跃内核自动分派到 gRPC 或 Clash REST API，前端数据模型保持不变。TUN 辅助服务升级到协议 v2，安装目录同时携带两个内核副本并按请求选择内核与参数。移动端仍固定使用 sing-box。详见 `docs/multi-kernel-architecture.md`。

@@ -7,4 +7,8 @@ export type KernelCapabilities = { tun: boolean, system_proxy: boolean, url_test
 /**
  * 单节点延迟测试：Mihomo 提供 `/proxies/{name}/delay`；sing-box 1.14 gRPC 没有对应 RPC。
  */
-node_delay_test: boolean, connections: boolean, logs: boolean, custom_rules: boolean, route_rules: boolean, outbounds_overview: boolean, quality_test: boolean, stun_test: boolean, service_endpoints: boolean, mobile: boolean, embedded_install: boolean, };
+node_delay_test: boolean, connections: boolean, logs: boolean, custom_rules: boolean, route_rules: boolean, 
+/**
+ * 是否使用本程序的配置生成 / 高级参数编辑（sing-box 的 DNS、FakeDNS、TLS 等设置区）。
+ */
+config_profile_editor: boolean, outbounds_overview: boolean, quality_test: boolean, stun_test: boolean, service_endpoints: boolean, mobile: boolean, embedded_install: boolean, };

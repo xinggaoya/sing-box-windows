@@ -6,6 +6,7 @@ import { APP_EVENTS } from '@/constants/events'
 import { eventService } from '@/services/event-service'
 import { DEFAULT_AUTO_UPDATE_MINUTES, type FrontendSubscription } from './types'
 import { flushWatchers } from '@/utils/store-init'
+import { isKernelKind } from '@/utils/kernel'
 
 export const useSubStore = defineStore(
   'sub',
@@ -23,7 +24,7 @@ export const useSubStore = defineStore(
         isManual: sub.is_manual,
         manualContent: sub.manual_content || undefined,
         useOriginalConfig: sub.use_original_config,
-        preferredKernel: (sub.preferred_kernel as 'sing-box' | 'mihomo' | null) || undefined,
+        preferredKernel: isKernelKind(sub.preferred_kernel) ? sub.preferred_kernel : undefined,
         configPath: sub.config_path || undefined,
         backupPath: sub.backup_path || undefined,
         autoUpdateIntervalMinutes: sub.auto_update_interval_minutes ?? DEFAULT_AUTO_UPDATE_MINUTES,

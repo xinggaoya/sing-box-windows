@@ -201,14 +201,7 @@ async fn stage_kernel_binary(
 
 async fn validate_kernel_binary(binary_path: &Path, kind: KernelKind) -> Result<String, String> {
     let mut cmd = Command::new(binary_path);
-    match kind {
-        KernelKind::SingBox => {
-            cmd.arg("version");
-        }
-        KernelKind::Mihomo => {
-            cmd.arg("-v");
-        }
-    }
+    cmd.args(kind.version_args());
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(crate::constants::core::process::CREATE_NO_WINDOW);
@@ -239,19 +232,13 @@ async fn validate_kernel_binary(binary_path: &Path, kind: KernelKind) -> Result<
             .unwrap_or_default();
     }
 
+    let markers = kind.identity_markers();
     let file_name_hint = binary_path
         .file_name()
         .and_then(|n| n.to_str())
         .map(|n| n.to_ascii_lowercase())
-        .map(|lower| match kind {
-            KernelKind::SingBox => lower.contains("sing-box"),
-            KernelKind::Mihomo => lower.contains("mihomo") || lower.contains("clash"),
-        })
-        .unwrap_or(false);
-    let output_hint = match kind {
-        KernelKind::SingBox => merged.contains("sing-box"),
-        KernelKind::Mihomo => merged.contains("mihomo") || merged.contains("clash"),
-    };
+        .is_some_and(|lower| markers.iter().any(|marker| lower.contains(marker)));
+    let output_hint = markers.iter().any(|marker| merged.contains(marker));
 
     if version.is_empty() || (!output_hint && !file_name_hint) {
         return Err(format!("选中的文件不是有效的 {} 内核", kind.display_name()));

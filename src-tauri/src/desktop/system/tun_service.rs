@@ -958,7 +958,8 @@ fn wait_until_ready(timeout: Duration) -> bool {
 
 fn install_service_blocking() -> Result<(), String> {
     let kernels: Vec<PathBuf> = kernel_contract::KernelKind::ALL
-        .into_iter()
+        .iter()
+        .copied()
         .map(crate::constants::paths::get_kernel_path_for)
         .filter(|path| path.is_file())
         .collect();

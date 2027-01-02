@@ -761,8 +761,8 @@ export default {
       versionConfirmTitle: '指定バージョンのカーネルをダウンロードしますか？',
       versionConfirmContent:
         '本アプリは sing-box 1.14+ の gRPC API 向けに開発されています。旧バージョンのカーネルを手動で切り替えると、互換性の問題（カーネルに接続できない、動作が異常になるなど）が発生する可能性があります。v{version} をダウンロードしますか？',
-      versionConfirmContentMihomo:
-        'Mihomo は独自のバージョン系列を使用しており、指定バージョンでは設定の互換性が異なる場合があります。v{version} をダウンロードしますか？',
+      versionConfirmContentOther:
+        'sing-box 以外のカーネルは独自のバージョン系列を使用しており、指定バージョンでは設定の互換性が異なる場合があります。v{version} をダウンロードしますか？',
       versionConfirmAction: 'それでもダウンロード',
       installState: {
         running: 'カーネルは起動中',

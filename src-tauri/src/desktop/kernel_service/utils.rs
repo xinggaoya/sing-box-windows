@@ -2,47 +2,15 @@
 //!
 //! 提供内核服务各模块共用的工具函数，避免代码重复。
 
-use crate::constants::paths;
 use crate::desktop::kernel_service::orchestrator::current_state_version;
-use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::kernel_state::{
     KernelReadinessSnapshot, StartupDiagnosis, StartupDiagnosisKind, StartupStage, KERNEL_STATE,
 };
 use serde_json::json;
-use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
-/// 解析配置文件路径
-///
-/// 从数据库读取 `active_config_path`，若未设置则回退到默认配置路径。
-///
-/// # Arguments
-/// * `app_handle` - Tauri AppHandle 引用
-///
-/// # Returns
-/// * `Ok(PathBuf)` - 解析后的配置文件路径
-/// * `Err(String)` - 读取配置失败时的错误信息
-pub async fn resolve_config_path(app_handle: &AppHandle) -> Result<PathBuf, String> {
-    let app_config = db_get_app_config(app_handle.clone())
-        .await
-        .map_err(|e| format!("获取应用配置失败: {}", e))?;
-
-    Ok(app_config
-        .active_config_path
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths::get_config_dir().join("config.json")))
-}
-
-/// 解析配置文件路径（带默认值回退）
-///
-/// 与 `resolve_config_path` 类似，但在读取失败时使用默认配置路径而非返回错误。
-/// 适用于守护进程等不能中断的场景。
-pub async fn resolve_config_path_or_default(app_handle: &AppHandle) -> PathBuf {
-    resolve_config_path(app_handle)
-        .await
-        .unwrap_or_else(|_| paths::get_config_dir().join("config.json"))
-}
+pub use crate::shared::utils::kernel_error::is_permission_failure_detail;
 
 /// 内核状态事件数据结构
 #[derive(Debug, Clone)]
@@ -250,45 +218,6 @@ fn infer_stage_from_source(source: &str) -> StartupStage {
     } else {
         StartupStage::Spawn
     }
-}
-
-/// 判断一段内核启动 / 停止错误详情是否属于「权限不足」。
-///
-/// TUN-05：权限类失败此前一律归类为 `KERNEL_START_FAILED` /
-/// `KERNEL_PROCESS_EXITED_EARLY`，用户看不到「需要管理员权限」的提示，
-/// 只知道「内核启动失败」，无从下手。
-///
-/// 覆盖三类来源：
-/// - 操作系统层拒绝访问（`Access is denied` / `拒绝访问` / `0x80070005`）；
-/// - 显式权限要求（`requires elevation` / `administrator privileges are required`）；
-/// - 本项目自身的权限错误文案（`权限错误: ...`）。
-pub fn is_permission_failure_detail(detail: &str) -> bool {
-    let lower = detail.to_ascii_lowercase();
-
-    const OS_DENIAL_MARKERS: &[&str] = &[
-        "access is denied",
-        "permission denied",
-        "operation not permitted",
-        "0x80070005",
-        "拒绝访问",
-        "权限不足",
-    ];
-
-    const PRIVILEGE_REQUIREMENT_MARKERS: &[&str] = &[
-        "requires elevation",
-        "requires administrator",
-        "administrator privileges",
-        "must be run as administrator",
-        "需要管理员权限",
-    ];
-
-    const PROJECT_MARKERS: &[&str] = &["权限错误"];
-
-    OS_DENIAL_MARKERS
-        .iter()
-        .chain(PRIVILEGE_REQUIREMENT_MARKERS.iter())
-        .chain(PROJECT_MARKERS.iter())
-        .any(|marker| lower.contains(marker))
 }
 
 fn infer_kind_from_code(code: &str, details: &str) -> StartupDiagnosisKind {

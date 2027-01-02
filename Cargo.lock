@@ -4506,6 +4506,7 @@ dependencies = [
 name = "singbox-tun-helper"
 version = "0.1.0"
 dependencies = [
+ "kernel-contract",
  "libc",
  "serde",
  "serde_json",

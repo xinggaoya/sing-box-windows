@@ -162,17 +162,6 @@ pub fn validate_mihomo_config(config_path: &Path) -> Result<ValidationOutcome, S
     })
 }
 
-/// 按内核类型选择配置校验器。
-pub fn validate_config_for_kernel(
-    kind: kernel_contract::KernelKind,
-    config_path: &Path,
-) -> Result<ValidationOutcome, String> {
-    match kind {
-        kernel_contract::KernelKind::SingBox => validate_singbox_config(config_path),
-        kernel_contract::KernelKind::Mihomo => validate_mihomo_config(config_path),
-    }
-}
-
 /// 便捷封装：写 `target_path` 前先写到 `<target>.tmp` → sing-box check → 原子 rename。
 ///
 /// 行为契约：

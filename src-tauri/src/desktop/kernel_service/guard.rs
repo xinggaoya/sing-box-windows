@@ -1,22 +1,20 @@
-use crate::desktop::kernel_service::log_rotation;
 use crate::desktop::kernel_service::runtime::{
     resolve_proxy_runtime_state, start_kernel_impl, stop_kernel_keep_guard, ProxyOverrides,
 };
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
 use crate::desktop::kernel_service::utils::{emit_kernel_error_with_context, emit_kernel_stopped};
 use crate::desktop::kernel_service::PROCESS_MANAGER;
-use crate::shared::proxy_service::mihomo_api;
+use crate::shared::proxy_service::adapter::active_adapter;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::kernel_state::KERNEL_STATE;
-use crate::singbox_api::client::ApiError;
-use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
+use crate::shared::utils::log_rotation;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::time::Duration;
 use std::time::Instant;
 use tauri::AppHandle;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
-use tracing::{debug, info, warn};
+use tracing::{info, warn};
 
 static KEEP_ALIVE_ENABLED: AtomicBool = AtomicBool::new(false);
 static GUARDED_API_PORT: AtomicU16 = AtomicU16::new(0);
@@ -199,51 +197,28 @@ async fn heal_restart(app_handle: &AppHandle, reason: &str) -> bool {
     }
 }
 
-fn make_api_client(api_port: u16) -> Result<ApiClientHandle, ApiError> {
-    ApiClientHandle::new(ApiClientConfig::localhost(api_port))
-}
-
 /// L1 软恢复：关闭内核全部连接，废弃黑洞化的隧道。
 ///
 /// 返回 false 表示控制 API 调用失败（内核假死更严重，应直接升级到重启）。
-async fn recovery_close_all_connections(app_handle: &AppHandle, api_port: u16) -> bool {
-    if mihomo_api::is_active(app_handle).await {
-        return match tokio::time::timeout(
-            Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-            mihomo_api::close_all_connections(app_handle),
-        )
-        .await
-        {
-            Ok(Ok(())) => {
-                info!("自愈 L1：已通过 Mihomo REST 关闭内核全部连接，等待新连接重建隧道");
-                true
-            }
-            Ok(Err(err)) => {
-                warn!("自愈 L1：Mihomo 关闭连接失败: {}", err);
-                false
-            }
-            Err(_) => {
-                warn!("自愈 L1：Mihomo 关闭连接超时");
-                false
-            }
-        };
-    }
-
-    let client = match make_api_client(api_port) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::warn!("L1 自愈：创建 gRPC 客户端失败: {}", error);
+async fn recovery_close_all_connections(app_handle: &AppHandle) -> bool {
+    let adapter = match active_adapter(app_handle).await {
+        Ok(adapter) => adapter,
+        Err(err) => {
+            warn!("自愈 L1：取内核适配器失败: {}", err);
             return false;
         }
     };
     match tokio::time::timeout(
         Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        client.close_all_connections(),
+        adapter.close_all_connections(app_handle),
     )
     .await
     {
         Ok(Ok(())) => {
-            info!("自愈 L1：已关闭内核全部连接，等待新连接重建隧道");
+            info!(
+                "自愈 L1：已通过 {} 控制 API 关闭内核全部连接，等待新连接重建隧道",
+                adapter.kind().as_str()
+            );
             true
         }
         Ok(Err(err)) => {
@@ -257,165 +232,19 @@ async fn recovery_close_all_connections(app_handle: &AppHandle, api_port: u16) -
     }
 }
 
-/// L2：若"手动切换"组当前选中的是具体节点（而非自动选择），触发自动选择组
-/// 测速并切换过去。返回被切换掉的原节点 tag；返回 None 表示无事可做
-/// （已是自动选择 / 组不存在 / gRPC 失败）。
-async fn recovery_switch_to_auto(app_handle: &AppHandle, api_port: u16) -> Option<String> {
-    if mihomo_api::is_active(app_handle).await {
-        return recovery_switch_mihomo_to_auto(app_handle).await;
-    }
-
-    let client = match make_api_client(api_port) {
-        Ok(client) => client,
-        Err(error) => {
-            tracing::warn!("L2 自愈：创建 gRPC 客户端失败: {}", error);
-            return None;
-        }
-    };
-    let groups = match tokio::time::timeout(
-        Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        client.get_groups_snapshot(),
-    )
-    .await
-    {
-        Ok(Ok(groups)) => groups,
-        Ok(Err(err)) => {
-            warn!("自愈 L2：获取节点组失败: {}", err);
-            return None;
-        }
-        Err(_) => {
-            warn!("自愈 L2：获取节点组超时");
-            return None;
-        }
-    };
-
-    let manual = groups
-        .group
-        .iter()
-        .find(|g| g.tag == singbox_core::config::common::TAG_MANUAL)?;
-    if manual.selected == singbox_core::config::common::TAG_AUTO {
-        debug!("自愈 L2：当前已是自动选择，跳过切换");
-        return None;
-    }
-
-    let previous = manual.selected.clone();
-    // 先触发自动选择组测速，确保切换过去时它已挑选出可用节点。
-    if let Err(err) = tokio::time::timeout(
-        Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        client.url_test(singbox_core::config::common::TAG_AUTO),
-    )
-    .await
-    {
-        warn!("自愈 L2：触发自动选择测速失败（继续尝试切换）: {:?}", err);
-    }
-    match tokio::time::timeout(
-        Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        client.select_outbound(
-            singbox_core::config::common::TAG_MANUAL,
-            singbox_core::config::common::TAG_AUTO,
-        ),
-    )
-    .await
-    {
-        Ok(Ok(())) => {
-            info!("自愈 L2：节点 [{}] 疑似不可用，已切换到自动选择", previous);
-            emit_kernel_error_with_context(
-                app_handle,
-                "KERNEL_GUARD_SWITCHED_TO_AUTO",
-                &format!("节点 [{}] 不可用，已自动切换到「自动选择」", previous),
-                None,
-                Some("kernel.guard.self_heal"),
-                true,
-            );
-            Some(previous)
-        }
-        Ok(Err(err)) => {
-            warn!("自愈 L2：切换到自动选择失败: {}", err);
-            None
-        }
-        Err(_) => {
-            warn!("自愈 L2：切换到自动选择超时");
-            None
-        }
-    }
-}
-
-/// Mihomo 版 L2：把包含 urltest 组的 selector 切到自动选择。
+/// L2：把手动选择切到自动选择组（具体分组语义由内核适配器实现）。
 ///
-/// Mihomo 的分组名由订阅决定，不能假设存在「手动切换」/「自动选择」这类固定 tag；
-/// 这里以第一个 `urltest` 组作为自动选择目标，遍历所有可选分组完成切换。
-async fn recovery_switch_mihomo_to_auto(app_handle: &AppHandle) -> Option<String> {
-    let groups = match tokio::time::timeout(
-        Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        mihomo_api::groups(app_handle),
-    )
-    .await
-    {
-        Ok(Ok(groups)) => groups,
-        Ok(Err(err)) => {
-            warn!("自愈 L2：获取 Mihomo 节点组失败: {}", err);
-            return None;
-        }
-        Err(_) => {
-            warn!("自愈 L2：获取 Mihomo 节点组超时");
-            return None;
+/// 返回被切换掉的原节点 tag 列表；空列表表示无事可做
+/// （已是自动选择 / 组不存在 / API 失败）。
+async fn recovery_switch_to_auto(app_handle: &AppHandle) -> Vec<String> {
+    let adapter = match active_adapter(app_handle).await {
+        Ok(adapter) => adapter,
+        Err(err) => {
+            warn!("自愈 L2：取内核适配器失败: {}", err);
+            return Vec::new();
         }
     };
-
-    let auto = groups
-        .group
-        .iter()
-        .find(|group| group.group_type == "urltest")?;
-    let url = db_get_app_config(app_handle.clone())
-        .await
-        .map(|config| config.singbox_urltest_url)
-        .unwrap_or_else(|_| "http://cp.cloudflare.com/generate_204".to_string());
-    // 先触发自动选择组测速，确保切换过去时它已挑选出可用节点。
-    if let Err(err) = tokio::time::timeout(
-        Duration::from_secs(GRPC_ACTION_TIMEOUT_SECS),
-        mihomo_api::url_test(app_handle, &auto.tag, &url, 5_000),
-    )
-    .await
-    {
-        warn!(
-            "自愈 L2：触发 Mihomo 自动选择测速失败（继续尝试切换）: {:?}",
-            err
-        );
-    }
-
-    let mut previous = None;
-    for group in groups.group.iter().filter(|group| {
-        group.selectable
-            && group.items.iter().any(|item| item.tag == auto.tag)
-            && group.selected != auto.tag
-    }) {
-        if previous.is_none() {
-            previous = Some(group.selected.clone());
-        }
-        match mihomo_api::select_outbound(app_handle, &group.tag, &auto.tag).await {
-            Ok(()) => {
-                info!(
-                    "自愈 L2：Mihomo 分组 [{}] 已切换到自动选择 [{}]",
-                    group.tag, auto.tag
-                );
-                emit_kernel_error_with_context(
-                    app_handle,
-                    "KERNEL_GUARD_SWITCHED_TO_AUTO",
-                    &format!("节点 [{}] 不可用，已自动切换到「自动选择」", group.selected),
-                    None,
-                    Some("kernel.guard.self_heal"),
-                    true,
-                );
-            }
-            Err(err) => {
-                warn!(
-                    "自愈 L2：Mihomo 分组 [{}] 切换到 [{}] 失败: {}",
-                    group.tag, auto.tag, err
-                );
-            }
-        }
-    }
-    previous
+    adapter.fallback_to_auto_group(app_handle).await
 }
 
 /// 判断错误是否因 sudo 密码失效（不可恢复），需停止守护并提示用户。
@@ -579,8 +408,8 @@ fn spawn_guard_loop(app_handle: AppHandle) -> JoinHandle<()> {
 
                     match recovery_stage {
                         RecoveryStage::CloseConnections => {
-                            let succeeded = api_port != 0
-                                && recovery_close_all_connections(&app_handle, api_port).await;
+                            let succeeded =
+                                api_port != 0 && recovery_close_all_connections(&app_handle).await;
                             // L1 失败说明 gRPC 已不通（内核假死较深），直接升级重启；
                             // 成功则观察一段时间，仍失败再尝试切换出站。
                             recovery_stage = if succeeded {
@@ -594,7 +423,19 @@ fn spawn_guard_loop(app_handle: AppHandle) -> JoinHandle<()> {
                         RecoveryStage::SwitchToAuto => {
                             // 已是自动选择时本步骤为空操作，同样进入观察期后升级重启。
                             if api_port != 0 {
-                                recovery_switch_to_auto(&app_handle, api_port).await;
+                                for previous in recovery_switch_to_auto(&app_handle).await {
+                                    emit_kernel_error_with_context(
+                                        &app_handle,
+                                        "KERNEL_GUARD_SWITCHED_TO_AUTO",
+                                        &format!(
+                                            "节点 [{}] 不可用，已自动切换到「自动选择」",
+                                            previous
+                                        ),
+                                        None,
+                                        Some("kernel.guard.self_heal"),
+                                        true,
+                                    );
+                                }
                             }
                             recovery_stage = RecoveryStage::RestartKernel;
                             next_self_heal_at =

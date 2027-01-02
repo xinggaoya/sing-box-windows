@@ -44,14 +44,7 @@ pub async fn read_version_from_binary_for(
     kernel_path: &Path,
 ) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new(kernel_path);
-    match kind {
-        KernelKind::SingBox => {
-            cmd.arg("version");
-        }
-        KernelKind::Mihomo => {
-            cmd.arg("-v");
-        }
-    }
+    cmd.args(kind.version_args());
 
     #[cfg(target_os = "windows")]
     cmd.creation_flags(crate::constants::core::process::CREATE_NO_WINDOW);
@@ -262,7 +255,7 @@ pub async fn build_kernel_catalog(app_handle: &AppHandle, desktop: bool) -> Kern
         KernelKind::SingBox
     };
     let mut kernels = Vec::new();
-    for kind in KernelKind::ALL {
+    for &kind in KernelKind::ALL {
         if !desktop && kind != KernelKind::SingBox {
             continue;
         }

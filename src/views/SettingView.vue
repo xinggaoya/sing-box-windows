@@ -186,6 +186,7 @@ import { useKernelDownload } from '@/views/setting/useKernelDownload'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
 import { useUpdateProgressListener } from '@/views/setting/useUpdateProgressListener'
 import type { KernelKind } from '@/types/generated/KernelKind'
+import { kernelDisplayName } from '@/utils/kernel'
 import SettingsBasicTab from '@/views/setting/components/SettingsBasicTab.vue'
 import SettingsKernelTab from '@/views/setting/components/SettingsKernelTab.vue'
 import SettingsAdvancedTab from '@/views/setting/components/SettingsAdvancedTab.vue'
@@ -344,13 +345,13 @@ const {
   },
 })
 
+const kernelName = (kernel: KernelKind) => kernelDisplayName(kernel, kernelStore.catalog)
+
 const switchKernelTo = async (kernel: KernelKind) => {
   const ok = await kernelStore.switchActiveKernel(kernel)
   if (ok) {
     selectedKernel.value = kernel
-    message.success(
-      t('setting.kernel.kernelSwitched', { kernel: kernel === 'mihomo' ? 'Mihomo' : 'sing-box' }),
-    )
+    message.success(t('setting.kernel.kernelSwitched', { kernel: kernelName(kernel) }))
   } else {
     message.error(kernelStore.lastError || t('setting.kernel.kernelSwitchFailed'))
   }
@@ -370,9 +371,7 @@ const onSelectKernel = async (kernel: KernelKind) => {
   }
   dialog.warning({
     title: t('setting.kernel.switchKernelTitle'),
-    content: t('setting.kernel.switchKernelContent', {
-      kernel: kernel === 'mihomo' ? 'Mihomo' : 'sing-box',
-    }),
+    content: t('setting.kernel.switchKernelContent', { kernel: kernelName(kernel) }),
     positiveText: t('setting.kernel.switchKernelAction'),
     negativeText: t('common.cancel'),
     maskClosable: false,
@@ -403,9 +402,9 @@ const confirmAndDownloadKernel = () => {
   dialog.warning({
     title: t('setting.kernel.versionConfirmTitle'),
     content:
-      selectedKernel.value === 'mihomo'
-        ? t('setting.kernel.versionConfirmContentMihomo', { version })
-        : t('setting.kernel.versionConfirmContent', { version }),
+      selectedKernel.value === 'sing-box'
+        ? t('setting.kernel.versionConfirmContent', { version })
+        : t('setting.kernel.versionConfirmContentOther', { version }),
     positiveText: t('setting.kernel.versionConfirmAction'),
     negativeText: t('common.cancel'),
     maskClosable: false,

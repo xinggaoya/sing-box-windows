@@ -5,18 +5,19 @@ use crate::desktop::kernel_service::orchestrator::execute_kernel_operation;
 use crate::desktop::kernel_service::status::is_kernel_running_ref;
 use crate::desktop::kernel_service::utils::{
     emit_kernel_error_with_context, emit_kernel_started, emit_kernel_starting, emit_kernel_status,
-    emit_kernel_stopped, is_permission_failure_detail, resolve_config_path, KernelStatusPayload,
+    emit_kernel_stopped, KernelStatusPayload,
 };
 use crate::desktop::kernel_service::PROCESS_MANAGER;
-use crate::shared::proxy_service::event_relay::{cleanup_event_relay_tasks, start_event_relay};
+use crate::shared::proxy_service::adapter::{adapter_for, LaunchContext};
+use crate::shared::proxy_service::event_relay::cleanup_event_relay_tasks;
 use crate::shared::proxy_service::platform_policy;
 use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::system::kernel_state::{KernelState, KERNEL_STATE};
 use crate::shared::system::os_proxy::OsProxyController;
-use crate::shared::system::proxy_runtime::{
-    update_dns_strategy, write_inbounds_to_config, ProxyRuntimeState,
+use crate::shared::system::proxy_runtime::{update_dns_strategy, ProxyRuntimeState};
+use crate::shared::utils::kernel_error::{
+    classify_runtime_start_failure, is_permission_failure_detail,
 };
-use crate::singbox_api::{ApiClientConfig, ApiClientHandle};
 use futures::FutureExt;
 use serde_json::json;
 use singbox_core::tun_profile::TunProxyOptions;
@@ -88,70 +89,24 @@ fn classify_startup_stability_failure(
     }
 }
 
-fn classify_runtime_start_failure(detail: &str) -> &'static str {
-    // TUN-05：权限类失败单独归类，前端才能提示「需要管理员权限」
-    if is_permission_failure_detail(detail) {
-        return "KERNEL_PERMISSION_DENIED";
-    }
-    if detail.contains("内核文件不存在") {
-        "KERNEL_BINARY_MISSING"
-    } else if detail.contains("配置文件不存在") {
-        "KERNEL_CONFIG_MISSING"
-    } else if detail.contains("配置")
-        || detail.contains("legacy DNS servers")
-        || detail.contains("domain strategy")
-    {
-        "KERNEL_CONFIG_INVALID"
-    } else {
-        "KERNEL_START_FAILED"
-    }
-}
-
-fn mihomo_geo_database_ready() -> bool {
-    let work_dir =
-        crate::constants::paths::get_kernel_work_dir_for(kernel_contract::KernelKind::Mihomo);
-    let Ok(entries) = std::fs::read_dir(&work_dir) else {
-        return false;
-    };
-    let mut has_geo_site = false;
-    let mut has_geo_ip = false;
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-        if name == "geosite.dat" {
-            has_geo_site = true;
-        }
-        if name == "geoip.dat" || name == "country.mmdb" {
-            has_geo_ip = true;
-        }
-    }
-    has_geo_site && has_geo_ip
-}
-
 async fn verify_kernel_startup_stability(
     app_handle: &AppHandle,
     api_port: u16,
     proxy_port: u16,
-    active_kernel: kernel_contract::KernelKind,
+    max_checks: u8,
 ) -> Result<(), String> {
     // stability window: detect false-positive "started then crashed" scenarios.
     // first run may need to download metacubexd UI / rule sets,
     // use exponential backoff for cold starts; success returns quickly.
     //
-    // sing-box 1.14 把 experimental.clash_api 替换为 route.services: [{type: "api"}],
-    // 该服务是 gRPC over HTTP/2,不再暴露 HTTP REST 端点(/version 等)。
-    // 因此这里只做 TCP 端口探测 —— api_port 监听中即视为 gRPC services 已就绪,
+    // 内核适配器给出 `startup_max_checks`：sing-box 10 次；
+    // Mihomo 首次启动需要下载 GeoSite / GeoIP 数据库时放宽到 90 次。
+    //
+    // 只做 TCP 端口探测 —— api_port 监听中即视为控制 API 已就绪，
     // proxy_port 监听中即视为 mixed inbound 已对外 accept。
     const INITIAL_RETRY_INTERVAL_MS: u64 = 300;
     const MAX_RETRY_INTERVAL_MS: u64 = 2000;
     const PORT_PROBE_MS: u64 = 300;
-    // Mihomo 首次启动需要下载 GeoSite / GeoIP 数据库（经镜像可能耗时数十秒），
-    // 此时放宽稳定窗口，避免把“正在下载地理库”误判成启动失败。
-    let max_checks: u8 =
-        if active_kernel == kernel_contract::KernelKind::Mihomo && !mihomo_geo_database_ready() {
-            90
-        } else {
-            10
-        };
 
     let mut last_error = String::new();
 
@@ -378,67 +333,31 @@ pub(super) async fn start_kernel_impl(
             .unwrap_or_else(|_| crate::shared::system::kernel_selection::cached_kind());
     crate::shared::system::kernel_selection::set_cached_kind(active_kernel);
 
-    // sing-box 继续走原有的 JSON 生成 / 端口 / 入站补丁；
-    // Mihomo 使用原生 YAML（订阅侧直接保存），启动前只做运行时叠加，不触碰 sing-box JSON。
-    if active_kernel == kernel_contract::KernelKind::SingBox {
-        if let Err(e) =
-            crate::shared::system::config_service::ensure_singbox_config(&app_handle).await
-        {
-            KERNEL_STATE.mark_failed();
-            let detail = format!("准备内核配置失败: {}", e);
-            let code = classify_runtime_start_failure(&detail);
-            emit_kernel_error_with_context(
-                &app_handle,
-                code,
-                "内核启动前配置准备失败",
-                Some(&detail),
-                Some("kernel.runtime.prepare_config"),
-                true,
-            );
-            return Ok(json!({
-                "success": false,
-                "message": detail
-            }));
-        }
-        if let Err(e) = crate::shared::system::config_service::update_singbox_ports(
-            app_handle.clone(),
-            resolved.proxy.proxy_port,
-            resolved.api_port,
-        )
-        .await
-        {
-            warn!("更新端口配置失败: {}", e);
-        }
-
-        // 启动前仅写入 inbound 配置，不开启 OS 系统代理。
-        // OS 代理在内核端口真正监听后再开启（见下方），避免代理指向尚未就绪的端口。
-        if let Err(e) = write_inbounds_to_config(&app_handle, &resolved.proxy).await {
-            KERNEL_STATE.mark_failed();
-            let detail = format!("应用代理配置失败: {}", e);
-            emit_kernel_error_with_context(
-                &app_handle,
-                "KERNEL_START_FAILED",
-                "应用代理配置失败",
-                Some(&detail),
-                Some("kernel.runtime.apply_proxy"),
-                true,
-            );
-            return Ok(json!({
-                "success": false,
-                "message": detail
-            }));
-        }
-
-        if let Err(e) = update_dns_strategy(&app_handle, resolved.prefer_ipv6).await {
-            warn!("更新DNS策略失败: {}", e);
-        }
-
-        // 启动内核前检查磁盘日志大小，超过阈值则滚动，避免 sing-box.log 无限增长。
-        let log_path =
-            std::path::PathBuf::from(singbox_core::config::common::kernel_log_output_path(
-                &crate::constants::paths::get_kernel_work_dir_for(active_kernel),
-            ));
-        crate::desktop::kernel_service::log_rotation::rotate_if_needed(&log_path);
+    // 内核差异（sing-box 的 JSON 生成/端口/入站补丁、Mihomo 的运行时 YAML 叠加）
+    // 全部收敛在适配器的启动钩子里，编排器只按顺序调用。
+    let adapter = adapter_for(active_kernel).map_err(|e| e.to_string())?;
+    let launch_ctx = LaunchContext {
+        api_port: resolved.api_port,
+        proxy_port: resolved.proxy.proxy_port,
+        allow_lan_access: resolved.proxy.allow_lan_access,
+        prefer_ipv6: resolved.prefer_ipv6,
+        tun_enabled: resolved.proxy.tun_enabled,
+        tun_options: resolved.proxy.tun_options.clone(),
+    };
+    if let Err(failure) = adapter.prepare_start(&app_handle, &launch_ctx).await {
+        KERNEL_STATE.mark_failed();
+        emit_kernel_error_with_context(
+            &app_handle,
+            failure.code,
+            failure.message,
+            Some(&failure.detail),
+            Some(failure.source),
+            true,
+        );
+        return Ok(json!({
+            "success": false,
+            "message": failure.detail
+        }));
     }
 
     if PROCESS_MANAGER.is_running().await {
@@ -512,55 +431,25 @@ pub(super) async fn start_kernel_impl(
         info!("旧内核残留进程清理完成，继续启动新内核");
     }
 
-    let config_path = if active_kernel == kernel_contract::KernelKind::Mihomo {
-        match crate::shared::system::mihomo_runtime_config::prepare_mihomo_runtime_config(
-            &app_handle,
-            resolved.proxy.proxy_port,
-            resolved.api_port,
-            resolved.proxy.allow_lan_access,
-            resolved.prefer_ipv6,
-            resolved.proxy.tun_enabled,
-            &resolved.proxy.tun_options,
-        )
+    let config_path = match adapter
+        .resolve_start_config_path(&app_handle, &launch_ctx)
         .await
-        {
-            Ok(_) => crate::constants::paths::get_kernel_config_path_for(active_kernel),
-            Err(e) => {
-                KERNEL_STATE.mark_failed();
-                let detail = format!("准备 Mihomo 配置失败: {}", e);
-                emit_kernel_error_with_context(
-                    &app_handle,
-                    "KERNEL_CONFIG_INVALID",
-                    "准备 Mihomo 配置失败",
-                    Some(&detail),
-                    Some("kernel.runtime.prepare_mihomo_config"),
-                    true,
-                );
-                return Ok(json!({
-                    "success": false,
-                    "message": detail
-                }));
-            }
-        }
-    } else {
-        match resolve_config_path(&app_handle).await {
-            Ok(path) => path,
-            Err(e) => {
-                KERNEL_STATE.mark_failed();
-                let detail = format!("解析当前生效配置路径失败: {}", e);
-                emit_kernel_error_with_context(
-                    &app_handle,
-                    "KERNEL_CONFIG_MISSING",
-                    "无法解析当前生效配置",
-                    Some(&detail),
-                    Some("kernel.runtime.resolve_config_path"),
-                    true,
-                );
-                return Ok(json!({
-                    "success": false,
-                    "message": detail
-                }));
-            }
+    {
+        Ok(path) => path,
+        Err(failure) => {
+            KERNEL_STATE.mark_failed();
+            emit_kernel_error_with_context(
+                &app_handle,
+                failure.code,
+                failure.message,
+                Some(&failure.detail),
+                Some(failure.source),
+                true,
+            );
+            return Ok(json!({
+                "success": false,
+                "message": failure.detail
+            }));
         }
     };
 
@@ -575,7 +464,7 @@ pub(super) async fn start_kernel_impl(
                 &app_handle,
                 resolved.api_port,
                 resolved.proxy.proxy_port,
-                active_kernel,
+                adapter.startup_max_checks(),
             )
             .await
             {
@@ -631,18 +520,9 @@ pub(super) async fn start_kernel_impl(
                 active_kernel.as_str(),
                 resolved.api_port
             );
-            let relay_result = if active_kernel == kernel_contract::KernelKind::Mihomo {
-                crate::shared::proxy_service::event_relay::start_mihomo_event_relay(
-                    app_handle.clone(),
-                    resolved.api_port,
-                )
-                .await
-            } else {
-                match ApiClientHandle::new(ApiClientConfig::localhost(resolved.api_port)) {
-                    Ok(handle) => start_event_relay(app_handle.clone(), handle).await,
-                    Err(error) => Err(format!("创建 sing-box gRPC 客户端失败: {}", error)),
-                }
-            };
+            let relay_result = adapter
+                .start_event_relay(&app_handle, resolved.api_port)
+                .await;
             match relay_result {
                 Ok(_) => {
                     info!("✅ 事件中继启动成功");
@@ -1004,7 +884,7 @@ async fn stop_kernel_inner(
     }
     // 先关闸：等待在途 gRPC 请求结束并阻止新连接，再关闭事件中继；
     // 这样所有客户端连接都由应用侧先关闭，内核退出时不会在 API 端口留下 server-side TIME_WAIT。
-    let _api_drain_guard = crate::shared::proxy_service::grpc_bridge::begin_api_drain().await;
+    let _api_drain_guard = crate::shared::proxy_service::commands::begin_api_drain().await;
     cleanup_event_relay_tasks().await;
     // 客户端连接已关闭，但内核需要一点时间处理 FIN/GOAWAY 并自行关闭这些连接；
     // 若立刻 SIGTERM 内核，内核先关闭 socket 会在 API 端口留下 server-side TIME_WAIT，

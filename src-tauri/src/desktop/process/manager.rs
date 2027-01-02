@@ -1028,12 +1028,12 @@ impl ProcessManager {
         // 校验是阻塞命令，spawn_blocking 防止阻塞 tokio runtime 线程。
         let cp = config_path.to_path_buf();
         let kind = kernel_selection::cached_kind();
-        let outcome = tokio::task::spawn_blocking(move || {
-            crate::shared::config_validator::validate_config_for_kernel(kind, &cp)
-        })
-        .await
-        .map_err(|e| ProcessError::ConfigError(format!("配置校验任务执行失败: {}", e)))?
-        .map_err(ProcessError::ConfigError)?;
+        let adapter = crate::shared::proxy_service::adapter::adapter_for(kind)
+            .map_err(ProcessError::ConfigError)?;
+        let outcome = tokio::task::spawn_blocking(move || adapter.validate_config_file(&cp))
+            .await
+            .map_err(|e| ProcessError::ConfigError(format!("配置校验任务执行失败: {}", e)))?
+            .map_err(ProcessError::ConfigError)?;
 
         match outcome {
             crate::shared::config_validator::ValidationOutcome::Valid => {
@@ -1102,21 +1102,7 @@ pub(crate) fn kernel_process_args(
     work_dir: &str,
     config_path: &str,
 ) -> Vec<String> {
-    match kind {
-        KernelKind::SingBox => vec![
-            "run".to_string(),
-            "-D".to_string(),
-            work_dir.to_string(),
-            "-c".to_string(),
-            config_path.to_string(),
-        ],
-        KernelKind::Mihomo => vec![
-            "-d".to_string(),
-            work_dir.to_string(),
-            "-f".to_string(),
-            config_path.to_string(),
-        ],
-    }
+    kind.launch_args(work_dir, config_path)
 }
 
 // 使用PID强制终止进程

@@ -121,15 +121,17 @@
       </div>
     </transition>
 
-    <h3 class="setting-section-title">{{ t('setting.singboxProfile.title') }}</h3>
+    <h3 v-if="supportsConfigProfile" class="setting-section-title">
+      {{ t('setting.singboxProfile.title') }}
+    </h3>
 
-    <div class="collapsible-header" @click="toggleSection('profile')">
+    <div v-if="supportsConfigProfile" class="collapsible-header" @click="toggleSection('profile')">
       <span class="collapsible-label">{{ t('setting.singboxProfile.routingTitle') }}</span>
       <n-icon :size="16" class="collapse-arrow" :class="{ expanded: expandedSections.profile }">
         <ChevronDownOutline />
       </n-icon>
     </div>
-    <transition name="collapse">
+    <transition v-if="supportsConfigProfile" name="collapse">
       <div v-if="expandedSections.profile" class="collapsible-body">
         <div v-if="props.usingOriginalConfig" class="setting-alert info">
           <n-icon :size="16"><InformationCircleOutline /></n-icon>
@@ -307,8 +309,14 @@
     </transition>
 
     <!-- sing-box 1.14 实验性 / 高级选项 -->
-    <h3 class="setting-section-title">{{ extraLabels.experimentalTitle }}</h3>
-    <div class="collapsible-header" @click="toggleSection('experimental')">
+    <h3 v-if="supportsConfigProfile" class="setting-section-title">
+      {{ extraLabels.experimentalTitle }}
+    </h3>
+    <div
+      v-if="supportsConfigProfile"
+      class="collapsible-header"
+      @click="toggleSection('experimental')"
+    >
       <span class="collapsible-label">{{ extraLabels.experimentalLabel }}</span>
       <n-icon
         :size="16"
@@ -318,7 +326,7 @@
         <ChevronDownOutline />
       </n-icon>
     </div>
-    <transition name="collapse">
+    <transition v-if="supportsConfigProfile" name="collapse">
       <div v-if="expandedSections.experimental" class="collapsible-body">
         <div class="setting-alert info">
           <n-icon :size="16"><InformationCircleOutline /></n-icon>
@@ -440,6 +448,7 @@ import type { useAppStore } from '@/stores'
 import { useAdvancedSettingsForm } from '@/views/setting/useAdvancedSettingsForm'
 import { useProxyStore } from '@/stores/kernel/ProxyStore'
 import { useLogStore } from '@/stores/kernel/LogStore'
+import { useKernelStore } from '@/stores/kernel/KernelStore'
 import { useI18n } from 'vue-i18n'
 import { systemService } from '@/services/system-service'
 
@@ -461,6 +470,11 @@ const message = useMessage()
 const { t } = useI18n()
 const proxyStore = useProxyStore()
 const logStore = useLogStore()
+const kernelStore = useKernelStore()
+// 配置生成 / 高级参数编辑（DNS、FakeDNS、TLS 等）按内核能力矩阵显隐。
+const supportsConfigProfile = computed(
+  () => kernelStore.activeCapabilities?.config_profile_editor ?? true,
+)
 
 const expandedSections = reactive({
   proxy: false,

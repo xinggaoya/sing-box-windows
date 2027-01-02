@@ -1,5 +1,4 @@
 use crate::constants::{common::messages, paths};
-use crate::shared::storage::enhanced_storage_service::db_get_app_config;
 use crate::shared::utils::http_client;
 use serde::Deserialize;
 use std::process::Command;
@@ -167,80 +166,15 @@ pub async fn check_kernel_version(
     }
 }
 
-/// 启动前配置门禁：按当前活跃内核校验对应配置文件。
+/// 启动前配置门禁：按当前活跃内核校验对应配置文件（校验逻辑在各自适配器里）。
 pub async fn check_config_validity(
     app_handle: AppHandle,
     config_path: String,
 ) -> Result<(), String> {
-    let app_config = db_get_app_config(app_handle.clone())
+    crate::shared::proxy_service::adapter::active_adapter(&app_handle)
+        .await?
+        .validate_config(&app_handle, &config_path)
         .await
-        .map_err(|e| format!("获取应用配置失败: {}", e))?;
-    let kind = kernel_contract::KernelKind::parse(&app_config.active_kernel);
-
-    if kind == kernel_contract::KernelKind::Mihomo {
-        if !app_config
-            .active_config_path
-            .as_deref()
-            .is_some_and(|path| std::path::Path::new(path).exists())
-        {
-            crate::shared::system::config_service::ensure_singbox_config(&app_handle)
-                .await
-                .map_err(|e| format!("准备基础配置失败: {}", e))?;
-        }
-        crate::shared::system::mihomo_runtime_config::prepare_mihomo_runtime_preview(&app_handle)
-            .await?;
-        let compiled = paths::get_kernel_config_path_for(kind);
-        let outcome = tokio::task::spawn_blocking(move || {
-            crate::shared::config_validator::validate_mihomo_config(&compiled)
-        })
-        .await
-        .map_err(|e| format!("配置校验任务异常: {}", e))??;
-        return match outcome {
-            crate::shared::config_validator::ValidationOutcome::Invalid { summary, .. } => {
-                Err(format!("配置检查失败: {}", summary))
-            }
-            _ => Ok(()),
-        };
-    }
-
-    let kernel_path = paths::get_kernel_path_for(kernel_contract::KernelKind::SingBox);
-    if !kernel_path.exists() {
-        return Err(messages::ERR_KERNEL_NOT_FOUND.to_string());
-    }
-
-    let path = if config_path.is_empty() {
-        if let Some(path_str) = app_config.active_config_path {
-            path_str
-        } else {
-            paths::get_kernel_config_path_for(kernel_contract::KernelKind::SingBox)
-                .to_string_lossy()
-                .to_string()
-        }
-    } else {
-        config_path
-    };
-
-    if !std::path::Path::new(&path).exists() {
-        return Err(format!("配置文件不存在: {}", path));
-    }
-
-    let mut cmd = tokio::process::Command::new(kernel_path);
-    cmd.arg("check").arg("--config").arg(path);
-
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(crate::constants::core::process::CREATE_NO_WINDOW);
-
-    let output = cmd
-        .output()
-        .await
-        .map_err(|e| format!("执行配置检查命令失败: {}", e))?;
-
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("配置检查失败: {}", error));
-    }
-
-    Ok(())
 }
 
 pub(super) fn get_system_arch() -> &'static str {

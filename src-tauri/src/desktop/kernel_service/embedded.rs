@@ -10,13 +10,6 @@ use std::path::Path;
 use tauri::{AppHandle, Manager};
 use tracing::{info, warn};
 
-fn embedded_version_file_name(kind: KernelKind) -> &'static str {
-    match kind {
-        KernelKind::SingBox => "version.txt",
-        KernelKind::Mihomo => "mihomo-version.txt",
-    }
-}
-
 fn current_platform() -> Option<&'static str> {
     if cfg!(target_os = "windows") {
         Some("windows")
@@ -34,7 +27,7 @@ fn current_platform() -> Option<&'static str> {
 /// 两个内核独立判定与覆盖，单个内核失败不影响另一个内核安装。
 pub async fn ensure_embedded_kernels(app_handle: &AppHandle) -> Result<(), String> {
     let mut errors = Vec::new();
-    for kind in KernelKind::ALL {
+    for &kind in KernelKind::ALL {
         if let Err(error) = ensure_embedded_kernel_for(app_handle, kind).await {
             warn!("安装内嵌 {} 内核失败: {}", kind.display_name(), error);
             errors.push(format!("{}: {}", kind.display_name(), error));
@@ -191,7 +184,7 @@ fn set_executable_permission(_file_path: &std::path::Path) -> Result<(), std::io
 }
 
 async fn read_embedded_version(embedded_dir: &Path, kind: KernelKind) -> Option<String> {
-    let version_path = embedded_dir.join(embedded_version_file_name(kind));
+    let version_path = embedded_dir.join(kind.embedded_version_file_name());
     match tokio::fs::read_to_string(&version_path).await {
         Ok(content) => {
             let trimmed = content.trim();

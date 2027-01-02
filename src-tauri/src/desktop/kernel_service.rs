@@ -13,7 +13,6 @@ pub mod download;
 pub mod embedded;
 pub mod guard;
 pub mod import;
-pub mod log_rotation;
 pub mod orchestrator;
 pub mod runtime;
 pub mod status;

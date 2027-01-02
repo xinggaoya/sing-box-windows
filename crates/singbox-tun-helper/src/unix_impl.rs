@@ -12,6 +12,7 @@
 
 #[cfg(unix)]
 pub mod unix_impl {
+    use kernel_contract::KernelKind;
     use serde::{Deserialize, Serialize};
     use sha2::{Digest, Sha256};
     use std::fs::{self, File, OpenOptions};
@@ -139,26 +140,18 @@ pub mod unix_impl {
         Ok(format!("{:x}", hasher.finalize()))
     }
 
-    fn normalize_kernel_kind(raw: Option<&str>) -> &'static str {
-        match raw
-            .unwrap_or("sing-box")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "mihomo" | "clash-meta" | "clash" => "mihomo",
-            _ => "sing-box",
-        }
+    fn normalize_kernel_kind(raw: Option<&str>) -> KernelKind {
+        KernelKind::parse(raw.unwrap_or_default())
     }
 
     fn is_owned_kernel_path(executable: &str, kernels: &[String]) -> bool {
         if kernels.iter().any(|kernel| kernel == executable) {
             return true;
         }
-        let is_kernel_name = executable.ends_with("/sing-box")
-            || executable.ends_with("/mihomo")
-            || executable == "sing-box"
-            || executable == "mihomo";
+        let is_kernel_name = KernelKind::ALL.iter().any(|kind| {
+            let name = kind.executable_name(false);
+            executable == name || executable.ends_with(&format!("/{}", name))
+        });
         is_kernel_name
             && (executable.contains("cn.moncn.singbox")
                 || executable.contains("/sing-box-windows/"))
@@ -173,15 +166,15 @@ pub mod unix_impl {
     }
 
     impl HelperOptions {
-        fn kernel_path_for(&self, kind: &str) -> PathBuf {
-            if kind == "mihomo" {
-                self.kernel
-                    .parent()
-                    .map(|dir| dir.join("mihomo"))
-                    .unwrap_or_else(|| PathBuf::from("mihomo"))
-            } else {
-                self.kernel.clone()
+        fn kernel_path_for(&self, kind: KernelKind) -> PathBuf {
+            if kind == KernelKind::SingBox {
+                return self.kernel.clone();
             }
+            let executable = kind.executable_name(cfg!(target_os = "windows"));
+            self.kernel
+                .parent()
+                .map(|dir| dir.join(executable))
+                .unwrap_or_else(|| PathBuf::from(executable))
         }
 
         pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -315,19 +308,26 @@ pub mod unix_impl {
 
     impl SharedState {
         pub fn new(options: HelperOptions) -> Result<Arc<Self>, String> {
-            let singbox = options.kernel.clone();
-            let mihomo = options.kernel_path_for("mihomo");
-            if !singbox.is_file() && !mihomo.is_file() {
-                return Err(format!(
-                    "内核副本不存在: {} / {}",
-                    singbox.display(),
-                    mihomo.display()
-                ));
+            let existing: Vec<PathBuf> = KernelKind::ALL
+                .iter()
+                .map(|kind| options.kernel_path_for(*kind))
+                .filter(|path| path.is_file())
+                .collect();
+            if existing.is_empty() {
+                let expected: Vec<String> = KernelKind::ALL
+                    .iter()
+                    .map(|kind| options.kernel_path_for(*kind).display().to_string())
+                    .collect();
+                return Err(format!("内核副本不存在: {}", expected.join(" / ")));
             }
-            let kernel_sha256 = match sha256_file(&singbox) {
-                Ok(hash) => hash,
-                Err(_) => sha256_file(&mihomo)?,
-            };
+            let mut kernel_sha256 = None;
+            for path in &existing {
+                if let Ok(hash) = sha256_file(path) {
+                    kernel_sha256 = Some(hash);
+                    break;
+                }
+            }
+            let kernel_sha256 = kernel_sha256.ok_or_else(|| "无法读取任何内核副本".to_string())?;
             Ok(Arc::new(Self {
                 options,
                 kernel_sha256,
@@ -336,10 +336,14 @@ pub mod unix_impl {
             }))
         }
 
-        fn kernel_sha256_for(&self, kind: &str) -> Result<String, String> {
+        fn kernel_sha256_for(&self, kind: KernelKind) -> Result<String, String> {
             let path = self.options.kernel_path_for(kind);
             if !path.is_file() {
-                return Err(format!("{} 内核副本不存在: {}", kind, path.display()));
+                return Err(format!(
+                    "{} 内核副本不存在: {}",
+                    kind.as_str(),
+                    path.display()
+                ));
             }
             sha256_file(&path)
         }
@@ -425,13 +429,15 @@ pub mod unix_impl {
                 Ok(output) if output.status.success() => output,
                 _ => return 0,
             };
-            let kernels = vec![
-                self.options.kernel.to_string_lossy().to_string(),
-                self.options
-                    .kernel_path_for("mihomo")
-                    .to_string_lossy()
-                    .to_string(),
-            ];
+            let kernels: Vec<String> = KernelKind::ALL
+                .iter()
+                .map(|kind| {
+                    self.options
+                        .kernel_path_for(*kind)
+                        .to_string_lossy()
+                        .to_string()
+                })
+                .collect();
             let mut killed = 0usize;
             for line in String::from_utf8_lossy(&output.stdout).lines() {
                 let mut parts = line.split_whitespace();
@@ -464,13 +470,15 @@ pub mod unix_impl {
                 .unwrap_or_else(|e| e.into_inner())
                 .as_ref()
                 .map(|s| s.pid);
-            let kernels = vec![
-                self.options.kernel.to_string_lossy().to_string(),
-                self.options
-                    .kernel_path_for("mihomo")
-                    .to_string_lossy()
-                    .to_string(),
-            ];
+            let kernels: Vec<String> = KernelKind::ALL
+                .iter()
+                .map(|kind| {
+                    self.options
+                        .kernel_path_for(*kind)
+                        .to_string_lossy()
+                        .to_string()
+                })
+                .collect();
             let mut killed = 0usize;
             let Ok(entries) = fs::read_dir("/proc") else {
                 return 0;
@@ -528,14 +536,16 @@ pub mod unix_impl {
             config: &Path,
             work_dir: &Path,
             token: u64,
-            kind: &str,
+            kind: KernelKind,
         ) -> Result<PathBuf, String> {
             let parent = self
                 .options
                 .socket
                 .parent()
                 .ok_or_else(|| "socket 路径没有父目录".to_string())?;
-            if kind == "mihomo" {
+            // YAML 内核（Mihomo）不做 JSON 清洗，直接以 0600 临时副本传入；
+            // JSON 内核（sing-box）才把日志/缓存输出改写到用户工作目录。
+            if !kind.config_file_name().ends_with(".json") {
                 let original = fs::read(config)
                     .map_err(|e| format!("无法读取配置文件 {}: {}", config.display(), e))?;
                 let copy_path = parent.join(format!("cn.moncn.singbox.tun-config-{}.yaml", token));
@@ -607,7 +617,7 @@ pub mod unix_impl {
             if !kernel_path.is_file() {
                 return Err(format!(
                     "{} 内核副本不存在: {}",
-                    kind,
+                    kind.as_str(),
                     kernel_path.display()
                 ));
             }
@@ -649,17 +659,10 @@ pub mod unix_impl {
             chown_file(&stderr_path, self.options.owner_uid, self.options.owner_gid);
             let (peer_uid, peer_gid) = peer_credentials(stream)
                 .unwrap_or((self.options.owner_uid, self.options.owner_gid));
+            let work_dir_str = work_dir.to_string_lossy();
+            let config_copy_str = config_copy.to_string_lossy();
             let mut command = Command::new(&kernel_path);
-            if kind == "mihomo" {
-                command.arg("-d").arg(&work_dir).arg("-f").arg(&config_copy);
-            } else {
-                command
-                    .arg("run")
-                    .arg("-D")
-                    .arg(&work_dir)
-                    .arg("-c")
-                    .arg(&config_copy);
-            }
+            command.args(kind.launch_args(&work_dir_str, &config_copy_str));
             command
                 .current_dir(&work_dir)
                 .env("SUDO_UID", peer_uid.to_string())
@@ -1072,7 +1075,7 @@ pub mod unix_impl {
             };
             let shared = SharedState::new(options).unwrap();
             let copy = shared
-                .sanitized_config(&config, &root, 7, "sing-box")
+                .sanitized_config(&config, &root, 7, KernelKind::SingBox)
                 .unwrap();
             let value: serde_json::Value =
                 serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();

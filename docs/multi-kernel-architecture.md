@@ -19,39 +19,48 @@
 ┌──────────────────────── 前端 Vue 3 ────────────────────────┐
 │ 设置 → 内核：内核卡片、安装/版本/下载、切换确认             │
 │ 代理 / 连接 / 日志 / 规则：继续消费统一模型                  │
+│ 能力矩阵（activeCapabilities）控制显隐；内核名优先读目录     │
 └───────────────────────────┬────────────────────────────────┘
                             │ Tauri commands + events（接口不变）
 ┌───────────────────────────▼────────────────────────────────┐
-│ shared（桌面与移动端共用）                                  │
-│  - kernel_selection：活跃内核缓存                           │
-│  - kernel_installation：目录 / 安装态 / 版本探测            │
-│  - mihomo_runtime_config：JSON → YAML 编译落盘              │
-│  - mihomo_api：Clash REST → 既有模型映射                    │
-│  - event_relay：Mihomo 连接/流量/分组轮询 + 日志/内存 WebSocket 中继      │
-│  - grpc_bridge / status / mode：按活跃内核分发              │
+│ shared/proxy_service（桌面与移动端共用）                     │
+│  - adapter.rs：KernelAdapter 契约 + adapter_for（穷尽 match）│
+│  - commands.rs：统一 Tauri 命令门面（只做转发）              │
+│  - kernels/singbox/：api → relay → 启动钩子 / 诊断 / 规则    │
+│  - kernels/mihomo/：api / relay / quality / 启动钩子         │
+│  - event_relay.rs：中继公共运行时（任务表/停止/退避/事件发射）│
+│  - route_rule_reader / status：统一模型 + 解析               │
 └───────────────┬──────────────────────────┬──────────────────┘
                 │                          │
 ┌───────────────▼──────────┐  ┌────────────▼─────────────────┐
 │ crates/kernel-contract   │  │ crates/mihomo-core           │
-│ 内核标识 / 能力矩阵       │  │ 节点、分组、规则、DNS、TUN    │
+│ 内核标识 / 元数据 / 能力矩阵│ │ 节点、分组、规则、DNS、TUN    │
 │ 目录条目 / 安装态类型     │  │ 编译与 YAML 校验              │
 └──────────────────────────┘  └──────────────────────────────┘
                 │
 ┌───────────────▼────────────────────────────────────────────┐
 │ desktop（平台壳）                                           │
-│  ProcessManager：按内核选择路径与启动参数                   │
-│  download / import / embedded / versioning                  │
+│  runtime：按适配器钩子准备配置 → 启进程 → 稳定校验 → 中继    │
+│  ProcessManager：使用 kernel-contract 的启动参数            │
+│  download / import / embedded / archive：元数据来自契约      │
 │  switch：停旧 → 落库 → 拉新 → 失败回滚                      │
-│  TUN helper 协议 v2：安装目录同时携带两个内核副本            │
+│  guard L1/L2：适配器 close_all_connections / fallback_to_auto │
+│  TUN helper 协议 v2：携带内核副本；参数由 kernel-contract 派生│
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ### 2.1 `crates/kernel-contract`
 
-- `KernelKind`：`sing-box` / `mihomo`（可扩展枚举），提供显示名、目录名、配置文件名、可执行文件名、仓库名。
+- `KernelKind`：`sing-box` / `mihomo`（可扩展枚举，`ALL` 为静态切片），提供显示名、目录名、配置文件名、可执行文件名、仓库名；同时是内核静态元数据的唯一来源：
+  - `parse_strict`（识别别名、未知值报错）与 `parse`（宽容回落默认内核）；`index` / `from_index` 供进程内缓存编码；
+  - `version_args`（读取版本号参数）、`embedded_version_file_name`、`default_version`；
+  - `launch_args`（启动参数：工作目录 + 配置文件）、`release_asset_name`（各平台 Release 资产名）；
+  - `matches_release_executable`（发布包内可执行文件识别，兼容 Mihomo 的 `mihomo-windows-<arch>.exe`）；
+  - `identity_markers`（手动导入时识别二进制的特征词）。
+  桌面下载/归档/导入/嵌入/进程管理、共享配置校验与 TUN helper（`crates/singbox-tun-helper`）全部从这些方法派生，不再各自维护 `match`。
 - `KernelCapabilities` / `KernelDescriptor` / `KernelCatalogEntry` / `KernelInstallation`：
   - 经 ts-rs 导出到 `src/types/generated/`；
-  - 前端根据能力矩阵隐藏 Mihomo 不支持的诊断项。
+  - 前端根据能力矩阵隐藏不支持的功能；`config_profile_editor` 控制设置页「高级」里的 sing-box 专属配置区（DNS/FakeDNS/TLS 等）。
 - 能力矩阵：
 
 | 能力 | sing-box | Mihomo |
@@ -60,6 +69,7 @@
 | 代理组 / 测速 / 连接 / 日志 | ✅ gRPC | ✅ REST + WS |
 | 单节点延迟测试 | ❌（gRPC 无对应 RPC） | ✅ `/proxies/{name}/delay` |
 | 自定义规则 / 路由规则 | ✅ | ✅（编译到 YAML 规则） |
+| 配置生成 / 高级参数编辑（`config_profile_editor`） | ✅ | ❌ |
 | 出站总览 | ✅ | ✅ |
 | 网络质量测试 | ✅ 内核原生 | ✅ 代理带宽回退 |
 | STUN | ✅ | ❌ |
@@ -136,6 +146,8 @@
 
 ### 2.4 Mihomo API 映射
 
+实现位于 `src-tauri/src/shared/proxy_service/kernels/mihomo/`：`api.rs`（Clash REST 与模型映射）、`relay.rs`（轮询 + WebSocket 中继）、`quality.rs`（带宽回退）。
+
 | 前端命令 / 能力 | Mihomo 端点 | 映射说明 |
 | --- | --- | --- |
 | 版本 | `GET /version` | 去掉 `v` 前缀 |
@@ -153,7 +165,7 @@
 | 服务状态 / 弃用告警 | `/version` / 空集合 | 仅用于兼容命令 |
 | 网络质量测试 | 本地 mixed 入口循环下载 Google 静态图片 / 向 Google 204 端点上传 | Mihomo 回退实现；精度字段填 0 |
 
-事件中继：`start_mihomo_event_relay` 启动四个任务（连接/流量每秒轮询、代理组 1.5 秒轮询并去重推送、日志 WebSocket 自动重连、内存 WebSocket），与 sing-box 中继共用同一组 Tauri 事件名。
+事件中继：`kernels/mihomo/relay.rs` 启动四个任务（连接/流量每秒轮询、代理组 1.5 秒轮询并去重推送、日志 WebSocket 自动重连、内存 WebSocket），公共的任务表/停止通知/重连退避/事件发射在 `proxy_service/event_relay.rs`，与 `kernels/singbox/relay.rs` 共用同一组 Tauri 事件名。
 
 ### 2.5 切换与回滚
 
@@ -167,16 +179,42 @@
 
 前端切换确认框提示连接会短暂中断；切换成功后同步 AppStore 字段，避免自动保存把旧值写回后端。
 
-**守护自愈**：`guard` 检测到「进程活着但代理链路失败」时按 L1 → L2 → L3 升级。L1/L2 按活跃内核分派：sing-box 走 gRPC（关闭全部连接 / 把「手动切换」切到「自动选择」），Mihomo 走 Clash REST（`DELETE /connections` / 把包含首个 url-test 组的 selector 切到该组）。L3 必须真正停掉旧内核再重新拉起（`stop_kernel_keep_guard` 保留守护循环，避免在守护任务内 abort 自己）；旧实现复用普通启动命令，进程仍在运行时会直接返回「内核已在运行中」，导致隧道假死时永远不重启。
+**守护自愈**：`guard` 检测到「进程活着但代理链路失败」时按 L1 → L2 → L3 升级。L1/L2 委托给适配器：`close_all_connections`（sing-box 走 gRPC / Mihomo 走 Clash REST `DELETE /connections`）与 `fallback_to_auto_group`（sing-box 切「手动切换 → 自动选择」，Mihomo 把包含首个 url-test 组的 selector 切到该组），返回被切掉的原节点 tag 由守护层统一上报事件。L3 必须真正停掉旧内核再重新拉起（`stop_kernel_keep_guard` 保留守护循环，避免在守护任务内 abort 自己）；旧实现复用普通启动命令，进程仍在运行时会直接返回「内核已在运行中」，导致隧道假死时永远不重启。
+
+**启动生命周期钩子**：`runtime.rs` 的启动流程只做通用编排（解析运行态 → 适配器 `prepare_start` → `resolve_start_config_path` → 启动进程 → 稳定校验 `startup_max_checks` → `start_event_relay`）；sing-box 的 JSON 配置生成/端口/入站/DNS/日志滚动与 Mihomo 的运行时 YAML 叠加分别位于两个适配器。
+
+### 2.7 内核适配器（`KernelAdapter`）
+
+`src-tauri/src/shared/proxy_service/` 的分层：
+
+```
+proxy_service/
+  adapter.rs        # KernelAdapter trait + adapter_for(kind) 穷尽 match + active_adapter()
+  commands.rs       # 统一 Tauri 命令门面（签名不变，只做转发）
+  event_relay.rs    # 中继公共运行时：任务表 / 停止通知 / 清理纪元 / 重连退避 / 统一事件发射
+  route_rule_reader.rs / status.rs / custom_rule_crud.rs / platform_policy.rs
+  kernels/
+    mod.rs
+    singbox/{mod.rs, api.rs, relay.rs}     # gRPC 控制面 + server-streaming 中继
+    mihomo/{mod.rs, api.rs, relay.rs, quality.rs}  # Clash REST + 轮询/WS + 带宽回退
+```
+
+- **契约范围**：控制面（版本、分组、选节点、测速、单节点延迟、连接关闭、模式、出站、日志清理/级别、服务状态）、诊断（`probe_api`、网络质量测试、STUN、`is_api_ready`）、路由规则读取、订阅页当前配置文本、健康检查配置路径、启动钩子（`prepare_start` / `resolve_start_config_path` / `startup_max_checks` / `start_event_relay`）、自愈 L2（`fallback_to_auto_group`）、配置校验（`validate_config` / `validate_config_file`）。
+- **分派方式**：Tauri 命令、`kernel_get_status_enhanced_v2`、`mode.rs`、`guard.rs`、`runtime.rs`、`process/manager.rs` 全部通过 `adapter_for(kind)` / `active_adapter()` 取实现；`active_adapter()` 读取 `kernel_selection::cached_kind()`（不再每条命令读库）。`adapter_for` 对 `KernelKind` 做穷尽 `match`，新增枚举变体时编译器强制补全。
+- **平台维度**：`KernelRuntime` 仍负责「桌面外置进程 / 移动端进程内 libbox」的平台接缝；`KernelAdapter` 负责「内核控制面与生命周期」的差异。桌面端两个适配器均可用，移动端只注册 sing-box 适配器（`kernels::mihomo` 为 `#[cfg(desktop)]`）。
+- **启动失败归因**：`prepare_start` / `resolve_start_config_path` 返回 `LaunchFailure { code, message, source, detail }`，由 `runtime.rs` 原样上报 `kernel-error` 事件（保留原有的错误码 / 提示文案 / 阶段 source）。
+
+## 3. 下载、导入与安装态
 
 ### 2.6 TUN 辅助服务
 
 - 协议版本升至 **v2**；请求增加可选 `kernel` 字段（`sing-box` / `mihomo`）。
+- helper crate 依赖 `kernel-contract`：内核副本路径、可执行文件名、启动参数与配置格式（`.json` 内核清洗日志/缓存输出，YAML 内核原样以 0600 临时副本传入）全部由 `KernelKind` 派生，新内核安装到 helper 目录即被自动发现。
 - 安装脚本（macOS LaunchDaemon / Linux systemd / Windows Service）复制当前已安装的所有内核到特权目录。
 - `ping` 按请求内核返回对应副本的 SHA-256，`helper_ready_for_current_kernel` 只校验活跃内核副本。
 - `start` 按内核选择可执行文件与参数；sing-box 配置继续做日志/缓存路径清洗，Mihomo YAML 以 0600 临时副本传入，缓存与地理库写入其用户工作目录。
 - Mihomo TUN 叠加映射应用里的 `tun_ipv4` / `tun_ipv6` / `tun_dns_mode` / `mtu` / `auto_route` / `strict_route` / 排除地址；`dns_mode=hijack` 写 `dns-hijack`，`native` / `disabled` 不写。
-- 清理逻辑同时识别 helper 目录与旧版用户目录中的 `sing-box` / `mihomo` 进程。
+- 清理逻辑同时识别 helper 目录与旧版用户目录中的各内核进程（进程名来自 `KernelKind::ALL` 的可执行文件名）。
 - 启动阶段只调用 `recover_tun_service` 做无提权静默恢复（仅尝试启动已注册到 SCM 且未响应的服务），不再自动弹 UAC 安装/更新；安装与更新由用户开启 TUN 时的 `ensure_tun_service` 显式授权流程负责。
 - Windows 安装脚本为服务配置 SCM 失败恢复动作（3 次 `restart`，间隔 3 秒）并给安装用户 SID 授予启动/查询权限（`CCLCSWRP`）；`ensure_installed` 在提权前同样先尝试无提权启动已注册服务。
 
@@ -198,12 +236,14 @@
 
 ## 5. 新增内核扩展指南
 
-1. 在 `crates/kernel-contract` 的 `KernelKind`、`capabilities_for`、`descriptors` 注册新内核；同步生成类型。
-2. 新建纯逻辑 crate（如 `crates/<kernel>-core`）实现「活动 sing-box JSON → 目标配置」编译与校验。
-3. 在 `shared/proxy_service` 实现控制 API 适配并映射到既有模型；在 `event_relay` 增加对应中继分支。
-4. 在 `constants::paths`、`kernel_installation`、`download`、`import`、`versioning`、`ProcessManager` 补充路径/参数/资产命名分支。
-5. 在 TUN helper（Unix / Windows）与安装脚本补充可执行文件名、启动参数与进程清理。
-6. 前端只需更新图标/文案（能力矩阵与内核卡片自动生效）；为新命令更新基线测试与 `scripts/tauri-commands.baseline.json`。
+> 编译器强制点：`KernelKind` 新增变体后，`kernel-contract` 内的 `match`（显示名/目录/配置名/可执行名/仓库/元数据）与 `adapter_for` 会编译报错，按提示补全即可；其余位置不再需要散落的 `if kernel == ... else sing-box`。
+
+1. **契约**：在 `crates/kernel-contract` 的 `KernelKind`（含 `ALL`）、`parse_strict`、`capabilities_for`、`descriptors` 与各元数据方法（`version_args` / `launch_args` / `release_asset_name` / `matches_release_executable` / `identity_markers` / `embedded_version_file_name` / `default_version`）中注册新内核；运行 `cargo test -p kernel-contract` 重新生成 `src/types/generated/`。
+2. **配置核心**：新建纯逻辑 crate（如 `crates/<kernel>-core`）实现原生配置的读取 / 运行时叠加 / 校验；如支持订阅直出原生格式，在 `subscription_service` 的首选内核识别与双产物落盘里接入。
+3. **适配器**：新建 `src-tauri/src/shared/proxy_service/kernels/<id>/`（参考 `singbox/` 与 `mihomo/`），实现 `KernelAdapter`；在 `kernels/mod.rs` 注册模块（移动端不支持的加 `#[cfg(desktop)]`），并在 `adapter_for` 补 `match` 分支。控制 API 映射到既有模型（`Groups` / `OutboundList` / `ConnectionsPayload` / `ClashModeStatus` 等），事件中继复用 `event_relay` 的公共运行时与统一事件名。
+4. **启动钩子**：启动前配置准备写进适配器 `prepare_start` / `resolve_start_config_path`（返回 `LaunchFailure` 保留错误码与阶段）；`startup_max_checks` 描述首次启动的稳定窗口；`validate_config_file` 供进程管理器 spawn 前校验；如需新增错误码/文案在 `runtime.rs` 的失败归类中补充。
+5. **桌面元数据复用**：下载（`download.rs` → `release_asset_name` / `default_version`）、归档识别（`archive.rs` → `matches_release_executable`）、导入校验（`import.rs` → `version_args` / `identity_markers`）、内嵌安装（`embedded.rs` → `embedded_version_file_name`）、进程参数（`manager.rs` → `launch_args`）与 TUN helper（`crates/singbox-tun-helper`，副本路径/启动参数/配置格式取自契约）会自动覆盖新内核；仅当需要新的资产布局时再扩展契约方法。
+6. **脚本与前端**：`scripts/fetch-kernel.mjs` / `scripts/kernel-targets.mjs` 目前各自维护发布资产命名，新增内核时需同步它们（后续可收敛为共享清单）；前端更新 `src/utils/kernel.ts` 的 `KERNEL_KINDS` 与四语言文案，内核卡片与显示名从内核目录（`catalog`）自动生效，功能显隐由能力矩阵驱动。为新命令更新 `scripts/tauri-commands.baseline.json`。
 
 ## 6. 已知限制
 

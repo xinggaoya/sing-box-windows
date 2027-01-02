@@ -10,6 +10,7 @@ import {
 } from '@/services/kernel-service'
 import type { KernelCapabilities } from '@/types/generated/KernelCapabilities'
 import type { KernelKind } from '@/types/generated/KernelKind'
+import { stripKernelVersionPrefix } from '@/utils/kernel'
 import { useAppStore, type ProxyMode } from '../app/AppStore'
 import { mobileService } from '@/services/mobile-service'
 import { usePlatformCapabilities } from '@/composables/usePlatformCapabilities'
@@ -607,29 +608,21 @@ function normalizeKernelVersion(raw: string): string {
   try {
     const parsed = JSON.parse(input) as { version?: string }
     if (parsed?.version) {
-      return trimPrefix(parsed.version)
+      return stripKernelVersionPrefix(parsed.version)
     }
   } catch {
     // 非 JSON 格式按字符串处理
   }
 
-  return trimPrefix(input)
-}
-
-function trimPrefix(version: string): string {
-  let v = version.trim()
-  if (v.toLowerCase().startsWith('sing-box')) {
-    v = v.slice('sing-box'.length).trim()
-  }
-  return v.replace(/^v/, '')
+  return stripKernelVersionPrefix(input)
 }
 
 // 简单的语义版本比较：>0 表示 a > b，0 表示相等，<0 表示 a < b
 function compareVersion(a: string, b: string): number {
-  const partsA = trimPrefix(a)
+  const partsA = stripKernelVersionPrefix(a)
     .split('.')
     .map((n) => parseInt(n, 10) || 0)
-  const partsB = trimPrefix(b)
+  const partsB = stripKernelVersionPrefix(b)
     .split('.')
     .map((n) => parseInt(n, 10) || 0)
   const maxLen = Math.max(partsA.length, partsB.length)

@@ -139,29 +139,13 @@ pub async fn find_executable_for_kernel(
     search_dir: &Path,
     kind: KernelKind,
 ) -> ArchiveResult<PathBuf> {
-    let executable_name = kind.executable_name(cfg!(target_os = "windows"));
-    let expected = executable_name.to_owned();
-    match kind {
-        KernelKind::SingBox => {
-            find_executable_matching(search_dir, executable_name, move |name| name == expected)
-                .await
-        }
-        KernelKind::Mihomo => {
-            let label = "mihomo(.exe) / mihomo-windows-*.exe";
-            find_executable_matching(search_dir, label, move |name| {
-                if name == expected {
-                    return true;
-                }
-                let lower = name.to_ascii_lowercase();
-                if cfg!(target_os = "windows") {
-                    lower.starts_with("mihomo") && lower.ends_with(".exe")
-                } else {
-                    lower == "mihomo" || (lower.starts_with("mihomo-") && !lower.contains('.'))
-                }
-            })
-            .await
-        }
-    }
+    let windows = cfg!(target_os = "windows");
+    let executable_name = kind.executable_name(windows);
+    let label = format!("{}（可执行文件）", executable_name);
+    find_executable_matching(search_dir, &label, move |name| {
+        kind.matches_release_executable(name, windows)
+    })
+    .await
 }
 
 /// 递归查找第一个文件名满足 `matcher` 的文件。

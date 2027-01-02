@@ -49,32 +49,15 @@ pub(crate) fn kernel_asset(
     arch: &str,
 ) -> Result<(String, Vec<String>), String> {
     let version = version.trim().trim_start_matches('v');
-    let (filename, repo_path) = match kind {
-        KernelKind::SingBox => {
-            let filename = if platform == "windows" {
-                format!("sing-box-{}-windows-{}.zip", version, arch)
-            } else if platform == "darwin" {
-                format!("sing-box-{}-darwin-{}.tar.gz", version, arch)
-            } else {
-                format!("sing-box-{}-linux-{}.tar.gz", version, arch)
-            };
-            (filename, "SagerNet/sing-box")
-        }
-        KernelKind::Mihomo => {
-            let filename = if platform == "windows" {
-                format!("mihomo-windows-{}-v{}.zip", arch, version)
-            } else if platform == "darwin" {
-                format!("mihomo-darwin-{}-v{}.gz", arch, version)
-            } else {
-                format!("mihomo-linux-{}-v{}.gz", arch, version)
-            };
-            (filename, "MetaCubeX/mihomo")
-        }
-    };
+    let filename = kind
+        .release_asset_name(version, platform, arch)
+        .ok_or_else(|| format!("当前平台 {} 不支持内核 {}", platform, kind.as_str()))?;
     let tag = format!("v{}", version.trim_start_matches('v'));
     let release_path = format!(
         "https://github.com/{}/releases/download/{}/{}",
-        repo_path, tag, filename
+        kind.repository(),
+        tag,
+        filename
     );
     let mut urls: Vec<String> = MIRROR_PREFIXES
         .iter()
@@ -98,10 +81,7 @@ fn platform_name() -> Result<&'static str, String> {
 }
 
 fn fallback_version(kind: KernelKind) -> &'static str {
-    match kind {
-        KernelKind::SingBox => "1.14.4",
-        KernelKind::Mihomo => "1.19.36",
-    }
+    kind.default_version()
 }
 
 #[tauri::command]

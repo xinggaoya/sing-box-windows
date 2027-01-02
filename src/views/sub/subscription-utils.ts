@@ -1,6 +1,7 @@
 import type { FrontendSubscription } from '@/stores/subscription/types'
+import { kernelDisplayName } from '@/utils/kernel'
 
-export const kernelLabel = (kernel?: string | null) => (kernel === 'mihomo' ? 'Mihomo' : 'sing-box')
+export const kernelLabel = (kernel?: string | null) => kernelDisplayName(kernel)
 
 type TranslateFn = (key: string, params?: Record<string, unknown>) => string
 

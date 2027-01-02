@@ -1,14 +1,14 @@
-use super::{embedded_version_file_name, is_embedded_newer};
+use super::is_embedded_newer;
 use kernel_contract::KernelKind;
 
 #[test]
 fn 双内核使用独立的内嵌版本文件() {
     assert_eq!(
-        embedded_version_file_name(KernelKind::SingBox),
+        KernelKind::SingBox.embedded_version_file_name(),
         "version.txt"
     );
     assert_eq!(
-        embedded_version_file_name(KernelKind::Mihomo),
+        KernelKind::Mihomo.embedded_version_file_name(),
         "mihomo-version.txt"
     );
 }
