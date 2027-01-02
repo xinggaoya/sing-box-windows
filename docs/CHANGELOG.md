@@ -16,11 +16,12 @@
 - **连接页数据补齐与增量事件修正**：后端改为按 `reset/NEW/UPDATE/CLOSED` 维护活跃连接集合，每帧输出完整快照（修复事件一到其余连接从界面消失、纯流量 UPDATE 帧被丢弃导致速度不刷新）；进程、实际出站链路、源/目的端口、入站名/用户/UID 现在来自协议真实字段（此前进程与端口为空、链路靠字符串猜测）。
 - **网络诊断接口扩展**：`network_quality_test` 可选出站、配置 URL、串行测量、最大时长与 HTTP/3 参数；新增 `stun_test` 命令与前端 `proxyService.stunTest()` 用于 NAT 类型探测（协议 + 命令已就绪，诊断界面暂未新增入口）。
 - **Mihomo 原生订阅设置叠加**：原生 Clash 订阅的 `proxies` / `proxy-groups` / `rules` 保持不变，同时把应用里显式开启的广告拦截、应用分组（Telegram / YouTube / Netflix / OpenAI / Google）作为附加规则插入；DNS 只补缺省项，不覆盖订阅已有的 nameserver / fallback / fake-ip，订阅显式 `dns.enable: false` 时保留关闭。
-- **Mihomo TUN 参数映射**：运行时叠加现在写入 `inet4-address` / `inet6-address`、按 `tun_dns_mode` 映射 `dns-hijack`（hijack 劫持 53，native/disabled 不劫持），并保留显式 `route-exclude-address`，TUN 行为与 sing-box 配置对齐。
+- **Mihomo TUN 参数映射**：运行时叠加按 `tun_dns_mode` 显式写入 `dns-mode`（hijack 劫持 53 并写 `dns-hijack`，native/disabled 写空 `dns-hijack`），`inet6-address` 按数组格式输出，并保留显式 `route-exclude-address`；IPv4 TUN 地址由 Mihomo 从 `dns.fake-ip-range` 派生，不再写入会被忽略的 `inet4-address`。
 - **Mihomo 单节点延迟测试与带宽测试**：新增 `proxy_delay` 命令与代理页节点卡片测速按钮（仅 Mihomo 显示，sing-box gRPC 无对应 RPC）；Mihomo 的网络质量测试改为通过本地 mixed 入口循环下载 Google 静态图片、向 Google 204 端点上传，诊断页不再隐藏该区域。
 
 ### 🐛 修复
 
+- **Windows 下 Mihomo 内核开启 TUN 立即报错退出**：TUN 辅助服务把 `fs::canonicalize` 得到的 `\\?\C:\...` 扩展路径作为 `-d` 传给 Mihomo，Mihomo 用 `/` 拼接地理库路径后得到 `\\?\...\GeoSite.dat`，被 Windows 判为非法路径并以 `Parse config error` 直接退出；同时 helper 只重定向了 stderr，Mihomo 写到 stdout 的日志被丢弃，失败原因不可见。现 helper 完成路径归属校验后剥离 Windows 扩展长度前缀再传给内核，并把内核 stdout 与 stderr 一并写入 `sing-box-stderr.log`；helper 版本升至 `0.1.1`，已有安装会在下次开启 TUN 时自动更新一次。另修正 Mihomo TUN 配置：`inet6-address` 按数组输出（避免开启 IPv6 时校验失败）、显式写入 `dns-mode` 并在非 hijack 模式下清空 `dns-hijack`、不再输出会被 Mihomo 忽略的 `inet4-address`。
 - **Mihomo 隧道假死后无法自愈、持续断网**：守护检测到「代理链路失败」时，L1 关闭连接仍用 sing-box gRPC 客户端去连 Mihomo 的 REST 端口（返回 404），L3 自愈调用启动命令又因「内核已在运行」直接返回成功，实际没有重启；进程活着但 Hysteria2 隧道假死时会一直断网。现在 L1/L2 按活跃内核分派（Mihomo 走 Clash REST 关闭全部连接、切到首个 url-test 组），L3 先真正停掉旧内核（保留守护循环）再重新拉起，进程被杀或隧道假死都能恢复。
 - **Mihomo 代理组/出站列表混入内置项、订阅旧端口残留**：`get_groups` 不再返回 Mihomo 内置的 `GLOBAL`，`get_outbounds` 过滤 `GLOBAL` / `PASS` / `PASS-RULE` / `COMPATIBLE` / `REJECT-DROP`；运行时叠加会清掉订阅自带的 `port` / `socks-port` / `redir-port` / `tproxy-port`，只保留应用 mixed 端口，避免 Mihomo 同时监听订阅端口与应用端口。
 - **Mihomo 首页内存恒为 0、订阅页配置预览不对**：新增 `/memory` WebSocket 中继并复用 `memory-data` 事件；Mihomo 活跃时 `get_current_config` 返回实际运行的原生 Clash YAML（`*.mihomo.yaml`），预览/编辑与内核加载的配置一致。

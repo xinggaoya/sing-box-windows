@@ -623,30 +623,25 @@ fn build_native_tun(runtime: &NativeRuntimeOptions<'_>) -> Value {
         "mtu": tun.mtu,
     });
 
-    let ipv4 = tun.ipv4_address.trim();
-    if !ipv4.is_empty() {
-        config["inet4-address"] = json!(ipv4);
-    }
+    // Mihomo 的顶层 tun 不接受 inet4-address（IPv4 地址由 dns.fake-ip-range 派生）；
+    // inet6-address 则必须是数组，写成字符串会导致整份配置解析失败。
     if tun.enable_ipv6 {
         let ipv6 = tun.ipv6_address.trim();
         if !ipv6.is_empty() {
-            config["inet6-address"] = json!(ipv6);
+            config["inet6-address"] = json!([ipv6]);
         }
     }
 
-    // sing-box 的 dns_mode：hijack 劫持 53；native / disabled 不劫持，
-    // 交给系统 DNS。Mihomo 没有 native/disabled 开关，只能通过是否写入
-    // dns-hijack 表达。
-    match normalize_dns_mode(&tun.dns_mode) {
-        "hijack" => {
-            config["dns-hijack"] = json!(["any:53", "tcp://any:53"]);
-        }
-        _ => {
-            if let Some(obj) = config.as_object_mut() {
-                obj.remove("dns-hijack");
-            }
-        }
-    }
+    // 显式写 dns-mode（sing-box 的 hijack / native / disabled 与 Mihomo 同名），
+    // 不依赖 Mihomo 空值时的旧默认行为；非 hijack 模式显式给空数组，覆盖 Mihomo
+    // 默认的 0.0.0.0:53 劫持项。
+    let dns_mode = normalize_dns_mode(&tun.dns_mode);
+    config["dns-mode"] = json!(dns_mode);
+    config["dns-hijack"] = if dns_mode == "hijack" {
+        json!(["any:53", "tcp://any:53"])
+    } else {
+        json!([])
+    };
 
     if let Some(excludes) = &tun.route_exclude_address {
         if !excludes.is_empty() {
@@ -968,8 +963,9 @@ rules:
         let prepared = prepare_native_runtime_config(source, &cfg, &runtime, &[])
             .expect("native prepare failed");
         let tun_out = &prepared.config["tun"];
-        assert_eq!(tun_out["inet4-address"], json!("10.10.0.1/30"));
-        assert_eq!(tun_out["inet6-address"], json!("fd00::1/126"));
+        assert!(tun_out.get("inet4-address").is_none());
+        assert_eq!(tun_out["inet6-address"], json!(["fd00::1/126"]));
+        assert_eq!(tun_out["dns-mode"], json!("hijack"));
         assert_eq!(tun_out["dns-hijack"], json!(["any:53", "tcp://any:53"]));
         assert_eq!(tun_out["route-exclude-address"], json!(["10.0.0.0/8"]));
 
@@ -991,7 +987,28 @@ rules:
         );
         let prepared = prepare_native_runtime_config(source, &cfg, &runtime, &[])
             .expect("native prepare failed");
-        assert!(prepared.config["tun"].get("dns-hijack").is_none());
+        let tun_out = &prepared.config["tun"];
+        assert_eq!(tun_out["dns-mode"], json!("disabled"));
+        assert_eq!(tun_out["dns-hijack"], json!([]));
+
+        let tun = TunProxyOptions {
+            dns_mode: "native".to_string(),
+            ..TunProxyOptions::default()
+        };
+        let runtime = NativeRuntimeOptions::new(
+            cfg.proxy_port,
+            cfg.api_port,
+            cfg.allow_lan_access,
+            cfg.prefer_ipv6,
+            cfg.clash_mode.as_str(),
+            true,
+            &tun,
+        );
+        let prepared = prepare_native_runtime_config(source, &cfg, &runtime, &[])
+            .expect("native prepare failed");
+        let tun_out = &prepared.config["tun"];
+        assert_eq!(tun_out["dns-mode"], json!("native"));
+        assert_eq!(tun_out["dns-hijack"], json!([]));
     }
 
     #[test]

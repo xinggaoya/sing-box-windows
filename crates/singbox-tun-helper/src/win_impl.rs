@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -76,6 +76,26 @@ fn log_line(message: &str) {
 
 fn normalize_kernel_kind(raw: Option<&str>) -> KernelKind {
     KernelKind::parse(raw.unwrap_or_default())
+}
+
+/// 去掉 `fs::canonicalize` 在 Windows 上添加的 `\\?\` 扩展长度前缀。
+///
+/// 校验路径归属时用规范化路径，但传给内核的 `-d` / `-f` 必须是普通路径：
+/// Mihomo 会用 `path + "/" + 文件名` 拼地理库路径，`\\?\C:\...\mihomo/GeoSite.dat`
+/// 会被 Windows 判为非法路径，导致内核启动后立即 `Parse config error` 退出。
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    const VERBATIM: &[u16] = &[b'\\' as u16, b'\\' as u16, b'?' as u16, b'\\' as u16];
+    if !wide.starts_with(VERBATIM) {
+        return path;
+    }
+    const UNC: &[u16] = &[b'U' as u16, b'N' as u16, b'C' as u16, b'\\' as u16];
+    if wide.get(4..).is_some_and(|rest| rest.starts_with(UNC)) {
+        let mut restored: Vec<u16> = vec![b'\\' as u16, b'\\' as u16];
+        restored.extend_from_slice(&wide[8..]);
+        return PathBuf::from(OsString::from_wide(&restored));
+    }
+    PathBuf::from(OsString::from_wide(&wide[4..]))
 }
 
 #[derive(Debug, Clone)]
@@ -612,7 +632,10 @@ impl SharedState {
         if !config.starts_with(&work_dir) {
             return Err("config_path 必须位于 work_dir 内".to_string());
         }
-        Ok((config, work_dir))
+        Ok((
+            strip_verbatim_prefix(config),
+            strip_verbatim_prefix(work_dir),
+        ))
     }
 
     fn sanitized_config(
@@ -729,6 +752,18 @@ impl SharedState {
                 ));
             }
         };
+        // Mihomo 把日志写到 stdout，只重定向 stderr 会把启动失败原因全部吞掉。
+        let stdout = match stderr.try_clone() {
+            Ok(file) => file,
+            Err(e) => {
+                let _ = fs::remove_file(&config_copy);
+                return Err(format!(
+                    "无法复制内核日志句柄 {}: {}",
+                    stderr_path.display(),
+                    e
+                ));
+            }
+        };
         let work_dir_str = work_dir.to_string_lossy();
         let config_copy_str = config_copy.to_string_lossy();
         let mut command = Command::new(&kernel_path);
@@ -737,7 +772,7 @@ impl SharedState {
             .current_dir(&work_dir)
             .creation_flags(CREATE_NO_WINDOW)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::from(stdout))
             .stderr(Stdio::from(stderr));
         let child = match command.spawn() {
             Ok(child) => child,
@@ -923,5 +958,26 @@ fn handle_connection(shared: Arc<SharedState>, pipe: PipeHandle) {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_verbatim_prefix_from_canonical_paths() {
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"\\?\C:\Users\demo\mihomo")),
+            PathBuf::from(r"C:\Users\demo\mihomo")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"\\?\UNC\server\share\dir")),
+            PathBuf::from(r"\\server\share\dir")
+        );
+        assert_eq!(
+            strip_verbatim_prefix(PathBuf::from(r"C:\Users\demo\mihomo")),
+            PathBuf::from(r"C:\Users\demo\mihomo")
+        );
     }
 }

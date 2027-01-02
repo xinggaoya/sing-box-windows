@@ -20,7 +20,7 @@ use tracing::{info, warn};
 
 pub const SERVICE_LABEL: &str = "cn.moncn.singbox.tun-helper";
 pub const HELPER_PROTOCOL_VERSION: u32 = 2;
-pub const HELPER_VERSION: &str = "0.1.0";
+pub const HELPER_VERSION: &str = "0.1.1";
 pub const NOT_READY_MARKER: &str = "TUN_SERVICE_NOT_READY";
 
 #[cfg(windows)]

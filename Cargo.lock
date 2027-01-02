@@ -4504,7 +4504,7 @@ dependencies = [
 
 [[package]]
 name = "singbox-tun-helper"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "kernel-contract",
  "libc",

@@ -87,7 +87,7 @@
   - 订阅缺少 `proxy-groups` 或 `rules` 时补齐应用默认分组/规则；已有订阅分组与规则完整保留；
   - 应用显式开启的广告拦截与应用分组作为附加规则插入订阅规则之前；同名分组/规则不重复添加；
   - DNS 只补缺省项（`default-nameserver` / `nameserver` / `proxy-server-nameserver` / `direct-nameserver` / `fallback` 等），不覆盖订阅已有键；订阅显式 `dns.enable: false` 时保留关闭；
-  - TUN 叠加映射 `inet4-address` / `inet6-address` 与 `tun_dns_mode`（hijack → `dns-hijack`，native/disabled → 不劫持），并保留显式 `route-exclude-address`；
+  - TUN 叠加映射 `inet6-address`（数组）与 `tun_dns_mode`（显式写同名 `dns-mode`，hijack → `dns-hijack`，native/disabled → 空 `dns-hijack`），并保留显式 `route-exclude-address`；Mihomo 1.19 顶层 `tun` 不接受 `inet4-address`（IPv4 地址由 `dns.fake-ip-range` 派生），不再输出该字段；
   - 不触碰 `proxies` 字段，兼容订阅自带的 `rule-providers` 等 Mihomo 特性。
 - **`compile_config`（兼容回退）**：仅用于旧订阅或非 Clash 订阅源的一次性生成：
   - 节点：VMess / VLESS / Trojan / Shadowsocks / Hysteria / Hysteria2 / TUIC / AnyTLS / SOCKS / HTTP / WireGuard / Snell，含 TLS、uTLS、REALITY、WS / gRPC / H2 / HTTPUpgrade、端口跳跃、SS 插件、速率字段；
@@ -213,7 +213,8 @@ proxy_service/
 - 安装脚本（macOS LaunchDaemon / Linux systemd / Windows Service）复制当前已安装的所有内核到特权目录。
 - `ping` 按请求内核返回对应副本的 SHA-256，`helper_ready_for_current_kernel` 只校验活跃内核副本。
 - `start` 按内核选择可执行文件与参数；sing-box 配置继续做日志/缓存路径清洗，Mihomo YAML 以 0600 临时副本传入，缓存与地理库写入其用户工作目录。
-- Mihomo TUN 叠加映射应用里的 `tun_ipv4` / `tun_ipv6` / `tun_dns_mode` / `mtu` / `auto_route` / `strict_route` / 排除地址；`dns_mode=hijack` 写 `dns-hijack`，`native` / `disabled` 不写。
+- Mihomo TUN 叠加映射应用里的 `tun_ipv6` / `tun_dns_mode` / `mtu` / `auto_route` / `strict_route` / 排除地址；`dns_mode` 显式写为 `hijack` / `native` / `disabled`，仅 hijack 写 `dns-hijack`（其余写空数组覆盖默认劫持）；IPv4 TUN 地址由 Mihomo 按 `dns.fake-ip-range` 派生。
+- Windows helper 在做完路径归属校验后剥离 `fs::canonicalize` 产生的 `\\?\` 扩展长度前缀再传给内核（Mihomo 用 `/` 拼接地理库路径，带前缀会被 Windows 判为非法路径直接退出）；内核 stdout 与 stderr 统一重定向到 `<work>/<内核目录>/sing-box-stderr.log`（Mihomo 日志写 stdout）。helper 版本变更时需同步 `tun_service.rs::HELPER_VERSION`，否则已有安装不会触发更新。
 - 清理逻辑同时识别 helper 目录与旧版用户目录中的各内核进程（进程名来自 `KernelKind::ALL` 的可执行文件名）。
 - 启动阶段只调用 `recover_tun_service` 做无提权静默恢复（仅尝试启动已注册到 SCM 且未响应的服务），不再自动弹 UAC 安装/更新；安装与更新由用户开启 TUN 时的 `ensure_tun_service` 显式授权流程负责。
 - Windows 安装脚本为服务配置 SCM 失败恢复动作（3 次 `restart`，间隔 3 秒）并给安装用户 SID 授予启动/查询权限（`CCLCSWRP`）；`ensure_installed` 在提权前同样先尝试无提权启动已注册服务。

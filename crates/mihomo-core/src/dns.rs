@@ -138,6 +138,7 @@ pub fn build_tun(singbox: &Value, app_config: &AppConfig) -> Option<Value> {
         Some("gvisor") => "gvisor",
         _ => "mixed",
     };
+    let dns_mode = singbox_core::config::common::normalize_dns_mode(&app_config.tun_dns_mode);
     let mut config = json!({
         "enable": true,
         "stack": stack,
@@ -145,7 +146,12 @@ pub fn build_tun(singbox: &Value, app_config: &AppConfig) -> Option<Value> {
         "auto-detect-interface": true,
         "strict-route": bool_of(tun.get("strict_route")).unwrap_or(app_config.tun_strict_route),
         "mtu": u64_of(tun.get("mtu")).unwrap_or(u64::from(app_config.tun_mtu)),
-        "dns-hijack": ["any:53", "tcp://any:53"],
+        "dns-mode": dns_mode,
+        "dns-hijack": if dns_mode == "hijack" {
+            json!(["any:53", "tcp://any:53"])
+        } else {
+            json!([])
+        },
     });
 
     let exclude = array_strings(tun.get("route_exclude_address"));
