@@ -303,6 +303,10 @@ $env:SING_BOX_KERNEL_FETCH_MODE='force'; pnpm tauri build
 
 桌面端支持安装并选择运行 `sing-box` 或 `mihomo`，同一时刻只运行一个活跃内核。每个订阅同时保存 sing-box JSON 与 Mihomo 原生 YAML（`*.mihomo.yaml`，Clash 订阅直接落盘、不做转换）；Mihomo 启动时只在原生 YAML 副本上叠加端口/TUN/自定义规则等运行时设置并写入 `<work>/mihomo/config.yaml`，仅旧订阅或非 Clash 源回退编译；代理组、连接、日志、模式等命令由 `shared/proxy_service` 自动分派到 gRPC 或 Clash REST。完整架构、能力矩阵、切换回滚与新增内核扩展步骤见 `docs/multi-kernel-architecture.md`。
 
+Mihomo 原生订阅还会叠加应用里显式开启的广告拦截、应用分组（Telegram / YouTube / Netflix / OpenAI / Google）规则；DNS 只补缺省项，不覆盖订阅已有 nameserver / fallback / fake-ip，显式 `dns.enable: false` 保留。TUN 叠加映射 `inet4-address` / `inet6-address` 与 `tun_dns_mode`（hijack → `dns-hijack`，native/disabled → 不劫持），并保留显式 `route-exclude-address`。
+
+运行态数据额外提供 `/memory` → `memory-data`、`proxy_delay` 单节点测速（仅 Mihomo；sing-box gRPC 无对应 RPC）以及 Mihomo 网络质量测试的本地 mixed 入口下载/上传回退。守护自愈 L1/L2 按活跃内核分派（Mihomo 走 Clash REST），L3 先真正停旧内核再拉起；`get_current_config` 在 Mihomo 下返回原生 Clash YAML。
+
 ## 浏览器调试桥
 
 调试前端时，除了在桌面窗口里点，还可以**用普通浏览器打开 vite dev server**，

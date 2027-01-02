@@ -24,7 +24,7 @@ src-tauri/
 
 | Task           | Location          | Notes                               |
 | -------------- | ----------------- | ----------------------------------- |
-| 命令注册总入口 | `src/lib.rs`      | `invoke_handler` 暴露边界（含多内核命令 `get_kernel_catalog` / `set_active_kernel`） |
+| 命令注册总入口 | `src/lib.rs`      | `invoke_handler` 暴露边界（含多内核命令 `get_kernel_catalog` / `set_active_kernel` / `proxy_delay`） |
 | 多内核路径 / 切换 | `src/shared/system/kernel_selection.rs` + `src/desktop/kernel_service/switch.rs` | 活跃内核缓存；独立工作目录；停旧启新与失败回滚 |
 | Mihomo 配置 / API | `src/shared/system/mihomo_runtime_config.rs` + `src/shared/proxy_service/mihomo_api.rs` | 原生 YAML 保存（`*.mihomo.yaml`）与运行时叠加；Clash REST 映射为既有前端模型 |
 | 进程主入口     | `src/main.rs`     | 仅启动入口，逻辑薄                  |

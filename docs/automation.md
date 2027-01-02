@@ -156,6 +156,16 @@ curl -X POST http://127.0.0.1:6222/invoke \
 curl -X POST http://127.0.0.1:6222/invoke \
   -H 'Content-Type: application/json' \
   -d '{"cmd":"kernel_get_status_enhanced_v2","args":{}}'
+
+# Mihomo 单节点测速（sing-box 会返回「不支持」）
+curl -X POST http://127.0.0.1:6222/invoke \
+  -H 'Content-Type: application/json' \
+  -d '{"cmd":"proxy_delay","args":{"proxy":"纽约"}}'
+
+# 网络质量测试（Mihomo 走本地 mixed 入口下载/上传回退）
+curl -X POST http://127.0.0.1:6222/invoke \
+  -H 'Content-Type: application/json' \
+  -d '{"cmd":"network_quality_test","args":{"request":{"maxRuntimeSeconds":10}}}'
 ```
 
 响应信封：

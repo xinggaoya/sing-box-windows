@@ -1,7 +1,7 @@
 # PROJECT KNOWLEDGE BASE
 
-**Updated:** 2026-09-07T00:00:00+08:00  
-**Commit:** 89db6af  
+**Updated:** 2027-01-02T00:00:00+08:00  
+**Commit:** 4b7e697  
 **Branch:** master
 
 ## OVERVIEW
@@ -221,8 +221,8 @@ pnpm tauri build:linux:rpm
 
 ## NOTES
 
-- 测试：后端 402 项（`cargo test --manifest-path src-tauri/Cargo.toml --workspace`，含共享核心的用例），前端 240 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
-- ⚠️ **共享核心的测试必须真的跑到**：`src-tauri` 是 workspace 的默认成员，cargo 命令一旦漏了 `--workspace`（或被加了 `--exclude` / `--doc` 等），共享核心的 171 个用例（含 3 个配置黄金样本守护）就一次都不跑，而 CI 仍然是绿的。两道防线：`scripts/ci-workspace.test.mjs` 守 CI **配置**（cargo 命令带 `--workspace`、`pull_request.paths` 覆盖 `crates/**`、不得有 `if:` / `continue-on-error`），`scripts/verify-core-tests.mjs` 守**结果**（独立跑一次 `cargo test -p singbox-core`，断言用例数 ≥ 171、failed = 0、ignored = 0）。改 CI 或 npm scripts 时两个都要同步。
+- 测试：后端 510 项（`cargo test --manifest-path src-tauri/Cargo.toml --workspace`，含共享核心用例；另有 3 项平台相关 ignored），前端 267 项（`vitest`，覆盖 TUN 切换状态机、排序分组、内核错误归因、事件退订、配置 schema、国旗码同步、订阅表单三来源、节点名→国旗解析、跨语言类型漂移守护等易回归逻辑）。CI（`.github/workflows/ci.yml`）在 PR/push 时跑 lint / type-check / prettier / i18n key 校验 / vitest / 内核目标矩阵 / 脚本单测 / cargo fmt / clippy / cargo test 全部门禁。
+- ⚠️ **共享核心的测试必须真的跑到**：`src-tauri` 是 workspace 的默认成员，cargo 命令一旦漏了 `--workspace`（或被加了 `--exclude` / `--doc` 等），共享核心的 191 个用例（含 3 个配置黄金样本守护）就一次都不跑，而 CI 仍然是绿的。两道防线：`scripts/ci-workspace.test.mjs` 守 CI **配置**（cargo 命令带 `--workspace`、`pull_request.paths` 覆盖 `crates/**`、不得有 `if:` / `continue-on-error`），`scripts/verify-core-tests.mjs` 守**结果**（独立跑一次 `cargo test -p singbox-core`，断言用例数 ≥ 171、failed = 0、ignored = 0）。改 CI 或 npm scripts 时两个都要同步。
 - **配置生成黄金样本**：`crates/singbox-core/src/config/testdata/config_golden/*.json` 固化 4 组 `AppConfig` 的生成结果；改配置生成逻辑时必须让快照**逐字段不变**（`SINGBOX_BLESS_GOLDEN=1` 重新生成），否则说明配置语义漂移。
 - **内核 gRPC API 基线（2027-01-01 核对）**：最新稳定版 **1.14.13**（2026-12-31 发布）的 `APIVersion = 4`，`daemon/started_service.proto` 与 1.14.4 **逐字节相同**；CI 与安卓发布仍固定拉取 1.14.4，应用内下载默认取最新稳定版（仓库内嵌资源在 `src-tauri/resources/kernel/<平台>/<架构>/`，gitignore，构建期由 `pnpm kernel:fetch` 拉取）。**1.15.0-beta.8 / testing 已到 `APIVersion = 7`**：新增 `TailscaleReauthenticate`、NetBird、统一 VPN 状态/认证接口，`Log.defaultLevel` 与 `USBIPServerStatus.readOnly` 为新字段；协议层已在 `crates/singbox-api` 做前向兼容解码，并对仅 API 7 存在的方法用 `api_version_at_least(api, API_VERSION_1_15)` 门控。当前客户端覆盖 34/42 个稳定版方法（再加 1 个 API 7 方法共 35 个），未封装的 Taildrop/SSH/USB 设备供给及 1.15 beta 接口清单见 `crates/singbox-api/AGENTS.md`。**升级内核前先跑 `sing-box check -c <黄金配置>`**（用真实二进制），并 diff `daemon/*.proto` 与 `service/api/web_bridge.go`。
 - **双内核内嵌资源**：`src-tauri/resources/kernel/<平台>/<架构>/` 同时放置 `sing-box(.exe)` + `version.txt` 与 `mihomo(.exe)` + `mihomo-version.txt`（均由 `pnpm kernel:fetch` 拉取、gitignore）；`scripts/kernel-targets.mjs::getKernelResourceMap` 将四个文件映射进当前 target 的 `bundle.resources`。后端 `desktop/kernel_service/embedded.rs` 按 `KernelKind` 分别安装/升级内嵌内核，启动自动管理与 `check_kernel_version` 均覆盖两个内核；Mihomo Windows 发布包内可执行文件名为 `mihomo-windows-<arch>.exe`，由 `archive::find_executable_for_kernel` 统一识别。

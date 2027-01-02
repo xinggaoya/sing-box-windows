@@ -41,9 +41,10 @@ Sing-Box Windows is a modern desktop client built around the sing-box core. It p
 ## Features
 
 - **Subscription import**: Supports sing-box JSON, Clash/Mihomo YAML, and URI list input (including `tuic://` and `anytls://`).
+- **Dual kernels**: Install, configure, and switch between sing-box and Mihomo; Clash/Mihomo subscriptions run as native YAML, while legacy subscriptions get a generated compatible copy.
 - **Proxy modes**: Switch between system proxy, TUN mode, and manual mode.
-- **Runtime visibility**: Monitor traffic, active connections, rules, and logs in real time.
-- **Kernel management**: Built-in kernel resource pipeline, version download, and manual kernel import.
+- **Runtime visibility**: Monitor traffic, active connections, rules, logs, and memory in real time, with group latency tests (plus per-node tests on Mihomo) and network quality tests.
+- **Kernel management**: Built-in dual-kernel resources, version download, manual import, and startup self-healing.
 - **Desktop integration**: Tray mode, auto-start, hide-to-tray on autostart, lightweight mode (destroy the main window on close), update checks, and window state persistence.
 - **Reliability tools**: Backup/restore, subscription rollback, update channels, self-heal restart logic, and structured startup diagnostics with actionable failure hints.
 - **Settings navigation**: Tabbed settings grouped by use case (basic preferences, kernel, network/advanced, maintenance, about).
@@ -53,7 +54,7 @@ Sing-Box Windows is a modern desktop client built around the sing-box core. It p
 
 - **Frontend**: Vue 3 + TypeScript + Pinia + Vue Router + Vue I18n + Naive UI.
 - **Bridge layer**: Tauri `invoke` commands for request/response, Tauri events for runtime updates.
-- **Backend**: Rust + Tauri 2, with modules split into `core`, `network`, `storage`, `system`, and `tray`.
+- **Backend**: Rust + Tauri 2, with modules split into `shared` (shared by desktop and mobile), `desktop`, `mobile`, and `constants`.
 - **Storage**: SQLite-backed local persistence for app settings, subscriptions, locale, theme, and update preferences.
 - **Build pipeline**: `scripts/tauri-wrapper.mjs` injects target-specific kernel resources before `tauri dev/build`.
 
@@ -62,7 +63,7 @@ Sing-Box Windows is a modern desktop client built around the sing-box core. It p
 | Format | Input | Notes |
 | --- | --- | --- |
 | sing-box JSON | Raw JSON config | Parses top-level `outbounds` |
-| Clash / Mihomo YAML | YAML subscription | Parses `proxies` and converts supported nodes |
+| Clash / Mihomo YAML | YAML subscription | Runs as native YAML; only legacy/non-Clash sources fall back to conversion |
 | URI list | `vmess://`, `vless://`, `trojan://`, `ss://`, `hysteria2://`, `tuic://`, `anytls://` | Supports one or multiple nodes |
 
 Supported node types currently include `vless`, `vmess`, `trojan`, `shadowsocks`, `shadowsocksr`, `socks`, `http`, `hysteria2`, `tuic`, and `anytls`.
@@ -71,7 +72,7 @@ Supported node types currently include `vless`, `vmess`, `trojan`, `shadowsocks`
 
 1. Download the latest package from [GitHub Releases](https://github.com/xinggaoya/sing-box-windows/releases).
 2. Import a subscription on the **Subscription** page.
-3. Pick a node on the **Proxy** page and choose a proxy mode.
+3. Pick a node on the **Proxy** page; choose sing-box or Mihomo under **Settings → Kernel**.
 4. Start the kernel from **Home** and verify traffic or connections in the related pages.
 
 ## Screenshots

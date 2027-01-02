@@ -41,9 +41,10 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端�
 ## 功能特性
 
 - **订阅导入**：支持 sing-box JSON、Clash/Mihomo YAML、URI 列表三类输入（含 `tuic://`、`anytls://`）。
+- **双内核**：sing-box 与 Mihomo 独立安装、配置与切换；Clash/Mihomo 订阅以原生 YAML 运行，旧订阅自动生成兼容副本。
 - **代理模式**：支持系统代理、TUN 模式、手动模式切换。
-- **运行态可视化**：实时查看流量、活跃连接、规则和日志。
-- **内核管理**：支持内嵌内核资源、版本下载以及手动导入内核。
+- **运行态可视化**：实时查看流量、活跃连接、规则、日志与内存，支持整组测速（Mihomo 另支持单节点测速）与网络质量测试。
+- **内核管理**：支持内嵌双内核、版本下载、手动导入与启动自愈。
 - **桌面集成**：支持托盘、开机启动、开机隐藏到托盘、轻量模式（关闭时销毁主窗口）、更新检查、窗口状态记忆。
 - **可靠性能力**：提供备份恢复、订阅回滚、更新通道、内核自愈重启，以及结构化启动诊断与可操作的失败排查提示。
 - **设置导航**：设置页按使用场景分组为 Tab 导航（基础偏好、内核管理、网络与高级配置、维护备份、关于信息）。
@@ -53,7 +54,7 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端�
 
 - **前端**：Vue 3 + TypeScript + Pinia + Vue Router + Vue I18n + Naive UI。
 - **桥接层**：通过 Tauri `invoke` 执行命令，通过 Tauri event 推送运行时事件。
-- **后端**：Rust + Tauri 2，按 `core`、`network`、`storage`、`system`、`tray` 分层。
+- **后端**：Rust + Tauri 2，按 `shared`（两端共用）、`desktop`（桌面专属）、`mobile`（移动端）、`constants` 分层。
 - **存储**：基于 SQLite 的本地持久化，保存应用设置、订阅、语言、主题、更新偏好等数据。
 - **构建链路**：`scripts/tauri-wrapper.mjs` 会在 `tauri dev/build` 前注入目标平台对应的内核资源。
 
@@ -62,7 +63,7 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端�
 | 格式 | 输入方式 | 说明 |
 | --- | --- | --- |
 | sing-box JSON | 原始 JSON 配置 | 解析顶层 `outbounds` |
-| Clash / Mihomo YAML | YAML 订阅 | 解析 `proxies` 并转换支持的节点 |
+| Clash / Mihomo YAML | YAML 订阅 | 原生 YAML 直接运行；仅旧订阅/非 Clash 源回退转换 |
 | URI 列表 | `vmess://`、`vless://`、`trojan://`、`ss://`、`hysteria2://`、`tuic://`、`anytls://` | 支持单条或多条节点 |
 
 当前支持的节点类型包括 `vless`、`vmess`、`trojan`、`shadowsocks`、`shadowsocksr`、`socks`、`http`、`hysteria2`、`tuic`、`anytls`。
@@ -71,7 +72,7 @@ Sing-Box Windows 是一个围绕 sing-box 内核构建的现代桌面客户端�
 
 1. 从 [GitHub Releases](https://github.com/xinggaoya/sing-box-windows/releases) 下载最新安装包。
 2. 在 **订阅** 页面导入订阅内容。
-3. 在 **代理** 页面选择节点并设置代理模式。
+3. 在 **代理** 页面选择节点；在 **设置 → 内核** 选择 sing-box 或 Mihomo。
 4. 回到 **首页** 启动内核，并在相关页面检查流量或连接状态。
 
 ## 界面截图

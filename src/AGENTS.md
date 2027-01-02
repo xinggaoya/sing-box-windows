@@ -61,7 +61,7 @@ src/
 
 ## TESTING / VERIFY
 
-- 当前前端自动化测试很少；改动后至少执行：
+- 前端自动化测试已覆盖 267 项（Vitest）；改动后至少执行：
 
 ```bash
 pnpm lint
@@ -73,7 +73,7 @@ pnpm type-check
 - `main.ts` 仅做壳层初始化；真实业务启动在 `boot/useAppBootstrap.ts`。
 - 大文件热点集中在 `views/` 与 `services/kernel-service.ts`，改动前先查现有模式。
 - **双内核（sing-box / Mihomo）**：前端命令签名不变，后端按 `AppConfig.active_kernel` 分派到 sing-box gRPC 或 Mihomo Clash REST；设置页可安装/切换内核，Mihomo 不支持的服务端点与 STUN 按 `activeCapabilities` 隐藏，网络质量测试在 Mihomo 下由代理带宽回退提供。新增内核时前端只需补文案与图标。订阅添加/使用/刷新时传入 `autoSelectKernel`，后端会按订阅首选内核自动切换；前端 `useSubscriptionKernelSync` 通过 `AppStore.applySubscriptionSelection` 原子同步配置路径与内核，订阅卡片显示首选内核标签。Mihomo 的内存使用走 `/memory` → `memory-data`；订阅页「查看/编辑当前配置」在 Mihomo 下读取原生 Clash YAML。代理页节点卡片的单节点测速按钮按 `node_delay_test` 能力显示（Mihomo 有，sing-box gRPC 无对应 RPC）。详见 `docs/multi-kernel-architecture.md`。
-- **API 协议已切换**：sing-box 侧内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_route_rules`、`select_outbound`、`url_test`、`network_quality_test`、`stun_test`、`clear_logs`、`get_default_log_level`、`close_connection`、`get_clash_mode_status` 等）。**注意：上游 `daemon.StartedService` 没有 `GetRules` / `GetServices` / unary `NetworkQualityTest`**，调用不存在的方法会被客户端吞成「空结果」，详见 `crates/singbox-api/AGENTS.md`。日志流会推送 `log-reset` 事件（首帧基线 / 内核重启 / ClearLogs），`LogStore` 据此清空本地列表并记录 `kernelLogLevel`；连接事件由后端有状态聚合后以完整 `connections-data` 快照推送，前端无需自行处理增量事件。
+- **API 协议已切换**：sing-box 侧内核交互从 Clash API（HTTP RESTful）迁移到 sing-box 1.14+ 官方 gRPC API（`type: "api"`）。前端 services 调用新 Tauri 命令（`get_groups`、`get_route_rules`、`select_outbound`、`url_test`、`proxy_delay`、`network_quality_test`、`stun_test`、`clear_logs`、`get_default_log_level`、`close_connection`、`get_clash_mode_status` 等）。**注意：上游 `daemon.StartedService` 没有 `GetRules` / `GetServices` / unary `NetworkQualityTest`**，调用不存在的方法会被客户端吞成「空结果」，详见 `crates/singbox-api/AGENTS.md`。日志流会推送 `log-reset` 事件（首帧基线 / 内核重启 / ClearLogs），`LogStore` 据此清空本地列表并记录 `kernelLogLevel`；连接事件由后端有状态聚合后以完整 `connections-data` 快照推送，前端无需自行处理增量事件。
 - **规则页（只读）+ 自定义规则 CRUD**：`RulesView.vue` 上半部调 `get_route_rules`（读**活动配置文件**的 `route.rules`）展示路由规则（只读），下半部是 `components/rules/CustomRulePanel.vue` 的自定义规则 CRUD（走文件+重启，`services/custom-rule-service.ts` + `stores/kernel/CustomRuleStore.ts`）。服务状态（Tailscale/USBIP/OpenConnect/OpenVPN）改为订阅后端 `services-data` 事件。代理提供者管理仍未实现（gRPC API 未暴露），详见 `crates/singbox-api/AGENTS.md`。
 - **跨语言类型已统一**：`src/types/generated/` 是 ts-rs 生成的**唯一事实来源**（git 跟踪）；前端不得手写后端结构体对应的 interface，漂移由 `src/types/generated/grpc-types.test.ts` 守护。
 - **运行态数据通道**：后端 gRPC 订阅 → Tauri event → `event-service.ts`；前端无独立 websocket-service，事件名必须用 `constants/events.ts` 常量。
